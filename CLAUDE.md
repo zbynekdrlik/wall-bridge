@@ -50,4 +50,5 @@ It started as an MVP inside songplayer (zbynekdrlik/songplayer#259, 29.10.2026).
 
 ## Related projects
 - songplayer: reach it through the peer channel (`peer_send`), only about the SNV wall on the Resolume PC.
+- wall-songs (peer, 24.11.2026, zbynekdrlik/wall-songs#1): the songs PC (songs-snv) sends 3 NDI 1920×1080 streams (`BG`, `TXT`, `SONGS BOTH`, Arena preset "SONGS NDI") to the bridge PC's Resolume, which puts them on the wall. wall-songs replaces the songs-side Resolume and keeps NDI out. If wall-bridge ever replaces the bridge-side Resolume, NDI input from songs-snv is part of its contract.
 - airuleset: its `rules/house-stack.md` (Tray and Install rows, since airuleset 0.1.697; before: `rust-web-tray.md`) names `crates/wb-tray` and `installer/` as references. Tell airuleset (`peer_send`) before removing or renaming that crate.
