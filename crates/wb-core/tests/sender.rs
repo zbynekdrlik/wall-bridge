@@ -1,4 +1,4 @@
-use wb_core::sender::{SenderAction, SenderSeen, SenderWatch};
+use wb_core::sender::{SenderAction, SenderSeen, SenderWatch, STALL_REFRESH_MAX_MS};
 
 fn seen(handle: u32) -> Option<SenderSeen> {
     Some(SenderSeen {
@@ -54,8 +54,12 @@ fn static_scene_is_not_loss() {
     w.picture(0);
     w.tick(0, seen(0x4000_2c42));
     for t in (500..=600_000).step_by(500) {
-        // Never a loss, and never a re-open of the same handle (#34).
-        assert_eq!(w.tick(t, seen(0x4000_2c42)), SenderAction::Keep, "at {t}");
+        // Never a loss, and never a re-open of the same handle (#34); a stall refresh is free.
+        let a = w.tick(t, seen(0x4000_2c42));
+        assert!(
+            a == SenderAction::Keep || a == SenderAction::Refresh,
+            "{a:?} at {t}"
+        );
     }
     let s = w.state(600_000);
     assert!(s.connected);
@@ -72,7 +76,11 @@ fn static_scene_never_reopens_its_handle() {
     w.picture(0);
     assert_eq!(w.tick(0, seen(1)), SenderAction::Open(1));
     for t in (500..=3_600_000).step_by(500) {
-        assert_eq!(w.tick(t, seen(1)), SenderAction::Keep, "at {t}");
+        let a = w.tick(t, seen(1));
+        assert!(
+            a == SenderAction::Keep || a == SenderAction::Refresh,
+            "{a:?} at {t}"
+        );
     }
     assert!(w.state(3_600_000).connected);
 }
@@ -278,4 +286,157 @@ fn the_same_handle_after_a_hold_is_opened_at_once() {
     assert_eq!(w.tick(2_500, seen(1)), SenderAction::Open(1));
     w.picture(3_000);
     assert_eq!(w.state(3_000).last_picture_age_ms, Some(0));
+}
+
+#[test]
+fn stalled_sender_is_refreshed_periodically() {
+    // Spec: refresh the reader (mutex, probe state) when no new pictures come for a while
+    // although the sender is listed: a stuck probe readback looks like a static scene (two
+    // events on SNV, 10. and 11.12.2026, moved again right after the old stall re-open).
+    // The texture itself is not opened again (#34). The last picture stays on the wall.
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.picture(0);
+    w.tick(0, seen(1));
+    assert_eq!(w.tick(9_000, seen(1)), SenderAction::Keep);
+    assert_eq!(w.tick(10_000, seen(1)), SenderAction::Refresh);
+    assert_eq!(w.tick(20_000, seen(1)), SenderAction::Keep);
+    assert_eq!(w.tick(30_000, seen(1)), SenderAction::Refresh);
+    // The first picture after a refresh is the reader's resample. The next one is Arena moving:
+    // it resets the stall clock and the back-off.
+    w.picture(30_500);
+    w.tick(30_500, seen(1));
+    w.picture(31_000);
+    assert_eq!(w.tick(31_000, seen(1)), SenderAction::Keep);
+    assert_eq!(w.tick(40_000, seen(1)), SenderAction::Keep);
+    assert_eq!(w.tick(41_000, seen(1)), SenderAction::Refresh);
+    assert!(w.state(41_000).connected);
+}
+
+/// Times of the stall refreshes of a static scene, checked every 500 ms up to `until`.
+fn stall_refreshes(w: &mut SenderWatch, from: u64, until: u64) -> Vec<u64> {
+    (from..=until)
+        .step_by(500)
+        .filter(|&t| w.tick(t, seen(1)) == SenderAction::Refresh)
+        .collect()
+}
+
+#[test]
+fn static_scene_refreshes_with_growing_gaps() {
+    // Arena publishes no Spout frame counter (no `<name>_Count_Semaphore`, SNV 30.10.2026), so a
+    // static scene cannot be told from a dead texture. The safety re-open backs off from 10 s
+    // to at most 5 min instead of firing every 10 s.
+    assert_eq!(STALL_REFRESH_MAX_MS, 300_000);
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.picture(0);
+    w.tick(0, seen(1));
+    assert_eq!(
+        stall_refreshes(&mut w, 500, 1_000_000),
+        vec![10_000, 30_000, 70_000, 150_000, 310_000, 610_000, 910_000]
+    );
+}
+
+#[test]
+fn a_new_handle_resets_the_back_off() {
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.picture(0);
+    w.tick(0, seen(1));
+    assert_eq!(
+        stall_refreshes(&mut w, 500, 70_000),
+        vec![10_000, 30_000, 70_000]
+    );
+    assert_eq!(w.tick(70_500, seen(2)), SenderAction::Reopen(2));
+    w.tick(71_000, seen(1));
+    assert_eq!(stall_refreshes(&mut w, 71_500, 100_500), vec![81_000]);
+}
+
+/// Like `stall_refreshes`, but the fresh sample after each refresh reads as one new picture, as
+/// the Spout reader does on SNV (log 2.11.2026: a re-open every 10.5 s on a static scene).
+fn stall_refreshes_with_resample(w: &mut SenderWatch, from: u64, to: u64) -> Vec<u64> {
+    let mut at = vec![];
+    let mut resample = false;
+    let mut t = from;
+    while t <= to {
+        if resample {
+            w.picture(t);
+        }
+        if w.tick(t, seen(1)) == SenderAction::Refresh {
+            at.push(t);
+            resample = true;
+        } else {
+            resample = false;
+        }
+        t += 500;
+    }
+    at
+}
+
+#[test]
+fn the_resample_after_a_refresh_keeps_the_back_off() {
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.picture(0);
+    w.tick(0, seen(1));
+    assert_eq!(
+        stall_refreshes_with_resample(&mut w, 500, 160_000),
+        vec![10_000, 30_000, 70_000, 150_000]
+    );
+}
+
+#[test]
+fn a_real_picture_after_a_refresh_resets_the_back_off() {
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.picture(0);
+    w.tick(0, seen(1));
+    assert_eq!(w.tick(10_000, seen(1)), SenderAction::Refresh);
+    w.picture(10_500);
+    w.tick(10_500, seen(1)); // the resample
+    w.picture(11_000);
+    w.tick(11_000, seen(1)); // Arena moves again
+    assert_eq!(stall_refreshes(&mut w, 11_500, 21_500), vec![21_000]);
+}
+
+#[test]
+fn the_resample_does_not_refresh_the_picture_age() {
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.picture(0);
+    w.tick(0, seen(1));
+    w.tick(10_000, seen(1));
+    w.picture(10_500);
+    w.tick(10_500, seen(1));
+    assert_eq!(w.state(11_000).last_picture_age_ms, Some(11_000));
+}
+
+#[test]
+fn a_new_handle_clears_the_pending_resample() {
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.picture(0);
+    w.tick(0, seen(1));
+    w.tick(10_000, seen(1));
+    assert_eq!(w.tick(10_500, seen(2)), SenderAction::Reopen(2));
+    w.picture(11_000);
+    w.tick(11_000, seen(2));
+    assert_eq!(w.state(11_000).last_picture_age_ms, Some(0));
+}
+
+#[test]
+fn a_failed_probe_after_a_refresh_keeps_the_back_off() {
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.picture(0);
+    w.tick(0, seen(1));
+    assert_eq!(w.tick(10_000, seen(1)), SenderAction::Refresh);
+    w.forget();
+    assert_eq!(w.tick(10_500, seen(1)), SenderAction::Open(1));
+    w.picture(11_000); // the resample
+    assert_eq!(stall_refreshes(&mut w, 11_500, 31_000), vec![30_500]);
+}
+
+#[test]
+fn a_new_handle_after_a_failed_probe_resets_the_back_off() {
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.picture(0);
+    w.tick(0, seen(1));
+    assert_eq!(w.tick(10_000, seen(1)), SenderAction::Refresh);
+    w.forget();
+    assert_eq!(w.tick(10_500, seen(2)), SenderAction::Open(2));
+    w.picture(11_000);
+    assert_eq!(w.state(11_000).last_picture_age_ms, Some(0));
 }
