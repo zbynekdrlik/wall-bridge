@@ -210,3 +210,72 @@ fn a_new_handle_after_a_forget_counts_its_first_picture() {
     w.picture(11_000);
     assert_eq!(w.state(11_000).last_picture_age_ms, Some(0));
 }
+
+/// Times at which a handle that fails on every open is opened again, checked every 500 ms.
+fn failing_opens(w: &mut SenderWatch, from: u64, until: u64) -> Vec<u64> {
+    (from..=until)
+        .step_by(500)
+        .filter(|&t| {
+            let a = w.tick(t, seen(1));
+            if a == SenderAction::Open(1) {
+                w.forget(); // the open or the first probe fails again
+                true
+            } else {
+                false
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_handle_that_keeps_failing_is_opened_with_growing_gaps() {
+    // Review of #34: each open of Arena's texture costs 33 MB of GPU memory for good. A failure
+    // that repeats on the same handle must not open it at every 500 ms check.
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    assert_eq!(w.tick(0, seen(1)), SenderAction::Open(1));
+    w.forget();
+    assert_eq!(
+        failing_opens(&mut w, 500, 1_000_000),
+        vec![500, 1_500, 3_500, 7_500, 15_500, 31_500, 63_500, 127_500, 255_500, 511_500, 811_500]
+    );
+}
+
+#[test]
+fn a_real_picture_resets_the_failure_back_off() {
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.tick(0, seen(1));
+    w.forget();
+    assert_eq!(
+        failing_opens(&mut w, 500, 8_000),
+        vec![500, 1_500, 3_500, 7_500]
+    );
+    assert_eq!(w.tick(15_500, seen(1)), SenderAction::Open(1));
+    w.picture(16_000); // the resample
+    w.picture(16_500); // Arena moves: the open works
+    w.forget(); // a later, unrelated failure
+    assert_eq!(w.tick(17_000, seen(1)), SenderAction::Open(1));
+}
+
+#[test]
+fn a_new_handle_is_opened_at_once_during_the_failure_back_off() {
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.tick(0, seen(1));
+    w.forget();
+    assert_eq!(failing_opens(&mut w, 500, 4_000), vec![500, 1_500, 3_500]);
+    assert_eq!(w.tick(4_000, seen(2)), SenderAction::Open(2));
+}
+
+#[test]
+fn the_same_handle_after_a_hold_is_opened_at_once() {
+    // An Arena restart removes the sender mapping (Hold); the texture behind a handle value
+    // that comes back is a new one, so it is opened even when the value repeats.
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.picture(0);
+    w.tick(0, seen(1));
+    w.forget();
+    assert_eq!(failing_opens(&mut w, 500, 2_000), vec![500, 1_500]);
+    assert_eq!(w.tick(2_000, None), SenderAction::Hold);
+    assert_eq!(w.tick(2_500, seen(1)), SenderAction::Open(1));
+    w.picture(3_000);
+    assert_eq!(w.state(3_000).last_picture_age_ms, Some(0));
+}
