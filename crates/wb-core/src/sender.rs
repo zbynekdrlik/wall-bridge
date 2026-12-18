@@ -3,16 +3,42 @@
 //! The MVP kept a dead shared handle after an Arena restart (frozen picture, `new=0`).
 //! Here a changed handle re-opens, a missing sender holds the last picture, and a static
 //! scene (alive, no new pictures) is never treated as a loss.
+//!
+//! An unchanged handle is never opened again on a timer (#34): every `OpenSharedResource`
+//! of Arena's 7680x1080 texture stays allocated in the driver (+33 MB per open, SNV
+//! 18.12.2026). An Arena restart removes the sender mapping (Hold, then a fresh Open) or
+//! changes the handle (Reopen). A listed sender with no new picture for a while is
+//! refreshed instead ([`SenderAction::Refresh`]): the reader drops its probe state and
+//! mutex handle but keeps the texture, which costs no GPU memory.
+//!
+//! The same holds after a failed open or probe ([`SenderWatch::forget`]): the handle is
+//! opened again at the next check, but a failure that repeats on it backs off from
+//! [`FAILURE_REOPEN_MS`] to [`FAILURE_REOPEN_MAX_MS`] instead of costing 33 MB per check.
 
 use serde::Serialize;
 
-/// Re-open a listed sender after this long without a new picture (a dead texture behind a
-/// live name), then back off (see [`STALL_REOPEN_MAX_MS`]). Harmless for a static scene: the
-/// last picture stays on the wall.
-pub const STALL_REOPEN_MS: u64 = 10_000;
-/// Each stall re-open of the same handle doubles the gap to the next, up to this. Arena
-/// publishes no Spout frame counter (SNV 30.10.2026), so a static scene looks like a stall.
-pub const STALL_REOPEN_MAX_MS: u64 = 300_000;
+/// Refresh a listed sender after this long without a new picture (stuck reader state behind
+/// a live name), then back off (see [`STALL_REFRESH_MAX_MS`]). Harmless for a static scene:
+/// the last picture stays on the wall.
+pub const STALL_REFRESH_MS: u64 = 10_000;
+/// Each stall refresh doubles the gap to the next, up to this. Arena publishes no Spout
+/// frame counter (SNV 30.10.2026), so a static scene looks like a stall.
+pub const STALL_REFRESH_MAX_MS: u64 = 300_000;
+
+/// Gap before the second re-open of a handle that failed again; it doubles with each
+/// further failure. The first re-open after a failure waits only for the next check.
+pub const FAILURE_REOPEN_MS: u64 = 1_000;
+/// Longest gap between re-opens of a handle that keeps failing.
+pub const FAILURE_REOPEN_MAX_MS: u64 = 300_000;
+
+/// Gap after the last open before a handle that failed `failures` times in a row is
+/// opened again.
+fn failure_gap_ms(failures: u32) -> u64 {
+    match failures {
+        0 | 1 => 0,
+        n => (FAILURE_REOPEN_MS << (n - 2).min(16)).min(FAILURE_REOPEN_MAX_MS),
+    }
+}
 
 /// What the Windows side read for the sender at one check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +60,10 @@ pub enum SenderAction {
     Open(u32),
     /// The open handle is stale (Arena restarted): open this one instead.
     Reopen(u32),
+    /// No new picture for a while: reset the reader's probe state and mutex handle, keep the
+    /// open texture (#34). An unchanged handle names the texture already open: a held handle
+    /// value did not come back for a new texture (SNV experiment 18.12.2026, 0 of 500, #34).
+    Refresh,
     /// The sender is gone: keep the last picture on the wall and wait.
     Hold,
 }
@@ -41,6 +71,11 @@ pub enum SenderAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SenderState {
     pub name: String,
+    /// A texture is open and read. False before the first open, while the sender is gone
+    /// (Hold), and after a failed open or probe until the handle is opened again: up to
+    /// [`FAILURE_REOPEN_MAX_MS`] while the same handle keeps failing. The wall keeps its last
+    /// picture meanwhile. Health `ok` requires it, so the SNV e2e (`e2e/snv/verify.ps1`)
+    /// waits for it (180 s): only a handle that fails again and again outlasts that wait.
     pub connected: bool,
     pub width: u32,
     pub height: u32,
@@ -57,14 +92,19 @@ pub struct SenderWatch {
     listed: bool,
     size: (u32, u32),
     last_picture_ms: Option<u64>,
-    /// Start of the current stall clock (last new picture or last stall re-open).
+    /// Start of the current stall clock (last new picture, open or refresh).
     stall_since_ms: Option<u64>,
-    /// Gap until the next stall re-open.
+    /// Gap until the next stall refresh.
     stall_gap_ms: u64,
-    /// A stall re-open resets the reader's samples, so its next picture is not a new one.
+    /// A refresh or opening a forgotten handle again resets the reader's samples, so its
+    /// next picture is not a new one.
     resample_pending: bool,
-    /// The handle dropped by [`SenderWatch::forget`]. Opening it again continues the back-off.
+    /// The handle dropped by [`SenderWatch::forget`].
     forgotten: Option<u32>,
+    /// Failed opens or probes of the same handle since its last real picture.
+    failures: u32,
+    /// When a handle was last opened.
+    last_open_ms: u64,
 }
 
 impl SenderWatch {
@@ -77,9 +117,11 @@ impl SenderWatch {
             size: (0, 0),
             last_picture_ms: None,
             stall_since_ms: None,
-            stall_gap_ms: STALL_REOPEN_MS,
+            stall_gap_ms: STALL_REFRESH_MS,
             resample_pending: false,
             forgotten: None,
+            failures: 0,
+            last_open_ms: 0,
         }
     }
 
@@ -90,19 +132,22 @@ impl SenderWatch {
             return;
         }
         self.last_picture_ms = Some(now_ms);
+        self.failures = 0;
         self.restart_stall_clock(now_ms);
     }
 
     fn restart_stall_clock(&mut self, now_ms: u64) {
         self.stall_since_ms = Some(now_ms);
-        self.stall_gap_ms = STALL_REOPEN_MS;
-        self.resample_pending = false;
+        self.stall_gap_ms = STALL_REFRESH_MS;
     }
 
-    /// The engine could not open the handle or a probe failed: drop it, so the next check
-    /// opens the sender again.
+    /// The engine could not open the handle or a probe failed: drop it, so a later check
+    /// opens the sender again (backing off while the same handle keeps failing).
     pub fn forget(&mut self) {
-        self.forgotten = self.open.take();
+        if let Some(h) = self.open.take() {
+            self.forgotten = Some(h);
+            self.failures += 1;
+        }
         self.connected = false;
     }
 
@@ -111,38 +156,52 @@ impl SenderWatch {
     pub fn tick(&mut self, now_ms: u64, seen: Option<SenderSeen>) -> SenderAction {
         match seen {
             Some(s) => {
-                self.connected = true;
                 self.listed = s.listed;
                 self.size = (s.width, s.height);
-                match self.open {
+                let action = match self.open {
                     None => {
-                        self.open = Some(s.handle);
-                        if self.forgotten.take() == Some(s.handle) {
+                        let again = self.forgotten == Some(s.handle);
+                        if again
+                            && now_ms.saturating_sub(self.last_open_ms)
+                                < failure_gap_ms(self.failures)
+                        {
+                            return SenderAction::Keep;
+                        }
+                        if again {
+                            // Opening a failed handle again continues the stall back-off.
                             self.stall_since_ms = Some(now_ms);
-                            self.resample_pending = true;
                         } else {
+                            self.failures = 0;
                             self.restart_stall_clock(now_ms);
                         }
+                        self.forgotten = None;
+                        self.resample_pending = again;
                         SenderAction::Open(s.handle)
                     }
                     // A new handle is a new texture: its first picture counts as a real one.
                     Some(h) if h != s.handle => {
-                        self.open = Some(s.handle);
+                        self.failures = 0;
+                        self.resample_pending = false;
                         self.restart_stall_clock(now_ms);
                         SenderAction::Reopen(s.handle)
                     }
-                    Some(h) => {
+                    // Same handle: keep the open texture, static scene or not (#34), and
+                    // refresh the reader when no new picture came for a while.
+                    Some(_) => {
                         let since = self.stall_since_ms.unwrap_or(now_ms);
-                        if now_ms.saturating_sub(since) >= self.stall_gap_ms {
-                            self.stall_since_ms = Some(now_ms);
-                            self.resample_pending = true;
-                            self.stall_gap_ms = (self.stall_gap_ms * 2).min(STALL_REOPEN_MAX_MS);
-                            SenderAction::Reopen(h)
-                        } else {
-                            SenderAction::Keep
+                        if now_ms.saturating_sub(since) < self.stall_gap_ms {
+                            return SenderAction::Keep;
                         }
+                        self.stall_since_ms = Some(now_ms);
+                        self.resample_pending = true;
+                        self.stall_gap_ms = (self.stall_gap_ms * 2).min(STALL_REFRESH_MAX_MS);
+                        return SenderAction::Refresh;
                     }
-                }
+                };
+                self.open = Some(s.handle);
+                self.connected = true;
+                self.last_open_ms = now_ms;
+                action
             }
             None => {
                 self.connected = false;
@@ -150,6 +209,7 @@ impl SenderWatch {
                 // Forget the handle: whatever comes back is opened fresh.
                 self.open = None;
                 self.forgotten = None;
+                self.failures = 0;
                 SenderAction::Hold
             }
         }
