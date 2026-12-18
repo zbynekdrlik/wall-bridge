@@ -149,29 +149,37 @@ impl Reader {
         let tex = tex.ok_or_else(|| Error::from(E_FAIL))?;
         let mut d = D3D11_TEXTURE2D_DESC::default();
         unsafe { tex.GetDesc(&mut d) };
-        let mutex_name: Vec<u16> = format!("{}_SpoutAccessMutex", self.name)
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        let mutex = unsafe {
-            OpenMutexW(
-                SYNCHRONIZATION_SYNCHRONIZE,
-                false,
-                PCWSTR(mutex_name.as_ptr()),
-            )
-        }
-        .ok();
         self.open = Some(Open {
             handle,
             tex,
             width: d.Width,
             height: d.Height,
-            mutex,
+            mutex: open_mutex(&self.name),
         });
+        self.reset_probe();
+        Ok(())
+    }
+
+    /// Starts reading the open texture afresh without opening it again (#34: every
+    /// `OpenSharedResource` costs the texture's size in GPU memory for good): a new mutex
+    /// handle, no pending probe, a fresh lock gate, and a resample as the next picture.
+    pub fn refresh(&mut self) {
+        let name = self.name.clone();
+        if let Some(o) = &mut self.open {
+            if let Some(m) = o.mutex.take() {
+                unsafe {
+                    let _ = CloseHandle(m);
+                }
+            }
+            o.mutex = open_mutex(&name);
+        }
+        self.reset_probe();
+    }
+
+    fn reset_probe(&mut self) {
         self.prev_sig.clear();
         self.pending = false;
         self.gate = LockGate::default();
-        Ok(())
     }
 
     pub fn close(&mut self) {
@@ -345,4 +353,20 @@ impl Drop for Reader {
     fn drop(&mut self) {
         self.close();
     }
+}
+
+/// Arena's `<sender>_SpoutAccessMutex`, if it has one.
+fn open_mutex(name: &str) -> Option<HANDLE> {
+    let mutex_name: Vec<u16> = format!("{name}_SpoutAccessMutex")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        OpenMutexW(
+            SYNCHRONIZATION_SYNCHRONIZE,
+            false,
+            PCWSTR(mutex_name.as_ptr()),
+        )
+    }
+    .ok()
 }

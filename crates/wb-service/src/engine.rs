@@ -544,6 +544,14 @@ pub fn run(
                             }
                         }
                     }
+                    SenderAction::Refresh => {
+                        reader.refresh();
+                        info!(
+                            handle = format_args!("0x{:x}", reader.open_handle().unwrap_or(0)),
+                            "sender refreshed after no new picture (texture kept, #34)"
+                        );
+                        break_chain(&mut gaps, region.as_mut().map(|rp| &mut rp.ring));
+                    }
                     SenderAction::Hold => {
                         break_chain(&mut gaps, region.as_mut().map(|rp| &mut rp.ring));
                         if reader.open_handle().is_some() {

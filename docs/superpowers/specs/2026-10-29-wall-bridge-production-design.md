@@ -82,7 +82,7 @@ A Cargo workspace. Decision logic lives in pure crates that build, test and muta
 | Crate | Kind | Does |
 |---|---|---|
 | `wb-core` | pure | Config + wall definition types. Pacing scheduler (the MVP's arrival-phase / queue logic, extracted and unit-tested). Health state machine. Status model (JSON). Upgrade decision rules. |
-| `wb-spout` | Windows | Spout sender discovery and open. Handle-change detection with re-open, with no process restart (#1 item 1). An unchanged handle is never opened again on a timer (#34). |
+| `wb-spout` | Windows | Spout sender discovery and open. Handle-change detection with re-open, with no process restart (#1 item 1). An unchanged handle is never opened again on a timer; a stall refreshes the reader (mutex handle, probe state) and keeps the texture (#34). |
 | `wb-scanout` | Windows | Display.Core: find the target by StableMonitorId substring, acquire it, create the scanout source, wait for vblank, present. |
 | `wb-topology` | Windows | NVAPI Mosaic read / validate / apply (a Rust FFI port of the proven Python scripts), the collapse → separate → re-form sequence, and the specialization read/apply. |
 | `wb-service` | bin | The engine loop (Spout → pacing → scanout), the topology keeper, the axum status API + dashboard, rolling logs. |
@@ -101,7 +101,7 @@ A Cargo workspace. Decision logic lives in pure crates that build, test and muta
 ### Engine behaviour
 
 - **Steady state:** the MVP pacing is unchanged. Each new picture is shown at vblank `belongs + 2`, and repeats fill the gaps. Same metrics as today's `window` line.
-- **Spout loss:** the sender is gone or the handle changed. No new pictures with an unchanged handle is a static scene, not a loss (#34: re-opening it leaked 33 MB of GPU memory per open).
+- **Spout loss:** the sender is gone or the handle changed. No new pictures with an unchanged handle is a static scene, not a loss: the reader is refreshed, not re-opened (#34: re-opening it leaked 33 MB of GPU memory per open).
   - The engine re-opens the sender and keeps the last picture on the wall meanwhile (never black for a missing sender).
   - Status shows `sender: lost` with its age.
 - **Display target lost** (specialization dropped or the display vanished): the engine re-acquires the target after the topology keeper restores it.
