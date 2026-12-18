@@ -42,10 +42,13 @@ fn consecutive_windows_tile_without_gap_or_overlap() {
 }
 
 #[test]
-fn a_clock_stepped_back_never_ends_a_window_before_it_started() {
+fn a_clock_stepped_back_still_gives_windows_of_1_ms_or_more_in_order() {
+    // A zero-length window would start where the next one starts, and a reader paging with
+    // since_ms = <last end_ms> would get it twice.
     let mut span = WindowSpan::new(50_000);
-    assert_eq!(span.close(40_000), (50_000, 50_000));
-    assert_eq!(span.close(60_000), (50_000, 60_000));
+    assert_eq!(span.close(40_000), (50_000, 50_001));
+    assert_eq!(span.close(40_010), (50_001, 50_002));
+    assert_eq!(span.close(60_000), (50_002, 60_000));
 }
 
 #[test]
