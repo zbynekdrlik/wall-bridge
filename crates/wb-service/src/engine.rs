@@ -7,7 +7,7 @@
 
 use crate::api::{Shared, SharedWindows};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, TryLockError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tracing::{debug, error, info, warn};
 use wb_core::config::Config;
@@ -23,7 +23,7 @@ use wb_core::spout_wire::Content;
 use wb_core::status::{specialized_from_targets, DisplayState};
 use wb_core::timefmt::hms_utc;
 use wb_core::vblank::{missed_between, percentiles_ms};
-use wb_core::window_log::WindowRecord;
+use wb_core::window_log::{WindowRecord, WindowSpan};
 use wb_scanout::Scanout;
 use wb_spout::{Probe, Reader};
 use windows::core::{Interface, Result};
@@ -424,6 +424,11 @@ pub fn run(
         let mut loop_end_us_max = 0u64;
         let mut last_vblank: Option<Instant> = None;
         let mut window_start = Instant::now();
+        // Wall-clock spans of the windows for `/api/windows` (#36): each starts where the last
+        // ended. Windows the busy log could not take yet, preallocated (no allocation here).
+        let mut span = WindowSpan::new(now_ms());
+        const MAX_UNSENT: usize = 6;
+        let mut unsent: Vec<WindowRecord> = Vec::with_capacity(MAX_UNSENT);
         // Gaps of 45 ms or more between Arena's new pictures (a late publish, #24).
         let mut gaps = GapWatch::new();
         let mut region = cfg.diag.region.and_then(|r| {
@@ -703,17 +708,33 @@ pub fn run(
                 holds.clear();
                 holds_dropped = 0;
                 slow_shows.clear();
-                let end_ms = now_ms();
-                windows
-                    .write()
-                    .expect("window log lock")
-                    .push(WindowRecord {
-                        start_ms: end_ms.saturating_sub(window_start.elapsed().as_millis() as u64),
-                        end_ms,
-                        pacing: w.clone(),
-                        lock_timeouts,
-                        show_us_max,
-                    });
+                let (start_ms, end_ms) = span.close(now_ms());
+                if unsent.len() == MAX_UNSENT {
+                    unsent.remove(0);
+                    warn!(
+                        MAX_UNSENT,
+                        "window log busy for a minute, dropping its oldest window"
+                    );
+                }
+                unsent.push(WindowRecord {
+                    start_ms,
+                    end_ms,
+                    pacing: w.clone(),
+                    lock_timeouts,
+                    show_us_max,
+                });
+                // Never wait here for an API read of the log (this thread runs TIME_CRITICAL,
+                // the API's BELOW_NORMAL): a busy log takes the window with the next one.
+                match windows.try_write() {
+                    Ok(mut log) => unsent.drain(..).for_each(|r| log.push(r)),
+                    Err(TryLockError::WouldBlock) => {
+                        debug!(
+                            unsent = unsent.len(),
+                            "window log busy, window kept for the next"
+                        );
+                    }
+                    Err(TryLockError::Poisoned(_)) => panic!("window log lock poisoned"),
+                }
                 let mut st = status.write().expect("status lock");
                 // The keeper owns `specialized`: it reads the live target list.
                 st.display = DisplayState {

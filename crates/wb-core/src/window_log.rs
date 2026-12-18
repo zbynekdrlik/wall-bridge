@@ -28,6 +28,30 @@ pub struct WindowRecord {
     pub show_us_max: u64,
 }
 
+/// The wall-clock span of the current window. Each window starts where the previous one
+/// ended, so a reader that pages with `since_ms = <last end_ms>` never skips or doubles one,
+/// whatever the lock waits or clock steps in between (#36 review).
+#[derive(Debug, Clone, Copy)]
+pub struct WindowSpan {
+    start_ms: u64,
+}
+
+impl WindowSpan {
+    /// The first window starts at `start_ms` (Unix ms).
+    pub fn new(start_ms: u64) -> WindowSpan {
+        WindowSpan { start_ms }
+    }
+
+    /// Ends the current window at `now_ms` and starts the next one there; returns the ended
+    /// window's (start, end). A clock stepped back ends it where it started, never earlier.
+    pub fn close(&mut self, now_ms: u64) -> (u64, u64) {
+        let start = self.start_ms;
+        let end = now_ms.max(start);
+        self.start_ms = end;
+        (start, end)
+    }
+}
+
 /// The newest windows, oldest first. A push beyond the capacity drops the oldest.
 #[derive(Debug, Clone)]
 pub struct WindowLog {

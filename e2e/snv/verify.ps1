@@ -51,12 +51,16 @@ Step "status ok: version $($s.version), specialized, 7680, sender $($s.sender.na
 # 3b. /api/windows serves the new engine's 10 s pacing windows (#36, songplayer's wall gate).
 $deadline = (Get-Date).AddSeconds(30)
 $w = @()
+$wErr = 'none'
 while ((Get-Date) -lt $deadline) {
-    try { $w = @((Invoke-RestMethod "http://127.0.0.1:8930/api/windows?since_ms=$installedMs" -TimeoutSec 3).windows) } catch { $w = @() }
+    try {
+        $w = @((Invoke-RestMethod "http://127.0.0.1:8930/api/windows?since_ms=$installedMs" -TimeoutSec 3).windows)
+        $wErr = 'none'
+    } catch { $w = @(); $wErr = "$_" }
     if ($w.Count -ge 1) { break }
     Start-Sleep -Seconds 2
 }
-if ($w.Count -lt 1) { throw "no /api/windows window since the install within 30 s" }
+if ($w.Count -lt 1) { throw "no /api/windows window since the install within 30 s (last request error: $wErr)" }
 $last = $w[-1]
 if ($last.vblanks -lt 1 -or $last.start_ms -lt $installedMs -or $last.end_ms -le $last.start_ms) {
     throw "bad /api/windows window: $($last | ConvertTo-Json -Compress)"
