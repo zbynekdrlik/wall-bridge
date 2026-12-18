@@ -323,8 +323,8 @@ fn stall_refreshes(w: &mut SenderWatch, from: u64, until: u64) -> Vec<u64> {
 #[test]
 fn static_scene_refreshes_with_growing_gaps() {
     // Arena publishes no Spout frame counter (no `<name>_Count_Semaphore`, SNV 30.10.2026), so a
-    // static scene cannot be told from a dead texture. The safety re-open backs off from 10 s
-    // to at most 5 min instead of firing every 10 s.
+    // static scene cannot be told from a stuck reader. The refresh backs off from 10 s to at
+    // most 5 min instead of firing every 10 s.
     assert_eq!(STALL_REFRESH_MAX_MS, 300_000);
     let mut w = SenderWatch::new("Arena - Screen 2");
     w.picture(0);

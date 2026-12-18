@@ -61,7 +61,8 @@ pub enum SenderAction {
     /// The open handle is stale (Arena restarted): open this one instead.
     Reopen(u32),
     /// No new picture for a while: reset the reader's probe state and mutex handle, keep the
-    /// open texture (#34).
+    /// open texture (#34). An unchanged handle always names the texture already open: Arena
+    /// cannot get a held handle value for a new texture (SNV experiment 18.12.2026, #34).
     Refresh,
     /// The sender is gone: keep the last picture on the wall and wait.
     Hold,
@@ -70,6 +71,10 @@ pub enum SenderAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SenderState {
     pub name: String,
+    /// A texture is open and read. False before the first open, while the sender is gone
+    /// (Hold), and after a failed open or probe until the handle is opened again: up to
+    /// [`FAILURE_REOPEN_MAX_MS`] while the same handle keeps failing. The wall keeps its last
+    /// picture meanwhile. The SNV e2e (`e2e/snv/verify.ps1`) requires it.
     pub connected: bool,
     pub width: u32,
     pub height: u32,

@@ -156,13 +156,15 @@ impl Reader {
             height: d.Height,
             mutex: open_mutex(&self.name),
         });
-        self.reset_probe();
+        self.reset_samples();
+        self.gate = LockGate::default();
         Ok(())
     }
 
     /// Starts reading the open texture afresh without opening it again (#34: every
     /// `OpenSharedResource` costs the texture's size in GPU memory for good): a new mutex
-    /// handle, no pending probe, a fresh lock gate, and a resample as the next picture.
+    /// handle, no pending probe, and a resample as the next picture. The lock gate stays: it
+    /// describes Arena's mutex, and a bypass in force must not restart its 1 s of timeouts.
     pub fn refresh(&mut self) {
         let name = self.name.clone();
         if let Some(o) = &mut self.open {
@@ -173,13 +175,13 @@ impl Reader {
             }
             o.mutex = open_mutex(&name);
         }
-        self.reset_probe();
+        self.reset_samples();
     }
 
-    fn reset_probe(&mut self) {
+    /// Forget the last samples and any readback in flight.
+    fn reset_samples(&mut self) {
         self.prev_sig.clear();
         self.pending = false;
-        self.gate = LockGate::default();
     }
 
     pub fn close(&mut self) {
