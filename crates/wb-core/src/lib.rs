@@ -13,3 +13,4 @@ pub mod text_cache;
 pub mod timefmt;
 pub mod topology;
 pub mod vblank;
+pub mod window_log;

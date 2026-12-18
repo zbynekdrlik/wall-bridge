@@ -10,7 +10,94 @@ use wb_core::health::State;
 use wb_core::pacing::PacingWindow;
 use wb_core::sender::SenderState;
 use wb_core::status::{DisplayState, Status, TopologyState};
-use wb_service::api::router;
+use wb_core::window_log::{WindowLog, WindowRecord, WINDOW_LOG_LEN};
+use wb_service::api::{router, SharedWindows};
+
+/// An empty window log, as at engine start.
+fn windows() -> SharedWindows {
+    Arc::new(RwLock::new(WindowLog::new(WINDOW_LOG_LEN)))
+}
+
+/// A log with four 10 s windows starting at 1000, 11000, 21000, 31000 ms; `new` = 300 + index.
+fn windows_filled() -> SharedWindows {
+    let w = windows();
+    for i in 0..4u64 {
+        w.write().unwrap().push(WindowRecord {
+            start_ms: 1_000 + i * 10_000,
+            end_ms: 11_000 + i * 10_000,
+            pacing: PacingWindow {
+                vblanks: 600,
+                new: 300 + i,
+                runs: [i, 298, i, 0, 0, 0, 0, 0, 0],
+                ..PacingWindow::default()
+            },
+            lock_timeouts: 10 * i,
+            show_us_max: 5_000,
+        });
+    }
+    w
+}
+
+/// GET against a router with a filled window log.
+async fn get_windows(path: &str) -> (StatusCode, String, String) {
+    let app = router(
+        Arc::new(RwLock::new(status())),
+        windows_filled(),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let res = app
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let code = res.status();
+    let cache = res
+        .headers()
+        .get("cache-control")
+        .map(|v| v.to_str().unwrap().to_string())
+        .unwrap_or_default();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    (code, cache, String::from_utf8(body.to_vec()).unwrap())
+}
+
+#[tokio::test]
+async fn api_windows_returns_the_windows_since_a_time_oldest_first() {
+    let (code, cache, body) = get_windows("/api/windows?since_ms=11000").await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(cache, "no-store");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let w = v["windows"].as_array().unwrap();
+    let starts: Vec<u64> = w.iter().map(|x| x["start_ms"].as_u64().unwrap()).collect();
+    assert_eq!(starts, vec![11_000, 21_000, 31_000]);
+    assert_eq!(w[0]["end_ms"], 21_000);
+    assert_eq!(w[0]["new"], 301);
+    assert_eq!(
+        w[0]["runs"],
+        serde_json::json!([1, 298, 1, 0, 0, 0, 0, 0, 0])
+    );
+    assert_eq!(w[2]["lock_timeouts"], 30);
+}
+
+#[tokio::test]
+async fn api_windows_without_since_returns_every_kept_window() {
+    let (code, _, body) = get_windows("/api/windows").await;
+    assert_eq!(code, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["windows"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn api_windows_after_the_last_window_is_empty() {
+    let (code, _, body) = get_windows("/api/windows?since_ms=31001").await;
+    assert_eq!(code, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(v["windows"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn api_windows_rejects_a_since_that_is_not_a_number() {
+    let (code, _, _) = get_windows("/api/windows?since_ms=yesterday").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+}
 
 fn status() -> Status {
     Status {
@@ -48,6 +135,7 @@ fn status() -> Status {
 async fn get(path: &str) -> (StatusCode, String) {
     let app = router(
         Arc::new(RwLock::new(status())),
+        windows(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -73,6 +161,7 @@ async fn api_status_returns_version() {
 async fn get_typed(path: &str) -> (StatusCode, String, Vec<u8>) {
     let app = router(
         Arc::new(RwLock::new(status())),
+        windows(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -136,6 +225,7 @@ async fn ws_pushes_the_status() {
     use futures_util::StreamExt;
     let app = router(
         Arc::new(RwLock::new(status())),
+        windows(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -176,7 +266,7 @@ async fn stop_from(peer: &str) -> (StatusCode, bool) {
 
 async fn stop_with(peer: &str, header: bool) -> (StatusCode, bool) {
     let stop = Arc::new(AtomicBool::new(false));
-    let app = router(Arc::new(RwLock::new(status())), stop.clone());
+    let app = router(Arc::new(RwLock::new(status())), windows(), stop.clone());
     let mut b = Request::post("/api/stop");
     if header {
         b = b.header("X-WallBridge-Stop", "1");
@@ -233,6 +323,7 @@ async fn only_hashed_assets_are_cached_forever() {
     let cache = |path: String| async move {
         let app = router(
             Arc::new(RwLock::new(status())),
+            windows(),
             Arc::new(AtomicBool::new(false)),
         );
         let res = app
@@ -251,6 +342,7 @@ async fn only_hashed_assets_are_cached_forever() {
 async fn ws_connections_are_capped() {
     let app = router(
         Arc::new(RwLock::new(status())),
+        windows(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -287,6 +379,7 @@ async fn ws_answers_a_client_close() {
     use futures_util::{SinkExt, StreamExt};
     let app = router(
         Arc::new(RwLock::new(status())),
+        windows(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

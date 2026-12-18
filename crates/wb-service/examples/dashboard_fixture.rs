@@ -53,6 +53,9 @@ async fn main() {
     };
     let app = wb_service::api::router(
         Arc::new(RwLock::new(status)),
+        Arc::new(RwLock::new(wb_core::window_log::WindowLog::new(
+            wb_core::window_log::WINDOW_LOG_LEN,
+        ))),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))

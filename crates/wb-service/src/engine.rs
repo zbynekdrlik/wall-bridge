@@ -5,7 +5,7 @@
 //! - the sender's handle changes (Arena restart) → re-open, the last picture stays meanwhile;
 //! - the sender disappears → hold the last picture, status `degraded`.
 
-use crate::api::Shared;
+use crate::api::{Shared, SharedWindows};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -23,6 +23,7 @@ use wb_core::spout_wire::Content;
 use wb_core::status::{specialized_from_targets, DisplayState};
 use wb_core::timefmt::hms_utc;
 use wb_core::vblank::{missed_between, percentiles_ms};
+use wb_core::window_log::WindowRecord;
 use wb_scanout::Scanout;
 use wb_spout::{Probe, Reader};
 use windows::core::{Interface, Result};
@@ -322,6 +323,7 @@ fn display_state(cfg: &Config, scanout: Option<&Scanout>) -> DisplayState {
 pub fn run(
     cfg: Config,
     status: Shared,
+    windows: SharedWindows,
     reacquire: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) -> Result<()> {
@@ -701,6 +703,17 @@ pub fn run(
                 holds.clear();
                 holds_dropped = 0;
                 slow_shows.clear();
+                let end_ms = now_ms();
+                windows
+                    .write()
+                    .expect("window log lock")
+                    .push(WindowRecord {
+                        start_ms: end_ms.saturating_sub(window_start.elapsed().as_millis() as u64),
+                        end_ms,
+                        pacing: w.clone(),
+                        lock_timeouts,
+                        show_us_max,
+                    });
                 let mut st = status.write().expect("status lock");
                 // The keeper owns `specialized`: it reads the live target list.
                 st.display = DisplayState {

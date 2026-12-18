@@ -28,6 +28,7 @@ $version = (Get-Content (Join-Path $dir 'VERSION') -Raw).Trim()
 Step "bundle $name, version $version, sha ok"
 
 # 2. Install over production (the real install path: tasks, rollback copy, restart).
+$installedMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 & (Join-Path $dir 'install.ps1') -Source $dir
 Step 'installed'
 
@@ -46,6 +47,21 @@ if (-not $s.display.specialized -or $s.display.width -ne 7680 -or -not $s.sender
     throw "status ok but the wall is not live: $($s | ConvertTo-Json -Depth 6 -Compress)"
 }
 Step "status ok: version $($s.version), specialized, 7680, sender $($s.sender.name) connected"
+
+# 3b. /api/windows serves the new engine's 10 s pacing windows (#36, songplayer's wall gate).
+$deadline = (Get-Date).AddSeconds(30)
+$w = @()
+while ((Get-Date) -lt $deadline) {
+    try { $w = @((Invoke-RestMethod "http://127.0.0.1:8930/api/windows?since_ms=$installedMs" -TimeoutSec 3).windows) } catch { $w = @() }
+    if ($w.Count -ge 1) { break }
+    Start-Sleep -Seconds 2
+}
+if ($w.Count -lt 1) { throw "no /api/windows window since the install within 30 s" }
+$last = $w[-1]
+if ($last.vblanks -lt 1 -or $last.start_ms -lt $installedMs -or $last.end_ms -le $last.start_ms) {
+    throw "bad /api/windows window: $($last | ConvertTo-Json -Compress)"
+}
+Step "api/windows: $($w.Count) window(s) since the install, last vblanks=$($last.vblanks) new=$($last.new) runs=$($last.runs -join ',')"
 
 # 4. The engine runs from this version's folder without a window on the operator's desktop.
 $app = Join-Path $Root "app\$version"
