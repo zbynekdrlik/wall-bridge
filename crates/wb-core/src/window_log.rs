@@ -29,8 +29,8 @@ pub struct WindowRecord {
 }
 
 /// The wall-clock span of the current window. Each window starts where the previous one
-/// ended, so a reader that pages with `since_ms = <last end_ms>` never skips or doubles one,
-/// whatever the lock waits or clock steps in between (#36 review).
+/// ended and lasts 1 ms or more, so a reader that pages with `since_ms = <last end_ms>` never
+/// skips or doubles one, whatever the lock waits or clock steps in between (#36 review).
 #[derive(Debug, Clone, Copy)]
 pub struct WindowSpan {
     start_ms: u64,
@@ -43,10 +43,10 @@ impl WindowSpan {
     }
 
     /// Ends the current window at `now_ms` and starts the next one there; returns the ended
-    /// window's (start, end). A clock stepped back ends it where it started, never earlier.
+    /// window's (start, end). A clock stepped back ends it 1 ms after it started, never earlier.
     pub fn close(&mut self, now_ms: u64) -> (u64, u64) {
         let start = self.start_ms;
-        let end = now_ms.max(start);
+        let end = now_ms.max(start + 1);
         self.start_ms = end;
         (start, end)
     }

@@ -345,6 +345,10 @@ pub fn run(
     // Every present of 8 ms or more, read on /api/status (#22). Kept across re-acquires;
     // `present` restarts at 1 with each acquire.
     let mut slow_ring = SlowShowRing::new(SLOW_SHOW_RING_LEN);
+    // Windows the busy `/api/windows` log could not take yet (#36). Preallocated (no allocation
+    // on the vblank path) and kept across re-acquires, so the windows before one are not lost.
+    const MAX_UNSENT: usize = 6;
+    let mut unsent: Vec<WindowRecord> = Vec::with_capacity(MAX_UNSENT);
     let mut attempt = 0usize;
 
     loop {
@@ -424,11 +428,9 @@ pub fn run(
         let mut loop_end_us_max = 0u64;
         let mut last_vblank: Option<Instant> = None;
         let mut window_start = Instant::now();
-        // Wall-clock spans of the windows for `/api/windows` (#36): each starts where the last
-        // ended. Windows the busy log could not take yet, preallocated (no allocation here).
+        // Wall-clock spans of the windows for `/api/windows` (#36): within one acquire each
+        // starts where the last ended.
         let mut span = WindowSpan::new(now_ms());
-        const MAX_UNSENT: usize = 6;
-        let mut unsent: Vec<WindowRecord> = Vec::with_capacity(MAX_UNSENT);
         // Gaps of 45 ms or more between Arena's new pictures (a late publish, #24).
         let mut gaps = GapWatch::new();
         let mut region = cfg.diag.region.and_then(|r| {
