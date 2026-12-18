@@ -1,5 +1,5 @@
 use wb_core::pacing::PacingWindow;
-use wb_core::window_log::{WindowLog, WindowRecord, WINDOW_LOG_LEN};
+use wb_core::window_log::{WindowLog, WindowRecord, WindowSpan, WINDOW_LOG_LEN};
 
 /// A 10 s window starting at `start_ms`, with `new` pictures.
 fn rec(start_ms: u64, new: u64) -> WindowRecord {
@@ -22,7 +22,30 @@ fn starts(v: &[WindowRecord]) -> Vec<u64> {
 
 #[test]
 fn keeps_one_hour_of_windows() {
-    assert_eq!(WINDOW_LOG_LEN, 360);
+    let mut log = WindowLog::new(WINDOW_LOG_LEN);
+    for i in 0..361u64 {
+        log.push(rec(i * 10_000, 300));
+    }
+    let kept = log.since(0);
+    assert_eq!(kept.len(), 360);
+    assert_eq!(kept[0].start_ms, 10_000, "the oldest window went");
+    assert_eq!(kept[359].start_ms, 3_600_000);
+}
+
+#[test]
+fn consecutive_windows_tile_without_gap_or_overlap() {
+    // A gate pages with since_ms = <last end_ms>: the next window must start exactly there.
+    let mut span = WindowSpan::new(1_000);
+    assert_eq!(span.close(11_003), (1_000, 11_003));
+    assert_eq!(span.close(21_010), (11_003, 21_010));
+    assert_eq!(span.close(31_000), (21_010, 31_000));
+}
+
+#[test]
+fn a_clock_stepped_back_never_ends_a_window_before_it_started() {
+    let mut span = WindowSpan::new(50_000);
+    assert_eq!(span.close(40_000), (50_000, 50_000));
+    assert_eq!(span.close(60_000), (50_000, 60_000));
 }
 
 #[test]
@@ -71,4 +94,27 @@ fn a_window_serializes_flat_with_its_runs_and_times() {
     assert_eq!(v["lock_timeouts"], 571);
     assert_eq!(v["show_us_max"], 6864);
     assert!(v.get("pacing").is_none(), "the pacing fields are flattened");
+    // songplayer's gate reads this payload (#36): exactly these keys.
+    let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        vec![
+            "arrival_ms_p50",
+            "arrival_ms_p90",
+            "drops",
+            "end_ms",
+            "interval_vb",
+            "lock_timeouts",
+            "missed_vblanks",
+            "new",
+            "phase_mean",
+            "queue",
+            "repeats",
+            "runs",
+            "show_us_max",
+            "start_ms",
+            "vblanks",
+        ]
+    );
 }
