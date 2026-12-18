@@ -8,8 +8,27 @@
 //! of Arena's 7680x1080 texture stays allocated in the driver (+33 MB per open, SNV
 //! 18.12.2026). An Arena restart removes the sender mapping (Hold, then a fresh Open) or
 //! changes the handle (Reopen).
+//!
+//! The same holds after a failed open or probe ([`SenderWatch::forget`]): the handle is
+//! opened again at the next check, but a failure that repeats on it backs off from
+//! [`FAILURE_REOPEN_MS`] to [`FAILURE_REOPEN_MAX_MS`] instead of costing 33 MB per check.
 
 use serde::Serialize;
+
+/// Gap before the second re-open of a handle that failed again; it doubles with each
+/// further failure. The first re-open after a failure waits only for the next check.
+pub const FAILURE_REOPEN_MS: u64 = 1_000;
+/// Longest gap between re-opens of a handle that keeps failing.
+pub const FAILURE_REOPEN_MAX_MS: u64 = 300_000;
+
+/// Gap after the last open before a handle that failed `failures` times in a row is
+/// opened again.
+fn failure_gap_ms(failures: u32) -> u64 {
+    match failures {
+        0 | 1 => 0,
+        n => (FAILURE_REOPEN_MS << (n - 2).min(16)).min(FAILURE_REOPEN_MAX_MS),
+    }
+}
 
 /// What the Windows side read for the sender at one check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,11 +73,15 @@ pub struct SenderWatch {
     listed: bool,
     size: (u32, u32),
     last_picture_ms: Option<u64>,
-    /// Opening the same handle again resets the reader's samples, so its next picture is
+    /// Opening a forgotten handle again resets the reader's samples, so its next picture is
     /// not a new one.
     resample_pending: bool,
     /// The handle dropped by [`SenderWatch::forget`].
     forgotten: Option<u32>,
+    /// Failed opens or probes of the same handle since its last real picture.
+    failures: u32,
+    /// When a handle was last opened.
+    last_open_ms: u64,
 }
 
 impl SenderWatch {
@@ -72,6 +95,8 @@ impl SenderWatch {
             last_picture_ms: None,
             resample_pending: false,
             forgotten: None,
+            failures: 0,
+            last_open_ms: 0,
         }
     }
 
@@ -82,38 +107,55 @@ impl SenderWatch {
             return;
         }
         self.last_picture_ms = Some(now_ms);
+        self.failures = 0;
     }
 
-    /// The engine could not open the handle or a probe failed: drop it, so the next check
-    /// opens the sender again.
+    /// The engine could not open the handle or a probe failed: drop it, so a later check
+    /// opens the sender again (backing off while the same handle keeps failing).
     pub fn forget(&mut self) {
-        self.forgotten = self.open.take();
+        if let Some(h) = self.open.take() {
+            self.forgotten = Some(h);
+            self.failures += 1;
+        }
         self.connected = false;
     }
 
     /// One check. `seen` is `None` when the sender's mapping cannot be read. A readable
     /// mapping is a live sender, listed or not.
-    pub fn tick(&mut self, _now_ms: u64, seen: Option<SenderSeen>) -> SenderAction {
+    pub fn tick(&mut self, now_ms: u64, seen: Option<SenderSeen>) -> SenderAction {
         match seen {
             Some(s) => {
-                self.connected = true;
                 self.listed = s.listed;
                 self.size = (s.width, s.height);
-                match self.open {
+                let action = match self.open {
                     None => {
-                        self.open = Some(s.handle);
-                        self.resample_pending = self.forgotten.take() == Some(s.handle);
+                        let again = self.forgotten == Some(s.handle);
+                        if again
+                            && now_ms.saturating_sub(self.last_open_ms)
+                                < failure_gap_ms(self.failures)
+                        {
+                            return SenderAction::Keep;
+                        }
+                        if !again {
+                            self.failures = 0;
+                        }
+                        self.forgotten = None;
+                        self.resample_pending = again;
                         SenderAction::Open(s.handle)
                     }
                     // A new handle is a new texture: its first picture counts as a real one.
                     Some(h) if h != s.handle => {
-                        self.open = Some(s.handle);
+                        self.failures = 0;
                         self.resample_pending = false;
                         SenderAction::Reopen(s.handle)
                     }
                     // Same handle: keep the open texture, static scene or not (#34).
-                    Some(_) => SenderAction::Keep,
-                }
+                    Some(_) => return SenderAction::Keep,
+                };
+                self.open = Some(s.handle);
+                self.connected = true;
+                self.last_open_ms = now_ms;
+                action
             }
             None => {
                 self.connected = false;
@@ -121,6 +163,7 @@ impl SenderWatch {
                 // Forget the handle: whatever comes back is opened fresh.
                 self.open = None;
                 self.forgotten = None;
+                self.failures = 0;
                 SenderAction::Hold
             }
         }
