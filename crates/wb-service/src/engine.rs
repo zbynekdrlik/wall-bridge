@@ -349,6 +349,9 @@ pub fn run(
     // on the vblank path) and kept across re-acquires, so the windows before one are not lost.
     const MAX_UNSENT: usize = 6;
     let mut unsent: Vec<WindowRecord> = Vec::with_capacity(MAX_UNSENT);
+    // Wall-clock spans of the windows for `/api/windows` (#36): within one acquire each starts
+    // where the last ended; a re-acquire restarts it, never before the last end.
+    let mut span = WindowSpan::new(now_ms());
     let mut attempt = 0usize;
 
     loop {
@@ -428,9 +431,7 @@ pub fn run(
         let mut loop_end_us_max = 0u64;
         let mut last_vblank: Option<Instant> = None;
         let mut window_start = Instant::now();
-        // Wall-clock spans of the windows for `/api/windows` (#36): within one acquire each
-        // starts where the last ended.
-        let mut span = WindowSpan::new(now_ms());
+        span.restart(now_ms());
         // Gaps of 45 ms or more between Arena's new pictures (a late publish, #24).
         let mut gaps = GapWatch::new();
         let mut region = cfg.diag.region.and_then(|r| {

@@ -42,6 +42,12 @@ impl WindowSpan {
         WindowSpan { start_ms }
     }
 
+    /// Starts the next window at `now_ms` after a pause that is no window (a re-acquire of the
+    /// wall), but never before the last window's end, even when the clock stepped back.
+    pub fn restart(&mut self, now_ms: u64) {
+        self.start_ms = self.start_ms.max(now_ms);
+    }
+
     /// Ends the current window at `now_ms` and starts the next one there; returns the ended
     /// window's (start, end). A clock stepped back ends it 1 ms after it started, never earlier.
     pub fn close(&mut self, now_ms: u64) -> (u64, u64) {
