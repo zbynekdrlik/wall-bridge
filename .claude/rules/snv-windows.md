@@ -19,11 +19,13 @@ paths:
   - A blocking `Map()` of the probe staging or a long wait on Arena's mutex near the end of the budget ran past the vblank: 23–76 missed / 10 s whenever Arena's pictures arrived just after our vblank. The MVP had the same problem.
   - The probe uses `D3D11_MAP_FLAG_DO_NOT_WAIT`, and the mutex wait is bounded by the time left.
   - No console logging and no `list_targets` on that path.
+  - State shared with the API thread (BELOW_NORMAL, so SongPlayer/OBS at High preempt it while it holds a read lock): take the lock with `try_write` and carry the value to the next window when it is busy (the `/api/windows` log, #36). Build the value before locking: in `lock.write().push(Rec { ms: t.elapsed() })` the lock is taken first.
 - **Missed vblanks:** count them from the time between `WaitForVBlank` returns. The MVP's swapchain counter is always 0 in Display.Core mode.
 - **Quitting Arena:** a graceful quit raises "Do you really want to quit? All unsaved progress will be lost" (Quit / Cancel / Save & Quit).
   - Never answer it for the operator. Cancel with Escape on the dialog.
   - Arena reads its Advanced Output preset at start and does not rewrite it on quit.
 - **Arena's own log:** `C:\Users\Resolume\AppData\Local\Resolume Arena\Resolume Arena log.txt` (local time, UTC+1). It is rewritten at every Arena start, so it holds nothing from before the last launch (no NDI history, 9.11.). Read it with a shared `FileStream`.
+- **Pacing history (#36):** `GET :8930/api/windows?since_ms=<unix ms>` gives the last hour of 10 s windows as JSON (runs, missed_vblanks, lock_timeouts, show_us_max, arrival p50/p90; windows tile exactly). Use it over parsing `engine.*.log`; the log is still needed for older windows and for fields the API lacks (probe_us_max, holds, slow probes).
 - **Clocks:** wall-bridge logs (`engine.*.log`, `late_gaps`, `slow_shows`) are UTC (`…Z`); the MCP shell's `Get-Date`, file times and the gpu csv are local (UTC+1). Compare with `(Get-Date).ToUniversalTime()`; on 19.11. a local 10:57 was read as 10:57Z and a wait ended an hour early.
 - **GUI clicks in Arena via MCP:** risky, a misclick can start a clip (clips only from the owner's Stream Deck). Prefer file / REST changes.
 - **MCP Shell:** output over ~70 kB is cut off, so filter on the PC.
