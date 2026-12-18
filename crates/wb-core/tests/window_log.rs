@@ -52,6 +52,18 @@ fn a_clock_stepped_back_still_gives_windows_of_1_ms_or_more_in_order() {
 }
 
 #[test]
+fn a_restart_after_a_pause_starts_then_but_never_before_the_last_end() {
+    // The engine restarts the span at each acquire of the wall: the pause in between is no
+    // window, and a clock stepped back meanwhile must not start one before the last end.
+    let mut span = WindowSpan::new(1_000);
+    assert_eq!(span.close(11_000), (1_000, 11_000));
+    span.restart(15_000);
+    assert_eq!(span.close(25_000), (15_000, 25_000));
+    span.restart(20_000);
+    assert_eq!(span.close(30_000), (25_000, 30_000));
+}
+
+#[test]
 fn since_returns_windows_started_at_or_after_the_time_oldest_first() {
     let mut log = WindowLog::new(10);
     for s in [0, 10_000, 20_000, 30_000] {
