@@ -66,6 +66,21 @@ fn static_scene_is_not_loss() {
     assert_eq!(s.last_picture_age_ms, Some(600_000));
 }
 
+#[test]
+fn static_scene_never_reopens_its_handle() {
+    // #34: every OpenSharedResource of Arena's 7680x1080 texture stays allocated in the
+    // driver (+33 MB per open, SNV 18.12.2026). The old stall re-open of the same handle
+    // leaked up to ~400 MB/h on an idle Arena, and after ~1 day the vblank thread's probe
+    // stalled 30-47 ms every 80 s (missed vblanks 8-33/h grew to 100-180/h).
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.picture(0);
+    assert_eq!(w.tick(0, seen(1)), SenderAction::Open(1));
+    for t in (500..=3_600_000).step_by(500) {
+        assert_eq!(w.tick(t, seen(1)), SenderAction::Keep, "at {t}");
+    }
+    assert!(w.state(3_600_000).connected);
+}
+
 fn unlisted(handle: u32) -> Option<SenderSeen> {
     Some(SenderSeen {
         listed: false,
