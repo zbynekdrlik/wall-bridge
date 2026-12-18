@@ -3655,7 +3655,7 @@ dependencies = [
 
 [[package]]
 name = "wb-core"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "serde",
  "serde_json",
@@ -3664,7 +3664,7 @@ dependencies = [
 
 [[package]]
 name = "wb-scanout"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "tracing",
  "windows",
@@ -3672,12 +3672,13 @@ dependencies = [
 
 [[package]]
 name = "wb-service"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "axum",
  "futures-util",
  "http-body-util",
  "rust-embed",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.28.0",
@@ -3694,7 +3695,7 @@ dependencies = [
 
 [[package]]
 name = "wb-spout"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "wb-core",
  "windows",
@@ -3702,7 +3703,7 @@ dependencies = [
 
 [[package]]
 name = "wb-topology"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "tracing",
  "wb-core",
@@ -3711,7 +3712,7 @@ dependencies = [
 
 [[package]]
 name = "wb-tray"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "arboard",
  "serde",
@@ -3727,7 +3728,7 @@ dependencies = [
 
 [[package]]
 name = "wb-ui"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "any_spawner",
  "console_error_panic_hook",

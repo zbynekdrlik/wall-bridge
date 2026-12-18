@@ -147,6 +147,7 @@ A Cargo workspace. Decision logic lives in pure crates that build, test and muta
   - `uptime`
 
   Field names are proposed to songplayer over `peer_send` first. The interface is agreed before it is built.
+- **`GET /api/windows?since_ms=<unix ms>`** (#36, songplayer#272): the engine's 10 s reporting windows that started at or after `since_ms`, oldest first, the last hour at most (`wb_core::window_log`). Each window has `start_ms` / `end_ms` and the `pacing` fields flattened (`runs[k]` = Arena pictures that stayed k + 1 vblanks), plus `lock_timeouts` and `show_us_max`. SongPlayer's wall gate reads Arena's cadence here instead of polling "Arena - Screen 2" with its own Spout readers, which made the wall's cadence ~3× more uneven (#33, A/B 18.12.2026).
 - **Dashboard:** one static page served by axum. It shows the status above and the version (`v<semver>`, build-time injected, verified by a DOM read after deploy, per `version-on-dashboard`).
 
 ### Tray

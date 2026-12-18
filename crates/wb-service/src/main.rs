@@ -110,6 +110,11 @@ fn main() {
         status.write().expect("status lock").topology.matches = true;
     }
 
+    // The last hour of 10 s pacing windows for `/api/windows` (#36).
+    let windows = Arc::new(RwLock::new(wb_core::window_log::WindowLog::new(
+        wb_core::window_log::WINDOW_LOG_LEN,
+    )));
+    let api_windows = windows.clone();
     let api_status = status.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let api_stop = stop.clone();
@@ -121,7 +126,7 @@ fn main() {
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(l) => {
                     info!(%addr, "status api listening");
-                    let app = wb_service::api::router(api_status, api_stop)
+                    let app = wb_service::api::router(api_status, api_windows, api_stop)
                         .into_make_service_with_connect_info::<std::net::SocketAddr>();
                     if let Err(e) = axum::serve(l, app).await {
                         error!(err = ?e, "status api stopped");
@@ -133,7 +138,7 @@ fn main() {
     })
     .expect("api thread");
 
-    match wb_service::engine::run(cfg, status, reacquire, stop) {
+    match wb_service::engine::run(cfg, status, windows, reacquire, stop) {
         Ok(()) => {
             info!("engine stopped gracefully, exiting");
             std::process::exit(0);

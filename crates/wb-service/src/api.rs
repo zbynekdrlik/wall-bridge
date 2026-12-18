@@ -1,9 +1,10 @@
-//! `GET /api/status` (JSON), `GET /api/ws` (the same JSON, pushed every second), the dashboard
+//! `GET /api/status` (JSON), `GET /api/ws` (the same JSON, pushed every second),
+//! `GET /api/windows?since_ms=` (the last hour of 10 s pacing windows, #36), the dashboard
 //! (the Leptos app from `crates/wb-ui`, embedded at build time, #31) and `POST /api/stop`
 //! (loopback only).
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, State};
+use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -16,8 +17,11 @@ use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
 use wb_core::status::Status;
 use wb_core::text_cache::TextCache;
+use wb_core::window_log::{WindowLog, WindowRecord};
 
 pub type Shared = Arc<RwLock<Status>>;
+/// The engine's last reporting windows, served on `/api/windows` (#36).
+pub type SharedWindows = Arc<RwLock<WindowLog>>;
 
 /// How often `/api/ws` pushes the status.
 pub const WS_PUSH: Duration = Duration::from_secs(1);
@@ -39,6 +43,7 @@ struct Ui;
 #[derive(Clone)]
 struct ApiState {
     status: Shared,
+    windows: SharedWindows,
     /// Set by `POST /api/stop`; the engine leaves its loop between probes and exits (#20).
     stop: Arc<AtomicBool>,
     /// The status JSON for the sockets, built at most once per [`WS_PUSH`] for all of them,
@@ -50,14 +55,16 @@ struct ApiState {
 
 /// The server must be served with `into_make_service_with_connect_info::<SocketAddr>()`,
 /// so `/api/stop` can tell loopback callers from the LAN.
-pub fn router(status: Shared, stop: Arc<AtomicBool>) -> Router {
+pub fn router(status: Shared, windows: SharedWindows, stop: Arc<AtomicBool>) -> Router {
     Router::new()
         .route("/api/status", get(status_json))
         .route("/api/ws", get(status_ws))
+        .route("/api/windows", get(windows_json))
         .route("/api/stop", post(stop_engine))
         .fallback(ui_file)
         .with_state(ApiState {
             status,
+            windows,
             stop,
             text: Arc::new(Mutex::new(TextCache::new(WS_PUSH.as_millis() as u64))),
             sockets: Arc::new(Semaphore::new(MAX_SOCKETS)),
@@ -76,6 +83,36 @@ fn status_text(s: &ApiState) -> Arc<str> {
 async fn status_json(State(s): State<ApiState>) -> impl IntoResponse {
     let body = s.status.read().expect("status lock poisoned").clone();
     ([(header::CACHE_CONTROL, "no-store")], Json(body))
+}
+
+#[derive(serde::Deserialize)]
+struct WindowsQuery {
+    /// Unix ms; windows that started earlier are left out.
+    since_ms: Option<u64>,
+}
+
+#[derive(serde::Serialize)]
+struct WindowsBody {
+    windows: Vec<WindowRecord>,
+}
+
+/// The kept windows that started at or after `since_ms` (all without it), oldest first. A
+/// `since_ms` that is not a number is answered 400 by the query extractor.
+async fn windows_json(
+    State(s): State<ApiState>,
+    Query(q): Query<WindowsQuery>,
+) -> impl IntoResponse {
+    let since_ms = q.since_ms.unwrap_or(0);
+    let windows = s
+        .windows
+        .read()
+        .expect("window log lock poisoned")
+        .since(since_ms);
+    debug!(since_ms, windows = windows.len(), "windows read");
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(WindowsBody { windows }),
+    )
 }
 
 async fn status_ws(
