@@ -515,7 +515,7 @@ pub fn run(
                 if listed_now.is_some() {
                     was_listed = listed_now;
                 }
-                match watch.tick(seen) {
+                match watch.tick(now_ms(), seen) {
                     SenderAction::Keep => {}
                     SenderAction::Open(h) | SenderAction::Reopen(h) => {
                         let what = if reader.open_handle().is_some() {

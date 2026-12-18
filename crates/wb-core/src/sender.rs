@@ -93,7 +93,7 @@ impl SenderWatch {
 
     /// One check. `seen` is `None` when the sender's mapping cannot be read. A readable
     /// mapping is a live sender, listed or not.
-    pub fn tick(&mut self, seen: Option<SenderSeen>) -> SenderAction {
+    pub fn tick(&mut self, _now_ms: u64, seen: Option<SenderSeen>) -> SenderAction {
         match seen {
             Some(s) => {
                 self.connected = true;
