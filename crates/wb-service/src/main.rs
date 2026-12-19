@@ -111,7 +111,9 @@ fn main() {
     }
 
     // Arena's crash folders, before BugSplat posts and deletes them at Arena's relaunch (#39).
-    match wb_service::crash_keep::Paths::of_this_user(PathBuf::from(ROOT).join("crashes")) {
+    match wb_service::crash_keep::Paths::of_this_user(
+        PathBuf::from(ROOT).join("crashes").join("arena"),
+    ) {
         Some(paths) => {
             wb_service::priority::spawn_helper("crash-keep", move || {
                 wb_service::crash_keep::run(paths)

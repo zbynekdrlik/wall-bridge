@@ -29,7 +29,8 @@ pub struct Paths {
     pub temp: PathBuf,
     /// `%LOCALAPPDATA%\Resolume Arena\Resolume Arena log.txt`
     pub arena_log: PathBuf,
-    /// `C:\ProgramData\WallBridge\crashes`
+    /// `C:\ProgramData\WallBridge\crashes\arena`. The keep owns this folder: the pass prunes
+    /// every crash copy in it beyond the newest few.
     pub archive: PathBuf,
 }
 
