@@ -110,6 +110,17 @@ fn main() {
         status.write().expect("status lock").topology.matches = true;
     }
 
+    // Arena's crash folders, before BugSplat posts and deletes them at Arena's relaunch (#39).
+    match wb_service::crash_keep::Paths::of_this_user(PathBuf::from(ROOT).join("crashes")) {
+        Some(paths) => {
+            wb_service::priority::spawn_helper("crash-keep", move || {
+                wb_service::crash_keep::run(paths)
+            })
+            .expect("crash-keep thread");
+        }
+        None => error!("no LOCALAPPDATA: arena crash folders are not kept"),
+    }
+
     // The last hour of 10 s pacing windows for `/api/windows` (#36).
     let windows = Arc::new(RwLock::new(wb_core::window_log::WindowLog::new(
         wb_core::window_log::WINDOW_LOG_LEN,
