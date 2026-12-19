@@ -9,11 +9,20 @@
 # Runs as Resolume in session 1: task \WallBridge\ArenaCrashKeepInterim, logon trigger, through
 # `conhost.exe --headless` so no window shows. Remove the task and this script once the engine
 # release with the crash-keep thread is live.
+#
+# The parameters exist for a test run against a scratch folder (never the real BugSplat folder:
+# BugSplat would post a fake crash at Arena's next start). -Passes 0 loops forever.
+param(
+    [string]$Source = (Join-Path $env:TEMP 'BugSplat'),
+    [string]$Dest = 'C:\ProgramData\WallBridge\crashes\interim',
+    [string]$ArenaLog = (Join-Path $env:LOCALAPPDATA 'Resolume Arena\Resolume Arena log.txt'),
+    [int]$Passes = 0
+)
 $ErrorActionPreference = 'Stop'
 
-$src = Join-Path $env:TEMP 'BugSplat'
-$dst = 'C:\ProgramData\WallBridge\crashes\interim'
-$arenaLog = Join-Path $env:LOCALAPPDATA 'Resolume Arena\Resolume Arena log.txt'
+$src = $Source
+$dst = $Dest
+$arenaLog = $ArenaLog
 # Files BugSplat writes into every session folder at Arena's start; anything else is a crash.
 $sessionFiles = @('BugSplat.log', 'BugSplatCrashData.json')
 
@@ -35,8 +44,10 @@ function Copy-Shared([string]$From, [string]$To) {
 
 $seen = @{}
 $lastError = ''
+$pass = 0
 Write-Note "started pid $PID src $src"
-while ($true) {
+while ($Passes -eq 0 -or $pass -lt $Passes) {
+    $pass++
     try {
         if (Test-Path $src) {
             $null = robocopy $src (Join-Path $dst 'bugsplat') /E /R:0 /W:0 /NP /NFL /NDL /NJH /NJS
@@ -61,5 +72,5 @@ while ($true) {
             Write-Note "error: $lastError"
         }
     }
-    Start-Sleep -Seconds 2
+    if ($Passes -eq 0 -or $pass -lt $Passes) { Start-Sleep -Seconds 2 }
 }
