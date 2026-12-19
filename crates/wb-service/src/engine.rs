@@ -12,6 +12,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tracing::{debug, error, info, warn};
 use wb_core::config::Config;
 use wb_core::health::{evaluate, Inputs};
+use wb_core::miss_diag::{join_labels, Miss, ReportTime, SlowPoll, SLOW_POLL_US};
 use wb_core::pacing::{Pacer, Show};
 use wb_core::region_watch::{
     break_chain, clamp_region, FailAction, FailStreak, GapWatch, MonoMs, RegionWatch, StageRing,
@@ -430,6 +431,16 @@ pub fn run(
         let mut check_us_max = 0u64;
         let mut loop_end_us_max = 0u64;
         let mut last_vblank: Option<Instant> = None;
+        // Slow polls and late wakes in this window, to tell where a miss came from (#38).
+        // Preallocated: nothing is allocated on the vblank path.
+        const MAX_SLOW_POLLS: usize = 16;
+        const MAX_MISSES: usize = 16;
+        let mut slow_polls: Vec<SlowPoll> = Vec::with_capacity(MAX_SLOW_POLLS);
+        let mut slow_polls_dropped = 0u64;
+        let mut misses: Vec<Miss> = Vec::with_capacity(MAX_MISSES);
+        let mut misses_dropped = 0u64;
+        // The window report that ran after the last wake, if one did.
+        let mut report_ran: Option<ReportTime> = None;
         let mut window_start = Instant::now();
         span.restart(now_ms());
         // Gaps of 45 ms or more between Arena's new pictures (a late publish, #24).
@@ -459,14 +470,31 @@ pub fn run(
                 info!(presents, "graceful stop: Spout closed, releasing the wall");
                 return Ok(());
             }
+            let wait_at_us = last_vblank.map_or(0, |p| p.elapsed().as_micros() as u64);
             if let Err(e) = scanout.wait_vblank() {
                 error!(err = ?e, "wait for vblank failed, re-acquiring the display");
                 break;
             }
             let wake = Instant::now();
+            let report = report_ran.take();
             if let Some(prev) = last_vblank {
                 // Counted only; the window line reports it (no log write on the vblank path).
-                missed += missed_between(wake.duration_since(prev).as_micros() as u64, period_us);
+                let dt_us = wake.duration_since(prev).as_micros() as u64;
+                let m = missed_between(dt_us, period_us);
+                missed += m;
+                if m > 0 {
+                    if misses.len() < MAX_MISSES {
+                        misses.push(Miss {
+                            at_ms: now_ms(),
+                            missed: m,
+                            dt_us,
+                            wait_at_us,
+                            report,
+                        });
+                    } else {
+                        misses_dropped += 1;
+                    }
+                }
             }
             last_vblank = Some(wake);
 
@@ -588,7 +616,21 @@ pub fn run(
                     arrived_slot = Some(slot);
                     slots[slot].clone()
                 });
-                probe_us_max = probe_us_max.max(t.elapsed().as_micros() as u64);
+                let us = t.elapsed().as_micros() as u64;
+                probe_us_max = probe_us_max.max(us);
+                if us >= SLOW_POLL_US {
+                    if slow_polls.len() < MAX_SLOW_POLLS {
+                        slow_polls.push(SlowPoll {
+                            at_ms: now_ms().saturating_sub(us / 1000),
+                            offset_us: t.duration_since(wake).as_micros() as u64,
+                            total_us: us,
+                            outcome: poll_outcome(&probe),
+                            steps: reader.last_steps(),
+                        });
+                    } else {
+                        slow_polls_dropped += 1;
+                    }
+                }
                 match probe {
                     Ok(Probe::New) => {
                         if let Some(us) = arrived_off_us {
@@ -625,6 +667,7 @@ pub fn run(
 
             // Reporting window.
             if window_start.elapsed().as_secs() >= WINDOW_S {
+                let report_t = Instant::now();
                 let mut w = pacer.window();
                 w.missed_vblanks = missed;
                 (w.arrival_ms_p50, w.arrival_ms_p90) = percentiles_ms(&mut arrivals);
@@ -684,6 +727,10 @@ pub fn run(
                     late_gaps = %late_txt,
                     late_gaps_dropped = late_dropped,
                     lock_bypassed = reader.take_bypassed(),
+                    slow_polls = %join_labels(&slow_polls, SlowPoll::label),
+                    slow_polls_dropped,
+                    misses = %join_labels(&misses, Miss::label),
+                    misses_dropped,
                     "window"
                 );
                 if let Some(rp) = region.as_mut() {
@@ -711,6 +758,10 @@ pub fn run(
                 holds.clear();
                 holds_dropped = 0;
                 slow_shows.clear();
+                slow_polls.clear();
+                slow_polls_dropped = 0;
+                misses.clear();
+                misses_dropped = 0;
                 let (start_ms, end_ms) = span.close(now_ms());
                 if unsent.len() == MAX_UNSENT {
                     unsent.remove(0);
@@ -738,7 +789,9 @@ pub fn run(
                     }
                     Err(TryLockError::Poisoned(_)) => panic!("window log lock poisoned"),
                 }
+                let lock_t = Instant::now();
                 let mut st = status.write().expect("status lock");
+                let status_lock_us = lock_t.elapsed().as_micros() as u64;
                 // The keeper owns `specialized`: it reads the live target list.
                 st.display = DisplayState {
                     specialized: st.display.specialized,
@@ -764,6 +817,10 @@ pub fn run(
                 check_us_max = 0;
                 loop_end_us_max = 0;
                 window_start = Instant::now();
+                report_ran = Some(ReportTime {
+                    total_us: report_t.elapsed().as_micros() as u64,
+                    status_lock_us,
+                });
             }
         }
         drop(scanout);
@@ -773,6 +830,17 @@ pub fn run(
             started.elapsed().as_secs(),
         );
         std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+/// The outcome of one `Reader::poll`, for a slow poll's record (#38).
+fn poll_outcome(p: &Result<Probe>) -> &'static str {
+    match p {
+        Ok(Probe::New) => "new",
+        Ok(Probe::Same) => "same",
+        Ok(Probe::Busy) => "busy",
+        Ok(Probe::LockTimeout) => "lock_timeout",
+        Err(_) => "error",
     }
 }
 
