@@ -3,7 +3,8 @@
 use wb_core::config::Config;
 use wb_core::preset::{Crop, Mode, Output, Preset, PresetError, PresetFile, Source};
 use wb_core::preset_edit::{
-    error_text, rate_text, DisplayInfo, Draft, Inventory, SeenDisplay, SenderInfo, Side,
+    error_text, rate_text, sender_names, DisplayInfo, Draft, Inventory, SeenDisplay, SenderInfo,
+    Side,
 };
 
 const FHD: Mode = Mode {
@@ -304,6 +305,16 @@ fn a_preset_of_another_venue_moves_to_the_displays_here() {
     );
     d.give(3, "LED3_X", &inv);
     assert_eq!(d.outputs[3].mode, Some(FHD));
+    // An unused card before it does not shift the output.
+    d.set_used(0, false);
+    d.outputs[0].monitor = "LED0_X".into();
+    d.give(1, "LED0_X", &inv);
+    assert_eq!(d.outputs[0].monitor, "LED0_X");
+    assert_eq!(d.outputs[0].picture, Some(1));
+    // A card that is not in the preset is given nothing.
+    d.set_used(0, false);
+    d.give(0, "LED1_X", &inv);
+    assert_eq!(d.outputs[0].monitor, "LED0_X");
     // The joined wall has no displays to choose from.
     d.set_surround(true, &inv);
     assert_eq!(d.fit_note(&inv), None);
@@ -602,4 +613,21 @@ fn the_preferred_size_nearest_60_hz_is_offered_first() {
     );
     // Modes not readable: the display is still listed.
     assert!(inv.displays[1].modes.is_empty());
+}
+
+#[test]
+fn senders_named_in_the_presets_or_the_config_are_looked_up_too() {
+    let cfg = Config::default();
+    let mut file = PresetFile::from_config(&cfg);
+    let mut p = empty();
+    p.outputs = vec![black("LED0"), black("LED1"), black("LED2")];
+    for (o, name) in p.outputs[1..].iter_mut().zip(["Zabudnutý", "4K"]) {
+        o.source = Some(Source {
+            sender: name.into(),
+            crop: None,
+        });
+    }
+    file.presets = vec![p];
+    let names = sender_names(vec!["4K".into(), "A".into()], &file, &cfg);
+    assert_eq!(names, ["4K", "A", "Zabudnutý", "Arena - Screen 2"]);
 }

@@ -1,7 +1,7 @@
 //! The dashboard's text, computed from the `/api/status` JSON (#31). The Leptos UI only
 //! renders what these functions return.
 
-use wb_core::dashboard::{headline, preset_line, rows, StatusView};
+use wb_core::dashboard::{headline, preset_line, preset_mark, rows, StatusView};
 use wb_core::health::{Reason, State};
 use wb_core::pacing::PacingWindow;
 use wb_core::sender::SenderState;
@@ -228,6 +228,20 @@ fn the_running_preset_is_named_with_what_it_does() {
     let (class, text, why) = preset_line(&view(&s)).unwrap();
     assert_eq!((class, text.as_str()), ("ok", "Beží: Akcia"));
     assert_eq!(why.as_deref(), Some("Preset „B“ sa nezapol."));
+}
+
+#[test]
+fn the_list_marks_a_dark_preset_as_dark() {
+    let mut s = status(State::Ok);
+    let mark = |s: &Status| preset_mark(&view(s)).map(|(n, c, t)| (n, c, t.to_string()));
+    assert_eq!(mark(&s), None);
+    s.begin(&config_wall(&Default::default()), true);
+    let of = |class, text: &str| Some(("SNV".to_string(), class, text.to_string()));
+    assert_eq!(mark(&s), of("warn", "zapína sa"));
+    s.preset.switching = false;
+    assert_eq!(mark(&s), of("warn", "nesvieti"));
+    s.outputs[0].display.target_acquired = true;
+    assert_eq!(mark(&s), of("on", "beží"));
 }
 
 /// A status without the preset (an older engine behind an open page) is still read.
