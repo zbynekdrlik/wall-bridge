@@ -14,9 +14,11 @@ pub struct Arrival {
     pub qpc: i64,
     /// Since when the look before had been asked, which still found the old picture.
     pub late_max_us: u64,
-    /// How long after `qpc` the GPU's answer was there: a busy GPU looks later than asked.
+    /// How long after `qpc` the GPU's answer was read: the GPU looked some time before. It is
+    /// read at one of the next looks, so it is never short.
     pub read_us: u64,
-    /// The whole span is shorter than the engine's pause before the vblank.
+    /// No pause before a vblank lay in front of the look, and the answer was not late: the pause
+    /// and the looks around it take less than two pauses.
     pub exact: bool,
 }
 
@@ -50,11 +52,13 @@ impl Looks {
             return None;
         }
         let us = |from: Instant, to: Instant| to.duration_since(from).as_micros() as u64;
+        let late_max_us = us(before.asked, look.asked);
+        let read_us = us(look.asked, look.read);
         Some(Arrival {
             qpc,
-            late_max_us: us(before.asked, look.asked),
-            read_us: us(look.asked, look.read),
-            exact: us(before.asked, look.read) < pause_us,
+            late_max_us,
+            read_us,
+            exact: late_max_us < pause_us && read_us < 2 * pause_us,
         })
     }
 }

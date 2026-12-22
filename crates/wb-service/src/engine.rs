@@ -334,8 +334,9 @@ pub struct Job {
 }
 
 /// One display is opened at a time: applying a mode fails when another output changed the
-/// display state in between.
-static OPENING: Mutex<()> = Mutex::new(());
+/// display state in between. The keeper holds it while it parts the wall: a worker that takes a
+/// panel meanwhile makes the driver refuse the new layout (22.12.2026, #40).
+pub static OPENING: Mutex<()> = Mutex::new(());
 
 /// For each output: drop the display and open it again, because Windows put it on the desktop.
 pub type Reacquire = [AtomicBool; MAX_OUTPUTS];
@@ -469,7 +470,10 @@ pub fn run(job: Job) -> Result<()> {
                     let mut st = job.status.write().expect("status lock");
                     st.set_hopeless(job.index);
                 }
-                sleep_unless_stopped(halt, wait);
+                // The keeper has just joined the wall: it is there now.
+                sleep_until(wait, || {
+                    halt.now() || job.reacquire[job.index].swap(false, Ordering::SeqCst)
+                });
                 continue;
             }
         };
@@ -1013,8 +1017,12 @@ fn poll_outcome(p: &Result<Probe>) -> &'static str {
 /// Sleeps `secs`, in 100 ms steps, returning early when a graceful stop is requested, so the
 /// installer's 10 s grace is enough while the wall is not acquired (TVs off, #20).
 fn sleep_unless_stopped(halt: &Halt, secs: u64) {
+    sleep_until(secs, || halt.now());
+}
+
+fn sleep_until(secs: u64, woken: impl Fn() -> bool) {
     let end = Instant::now() + std::time::Duration::from_secs(secs);
-    while Instant::now() < end && !halt.now() {
+    while Instant::now() < end && !woken() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }

@@ -609,7 +609,8 @@ fn output_card(page: Page, d: &Draft, inv: &Inventory, i: usize) -> AnyView {
             view! { <option value=m.hz_milli.to_string() selected=on>{rate_text(m.hz_milli)}</option> }
         })
         .collect_view();
-    let free = (o.used && !o.connected && !d.surround).then(|| d.free_displays(inv));
+    let in_wall = d.in_wall(i, inv);
+    let free = (o.used && !o.connected && !in_wall && !d.surround).then(|| d.free_displays(inv));
     let give = free.filter(|f| !f.is_empty()).map(|free| {
         let options = free
             .into_iter()
@@ -652,7 +653,10 @@ fn output_card(page: Page, d: &Draft, inv: &Inventory, i: usize) -> AnyView {
             <strong>{title}</strong>
             {name.map(|n| view! { <div class="hint">{n}</div> })}
             {joined.map(|j| view! { <div class="hint">{j.text()}</div> })}
-            {(!o.connected).then(|| view! { <div class="warn">"Displej nie je pripojený."</div> })}
+            {in_wall.then(|| view! {
+                <div class="hint">"Displej je teraz súčasťou spojenej steny. Pri zapnutí presetu sa od nej oddelí."</div>
+            })}
+            {(!o.connected && !in_wall).then(|| view! { <div class="warn">"Displej nie je pripojený."</div> })}
             {o.on_desktop.then(|| view! {
                 <div class="warn">"Displej je teraz na pracovnej ploche Windows. Keď ho dáš do presetu a ten zapneš, z plochy zmizne."</div>
             })}

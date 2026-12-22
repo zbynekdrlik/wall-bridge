@@ -4,7 +4,7 @@
 //! that matches the definition.
 
 use crate::api::Shared;
-use crate::engine::Reacquire;
+use crate::engine::{Reacquire, OPENING};
 use crate::supervisor::KeepSurround;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, TryLockError};
@@ -178,6 +178,7 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<Reacquire>, keep: KeepSur
         }
         if !*kept {
             if wall_target_present(&targets(), &cfg.wall.monitor) {
+                let _no_worker = OPENING.lock().unwrap_or_else(|e| e.into_inner());
                 let action = part(&mut h, now_ms());
                 act(&action, nv.as_ref(), &def, &cfg, &pinned, &mut h);
                 log_give_up(&action, &h, &mut gave_up_logged);

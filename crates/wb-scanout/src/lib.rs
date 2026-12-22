@@ -315,7 +315,14 @@ fn plain_modes(
             out.push((m, p));
         }
     }
-    tracing::debug!(modes = ?out.iter().map(|(_, m)| m).collect::<Vec<_>>(), "display modes");
+    // Windows lists each one several times (675 entries for 123 modes, 22.12.2026).
+    let mut modes: Vec<Mode> = vec![];
+    for (_, m) in &out {
+        if !modes.contains(m) {
+            modes.push(*m);
+        }
+    }
+    tracing::debug!(?modes, "display modes");
     Ok(out)
 }
 

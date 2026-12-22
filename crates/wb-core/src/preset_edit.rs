@@ -6,6 +6,7 @@ use crate::connector::Connector;
 use crate::preset::{
     pick_mode, Crop, Mode, Output, Preset, PresetError, PresetFile, Source, MAX_OUTPUTS,
 };
+use crate::status::same_make;
 use serde::{Deserialize, Serialize};
 
 /// A display the card sees now.
@@ -350,15 +351,29 @@ impl Draft {
             .retain(|o| o.used || !same_display(&o.monitor, monitor));
     }
 
+    /// Whether the output's display is a panel of the wall that is joined now: it is not there by
+    /// itself, and the engine parts the wall when the preset is switched on.
+    pub fn in_wall(&self, output: usize, inv: &Inventory) -> bool {
+        let (Some(o), Some(wide)) = (self.outputs.get(output), &inv.surround) else {
+            return false;
+        };
+        let panel = |id: &str| same_make(id, &wide.monitor);
+        !self.surround
+            && !o.connected
+            && panel(&o.monitor)
+            && !inv.displays.iter().any(|i| panel(&i.monitor))
+    }
+
     /// Said above the cards when the preset's displays and the connected ones do not match.
     pub fn fit_note(&self, inv: &Inventory) -> Option<String> {
         if self.surround {
             return None;
         }
-        let missing = self
-            .outputs
-            .iter()
-            .filter(|o| o.used && !o.connected)
+        let missing = (0..self.outputs.len())
+            .filter(|&i| {
+                let o = &self.outputs[i];
+                o.used && !o.connected && !self.in_wall(i, inv)
+            })
             .count();
         let free = self.free_displays(inv).len();
         if missing == 0 {
