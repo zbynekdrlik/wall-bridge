@@ -46,12 +46,15 @@ impl Looks {
     /// one: the first look of an opening.
     pub fn new_picture(&mut self, look: Look, qpc: i64, pause_us: u64) -> Option<Arrival> {
         let before = self.last.replace(look)?;
-        let late_max_us = (look.asked - before.asked).as_micros() as u64;
+        if before.opening != look.opening {
+            return None;
+        }
+        let us = |from: Instant, to: Instant| to.duration_since(from).as_micros() as u64;
         Some(Arrival {
             qpc,
-            late_max_us,
-            read_us: 0,
-            exact: late_max_us < pause_us,
+            late_max_us: us(before.asked, look.asked),
+            read_us: us(look.asked, look.read),
+            exact: us(before.asked, look.read) < pause_us,
         })
     }
 }
