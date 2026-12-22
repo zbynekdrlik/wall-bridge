@@ -8,13 +8,16 @@ pub const KEPT: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Arrival {
-    /// `QueryPerformanceCounter` when the new picture was seen.
+    /// `QueryPerformanceCounter` at the look that found the new picture.
     pub qpc: i64,
-    /// An earlier look in the same refresh still found the old picture, so it came within one
-    /// polling step before `qpc`. Otherwise it came some time since the last refresh's looks
-    /// ended, up to a few ms earlier.
+    /// The look at most [`STEP_MS`] before still found the old picture, so it came between the
+    /// two. Otherwise it may have come several ms before `qpc`.
     pub exact: bool,
 }
+
+/// The longest time between two looks of one polling run, in ms: its sleep and the GPU's answer.
+/// Longer means a pause before the vblank or a wait for the sender's lock lay between.
+const STEP_MS: i64 = 2;
 
 /// Tells the instant of each new picture from the instants at which the sender's texture was
 /// sampled (in ticks).
@@ -30,10 +33,13 @@ impl Looks {
     }
 
     /// The sample of `at` holds another picture.
-    pub fn new_picture(&mut self, at: i64, _hz: i64) -> Option<Arrival> {
+    /// `None` when nothing says that it is
+    /// a new one: the first look at a texture.
+    pub fn new_picture(&mut self, at: i64, hz: i64) -> Option<Arrival> {
+        let before = self.last.replace(at)?;
         Some(Arrival {
             qpc: at,
-            exact: self.last.is_some(),
+            exact: at - before <= hz * STEP_MS / 1000,
         })
     }
 

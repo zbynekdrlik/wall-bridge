@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tracing::{debug, error, info, warn};
-use wb_core::arrivals::Arrival;
+use wb_core::arrivals::Looks;
 use wb_core::config::Config;
 use wb_core::miss_diag::{join_labels, Miss, ReportTime, SlowPoll, SLOW_POLL_US};
 use wb_core::numbers::Step;
@@ -385,6 +385,7 @@ pub fn run(job: Job) -> Result<()> {
     info!(adapter = %adapter, "d3d11 device created");
     let mut reader = Reader::new(&device, sender_name, crop)?;
     let mut watch = SenderWatch::new(sender_name);
+    let (mut looks, qpc_hz) = (Looks::default(), crate::qpc::hz());
     // Last listed state of a readable sender, to log each change once (#29).
     let mut was_listed: Option<bool> = None;
     // Every present of 8 ms or more, read on /api/status (#22). Kept across re-acquires;
@@ -686,6 +687,7 @@ pub fn run(job: Job) -> Result<()> {
                         } else {
                             "open"
                         };
+                        looks.forget();
                         match reader.open(h) {
                             Ok(()) => {
                                 info!(
@@ -713,6 +715,7 @@ pub fn run(job: Job) -> Result<()> {
                     }
                     SenderAction::Refresh => {
                         reader.refresh();
+                        looks.forget();
                         info!(
                             handle = format_args!("0x{:x}", reader.open_handle().unwrap_or(0)),
                             "sender refreshed after no new picture (texture kept, #34)"
@@ -732,10 +735,8 @@ pub fn run(job: Job) -> Result<()> {
 
             // Watch the sender until shortly before the next vblank.
             let budget = std::time::Duration::from_micros(period_us.saturating_sub(guard_us));
-            let mut looked = false;
             while wake.elapsed() < budget {
                 let mut arrived_off_us = None;
-                let mut arrived_qpc = 0;
                 let mut arrived_slot = None;
                 let t = Instant::now();
                 // Never wait for Arena's mutex past the guard.
@@ -743,7 +744,6 @@ pub fn run(job: Job) -> Result<()> {
                 let probe = reader.poll(&ctx, left_ms.min(2), || {
                     let off_us = wake.elapsed().as_micros() as u64;
                     arrived_off_us = Some(off_us);
-                    arrived_qpc = crate::qpc::now();
                     let slot = pacer.arrive(off_us as f64 / period_us as f64);
                     arrived_slot = Some(slot);
                     match scaler.as_ref().and_then(Scaler::input) {
@@ -772,9 +772,11 @@ pub fn run(job: Job) -> Result<()> {
                             arrivals.push(us);
                             // Never waits: a reader of the page costs at most one entry.
                             if job.lead {
-                                if let Ok(mut log) = job.arrivals.try_lock() {
-                                    let (qpc, exact) = (arrived_qpc, looked);
-                                    log.push(sender_name, Arrival { qpc, exact });
+                                let at = crate::qpc::at(reader.sampled());
+                                if let Some(a) = looks.new_picture(at, qpc_hz) {
+                                    if let Ok(mut log) = job.arrivals.try_lock() {
+                                        log.push(sender_name, a);
+                                    }
                                 }
                             }
                         }
@@ -793,7 +795,9 @@ pub fn run(job: Job) -> Result<()> {
                         break;
                     }
                     Ok(Probe::Same) => {
-                        looked = true;
+                        if job.lead {
+                            looks.same(crate::qpc::at(reader.sampled()));
+                        }
                         std::thread::sleep(std::time::Duration::from_micros(PROBE_SLEEP_US))
                     }
                     Ok(Probe::LockTimeout) => lock_timeouts += 1,

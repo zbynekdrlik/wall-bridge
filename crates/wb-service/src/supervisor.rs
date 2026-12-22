@@ -42,6 +42,9 @@ pub struct Engine {
     pub requests: Receiver<SwitchRequest>,
 }
 
+/// Reads of the displays before a failure counts as "none there" when a preset is given up.
+const TARGET_READS: u32 = 10;
+
 fn targets() -> Vec<String> {
     wb_scanout::list_targets().unwrap_or_else(|e| {
         warn!(err = ?e, "list display targets failed");
@@ -132,13 +135,14 @@ impl Engine {
                     let running = sw.running().clone();
                     error!(preset = %running.name, %why, "preset did not come up and the previous one cannot, waiting for its displays");
                     self.tell(Some(still_dark(&running.name, &why)));
-                    self.presets.hold(false);
                     if let Some(r) = waiting.take() {
+                        // Read before others may save again.
                         let mut saved = self.presets.get().presets.into_iter();
                         let before = saved.find(|p| p.name == r.preset.name);
                         late = Some((r.preset, before));
                         let _ = r.reply.send(Err(why));
                     }
+                    self.presets.hold(false);
                     let Some(w) = self.replace(workers, &running, false, started)? else {
                         return Ok(());
                     };
@@ -247,6 +251,14 @@ impl Engine {
     /// starts none after it: until [`Engine::replace`] it keeps nothing.
     fn targets_at_rest(&self) -> Vec<String> {
         while !self.set_keep(false) && !self.stop.load(Ordering::SeqCst) {
+            std::thread::sleep(TICK);
+        }
+        // One failed read would look like displays that are gone.
+        for _ in 0..TARGET_READS {
+            match wb_scanout::list_targets() {
+                Ok(t) => return t,
+                Err(e) => warn!(err = ?e, "list display targets failed, reading again"),
+            }
             std::thread::sleep(TICK);
         }
         targets()

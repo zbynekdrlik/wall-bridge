@@ -203,7 +203,8 @@ impl PresetStore {
     ) -> Result<PresetFile, SaveError> {
         let mut inner = self.inner.lock().expect("presets lock poisoned");
         let now = inner.file.presets.iter().find(|p| p.name == preset.name);
-        if now != before {
+        // Saved meanwhile in the very form that runs now: nothing is lost.
+        if now != before && now != Some(preset) {
             return Err(SaveError::Stale);
         }
         self.make_active(&mut inner, preset)

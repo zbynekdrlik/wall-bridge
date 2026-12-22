@@ -8,6 +8,11 @@ pub fn now() -> i64 {
     t
 }
 
+/// The counter at `t`, a moment ago.
+pub fn at(t: std::time::Instant) -> i64 {
+    now() - (t.elapsed().as_nanos() as i128 * hz() as i128 / 1_000_000_000) as i64
+}
+
 /// Ticks per second.
 #[cfg(windows)]
 pub fn hz() -> i64 {
