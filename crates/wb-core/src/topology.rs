@@ -72,6 +72,16 @@ pub struct KeeperHistory {
 }
 
 impl KeeperHistory {
+    /// The running preset has no Surround (#40): nothing is kept, so nothing differs. What was
+    /// counted for the wall starts over when a preset wants it again.
+    pub fn not_kept(&mut self) {
+        *self = KeeperHistory {
+            matches: true,
+            last_restore_ms: self.last_restore_ms,
+            ..KeeperHistory::default()
+        };
+    }
+
     /// Record the outcome of a restore started by [`decide`].
     pub fn restore_finished(&mut self, now_ms: u64, ok: bool) {
         self.last_restore_ms = Some(now_ms);

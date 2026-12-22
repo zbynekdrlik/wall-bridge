@@ -597,3 +597,23 @@ fn unreadable_layout_with_a_live_span_clears_missing_and_unknown() {
     assert!(h.missing.is_empty());
     assert!(!h.unknown);
 }
+
+#[test]
+fn a_preset_without_a_surround_clears_what_was_counted_for_the_wall() {
+    let mut h = KeeperHistory::default();
+    for i in 0..wb_core::topology::MAX_FAILS as u64 {
+        h.restore_finished(100 + i, false);
+    }
+    h.gave_up = true;
+    h.missing = vec![1];
+    h.unknown = true;
+    h.not_kept();
+    assert!(h.matches);
+    assert!(!h.gave_up && !h.unknown && h.missing.is_empty());
+    assert_eq!(h.failures(200), 0);
+    // The time of the last restore is history, not a fault.
+    assert_eq!(
+        h.last_restore_ms,
+        Some(100 + wb_core::topology::MAX_FAILS as u64 - 1)
+    );
+}
