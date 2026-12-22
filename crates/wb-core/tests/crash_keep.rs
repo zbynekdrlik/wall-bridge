@@ -1,4 +1,6 @@
-use wb_core::crash_keep::{is_crash, newest_mem_txt, to_copy, to_prune, FileStamp};
+use wb_core::crash_keep::{
+    crash_time, is_crash, mem_txt_of, to_copy, to_prune, worth_keeping, FileStamp, ARENA_LOG_COPY,
+};
 
 fn f(name: &str, len: u64, modified_ms: u64) -> FileStamp {
     FileStamp {
@@ -71,22 +73,42 @@ fn prune_leaves_the_newest_crashes() {
 }
 
 #[test]
-fn the_newest_temp_mem_txt_is_arenas_note_of_the_crash() {
+fn the_crash_time_is_that_of_the_crash_files_alone() {
+    assert_eq!(
+        crash_time(&[
+            f("BugSplat.log", 1, 90),
+            f("crash.dmp", 1, 20),
+            f("crash.xml", 1, 30),
+            f(ARENA_LOG_COPY, 1, 95),
+            f("temp_e5534c1a.mem.txt", 1, 99),
+        ]),
+        Some(30)
+    );
+    assert_eq!(crash_time(&[f("BugSplat.log", 1, 90)]), None);
+}
+
+#[test]
+fn a_crash_the_pruning_would_delete_is_not_worth_keeping() {
+    let kept = [("a".to_string(), 5), ("c".to_string(), 9)];
+    assert!(!worth_keeping(&kept, "b", 4, 2));
+    assert!(worth_keeping(&kept, "b", 6, 2));
+    assert!(worth_keeping(&kept, "b", 4, 3));
+    // Equal times go by name, as in the pruning.
+    assert!(!worth_keeping(&kept, "b", 5, 2));
+}
+
+#[test]
+fn the_memory_note_is_the_nearest_one_within_a_minute() {
     let temp = [
-        f("temp_8a0b98fa.mem.txt", 2581, 5),
-        f("temp_e5534c1a.mem.txt", 2581, 9),
-        f("other.txt", 1, 20),
-        f("temp_x.txt", 1, 30),
-        f("x.mem.txt", 1, 40),
-        f("TEMP_57C59A9C.MEM.TXT", 2582, 7),
+        f("temp_8a0b98fa.mem.txt", 1, 100_000),
+        f("TEMP_57C59A9C.MEM.TXT", 1, 162_000),
+        f("other.txt", 1, 150_000),
+        f("temp_x.txt", 1, 150_000),
+        f("x.mem.txt", 1, 150_000),
     ];
-    assert_eq!(
-        newest_mem_txt(&temp).map(|f| f.name.as_str()),
-        Some("temp_e5534c1a.mem.txt")
-    );
-    assert_eq!(
-        newest_mem_txt(&temp[2..]).map(|f| f.name.as_str()),
-        Some("TEMP_57C59A9C.MEM.TXT")
-    );
-    assert_eq!(newest_mem_txt(&temp[2..5]), None);
+    let at = |ms| mem_txt_of(&temp, ms).map(|f| f.name.as_str());
+    assert_eq!(at(150_000), Some("TEMP_57C59A9C.MEM.TXT"));
+    assert_eq!(at(110_000), Some("temp_8a0b98fa.mem.txt"));
+    assert_eq!(at(222_000), Some("TEMP_57C59A9C.MEM.TXT"));
+    assert_eq!(at(222_001), None);
 }

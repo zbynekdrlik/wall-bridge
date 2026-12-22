@@ -225,11 +225,13 @@ function Disable-GraphicsPerfMonitor([string]$Root) {
         $startType, $status = "$($svc.StartType)", "$($svc.Status)"
         if ($startType -eq 'Disabled' -and $status -eq 'Stopped') { return }
         Set-Service -Name $name -StartupType Disabled
-        Stop-Service -Name $name -Force
+        # No wait: a service that hangs while stopping must not hold up the install.
+        Stop-Service -Name $name -Force -NoWait
         Write-InstallLog $Root "$name switched off, it stalls the GPU (#38); was $startType, $status"
     } catch {
         # The wall works without this, only less smoothly: never fail an install over it.
-        Write-InstallLog $Root "could not switch off ${name}: $($_.Exception.Message)"
+        $why = "could not switch off ${name}: $($_.Exception.Message)"
+        try { Write-InstallLog $Root $why } catch { Write-Warning "$why; log: $($_.Exception.Message)" }
     }
 }
 

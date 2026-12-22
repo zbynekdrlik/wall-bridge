@@ -106,12 +106,15 @@ impl Preset {
         if self.surround && n != 1 {
             return Err(PresetError::SurroundOutputs(n));
         }
-        let mut seen = HashSet::new();
-        for o in &self.outputs {
+        for (i, o) in self.outputs.iter().enumerate() {
             if o.monitor.trim().is_empty() {
                 return Err(PresetError::EmptyMonitor);
             }
-            if !seen.insert(o.monitor.as_str()) {
+            // The id is matched as a substring, so a part of another output's id is that display.
+            let same = |e: &Output| {
+                e.monitor.contains(o.monitor.as_str()) || o.monitor.contains(e.monitor.as_str())
+            };
+            if self.outputs[..i].iter().any(same) {
                 return Err(PresetError::DuplicateMonitor(o.monitor.clone()));
             }
             if let Some(s) = &o.source {

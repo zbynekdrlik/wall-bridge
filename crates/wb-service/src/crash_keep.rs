@@ -1,7 +1,7 @@
 //! Keeps Arena's BugSplat crash folders before BugSplat posts and deletes them (#39).
 //!
 //! A BELOW_NORMAL helper thread looks once a second. A session folder that holds a crash
-//! (`wb_core::crash_keep::is_crash`) is mirrored into `<archive>\<app>\<guid>\`, again while a
+//! (`wb_core::crash_keep::crash_time`) is mirrored into `<archive>\<app>\<guid>\`, again while a
 //! file still changes. At the first sight of a crash it also copies Arena's log, which the
 //! relaunch ~10 s later rewrites, and Arena's newest `temp_*.mem.txt`. The newest
 //! [`KEEP_CRASHES`] crash copies stay.
@@ -13,13 +13,14 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use wb_core::crash_keep::{is_crash, newest_mem_txt, to_copy, to_prune, FileStamp, KEEP_CRASHES};
+use wb_core::crash_keep::{
+    crash_time, mem_txt_of, to_copy, to_prune, worth_keeping, FileStamp, KEEP_CRASHES,
+};
+
+pub use wb_core::crash_keep::ARENA_LOG_COPY;
 
 /// How often BugSplat's folders are read. A crash folder lives ~30 s.
 pub const PASS_EVERY: Duration = Duration::from_secs(1);
-
-/// The name of Arena's log copied at the crash, inside the crash copy.
-pub const ARENA_LOG_COPY: &str = "kept-arena-log.txt";
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -72,60 +73,70 @@ pub fn pass(p: &Paths, keep: usize) -> Pass {
                     continue;
                 }
             };
-            if !is_crash(&files) {
-                continue;
+            if let Some(crashed_ms) = crash_time(&files) {
+                keep_crash(p, &app, &session, &files, crashed_ms, keep, &mut out);
             }
-            keep_crash(p, &app, &session, &files, &mut out);
         }
     }
     prune(&p.archive, keep, &mut out);
     out
 }
 
-fn keep_crash(p: &Paths, app: &Path, session: &Path, files: &[FileStamp], out: &mut Pass) {
+fn keep_crash(
+    p: &Paths,
+    app: &Path,
+    session: &Path,
+    files: &[FileStamp],
+    crashed_ms: u64,
+    keep: usize,
+    out: &mut Pass,
+) {
     let rel = format!("{}/{}", name_of(app), name_of(session));
     let dst = p.archive.join(name_of(app)).join(name_of(session));
     if !dst.is_dir() {
+        if !worth_keeping(&archived(&p.archive, out), &rel, crashed_ms, keep) {
+            return;
+        }
         if let Err(e) = fs::create_dir_all(&dst) {
             out.errors.push(format!("{}: {e}", dst.display()));
             return;
         }
         out.new_crashes.push(rel.clone());
-        // Arena's own notes of this crash; the relaunch rewrites the log.
-        if p.arena_log.is_file() {
-            copy_into(&p.arena_log, &dst.join(ARENA_LOG_COPY), &rel, out);
-        }
-        match stamps(&p.temp) {
-            Ok(temp) => {
-                if let Some(m) = newest_mem_txt(&temp) {
+    }
+    let kept = stamps(&dst).unwrap_or_default();
+    // Arena's own notes of this crash, once each: the relaunch rewrites the log.
+    if !kept.iter().any(|k| k.name == ARENA_LOG_COPY) && p.arena_log.is_file() {
+        copy_into(&p.arena_log, &dst.join(ARENA_LOG_COPY), &rel, out);
+    }
+    match stamps(&p.temp) {
+        Ok(temp) => {
+            if let Some(m) = mem_txt_of(&temp, crashed_ms) {
+                if !kept.iter().any(|k| k.name == m.name) {
                     copy_into(&p.temp.join(&m.name), &dst.join(&m.name), &rel, out);
                 }
             }
-            Err(e) => out.errors.push(format!("{}: {e}", p.temp.display())),
         }
+        Err(e) => out.errors.push(format!("{}: {e}", p.temp.display())),
     }
-    let kept = stamps(&dst).unwrap_or_default();
     for f in to_copy(files, &kept) {
         copy_into(&session.join(&f.name), &dst.join(&f.name), &rel, out);
     }
 }
 
-fn prune(archive: &Path, keep: usize, out: &mut Pass) {
-    if !archive.is_dir() {
-        return;
-    }
+/// The crashes in the archive, `<app>/<guid>`, each with its time.
+fn archived(archive: &Path, out: &mut Pass) -> Vec<(String, u64)> {
     let mut kept = Vec::new();
     for app in subdirs(archive, out) {
         for crash in subdirs(&app, out) {
-            let newest = stamps(&crash)
-                .unwrap_or_default()
-                .iter()
-                .map(|f| f.modified_ms)
-                .max()
-                .unwrap_or(0);
-            kept.push((format!("{}/{}", name_of(&app), name_of(&crash)), newest));
+            let at = crash_time(&stamps(&crash).unwrap_or_default()).unwrap_or(0);
+            kept.push((format!("{}/{}", name_of(&app), name_of(&crash)), at));
         }
     }
+    kept
+}
+
+fn prune(archive: &Path, keep: usize, out: &mut Pass) {
+    let kept = archived(archive, out);
     for rel in to_prune(&kept, keep) {
         match fs::remove_dir_all(archive.join(&rel)) {
             Ok(()) => out.pruned.push(rel),

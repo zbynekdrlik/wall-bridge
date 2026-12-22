@@ -43,7 +43,7 @@ pub fn to_copy<'a>(src: &'a [FileStamp], kept: &[FileStamp]) -> Vec<&'a FileStam
 }
 
 /// The archived crashes to delete so that the newest `keep` stay. `kept` holds each crash's
-/// name and its newest file time; equal times go by name, so every pass picks the same ones.
+/// name and its [`crash_time`]; equal times go by name, so every pass picks the same ones.
 pub fn to_prune(kept: &[(String, u64)], keep: usize) -> Vec<String> {
     let mut by_age: Vec<&(String, u64)> = kept.iter().collect();
     by_age.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -54,13 +54,45 @@ pub fn to_prune(kept: &[(String, u64)], keep: usize) -> Vec<String> {
         .collect()
 }
 
-/// Arena writes `%TEMP%\temp_<hex>.mem.txt` (free system and video memory) at each crash; the
-/// newest one belongs to the crash just seen.
-pub fn newest_mem_txt(temp: &[FileStamp]) -> Option<&FileStamp> {
-    temp.iter()
+/// The name of Arena's log copied at the crash, inside the crash copy.
+pub const ARENA_LOG_COPY: &str = "kept-arena-log.txt";
+
+/// Arena writes its memory note seconds from the dump; one further away is another crash's.
+pub const MEM_TXT_WITHIN_MS: u64 = 60_000;
+
+/// Arena writes `%TEMP%\temp_<hex>.mem.txt` (free system and video memory) at each crash.
+fn is_mem_txt(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("temp_") && n.ends_with(".mem.txt")
+}
+
+/// When Arena crashed (Unix ms): the newest file of the crash itself. BugSplat's session files
+/// and Arena's notes do not count; they can change long after the crash.
+pub fn crash_time(files: &[FileStamp]) -> Option<u64> {
+    files
+        .iter()
         .filter(|f| {
-            let n = f.name.to_ascii_lowercase();
-            n.starts_with("temp_") && n.ends_with(".mem.txt")
+            f.name != ARENA_LOG_COPY && !is_mem_txt(&f.name) && is_crash(std::slice::from_ref(f))
         })
-        .max_by_key(|f| f.modified_ms)
+        .map(|f| f.modified_ms)
+        .max()
+}
+
+/// Whether a crash not in the archive yet belongs there: not when [`to_prune`] would delete it
+/// at once. A pruned crash whose BugSplat folder stays is therefore not copied again.
+pub fn worth_keeping(kept: &[(String, u64)], name: &str, crashed_ms: u64, keep: usize) -> bool {
+    let mut all = kept.to_vec();
+    all.push((name.to_string(), crashed_ms));
+    !to_prune(&all, keep).iter().any(|n| n == name)
+}
+
+/// Arena's memory note of the crash at `crashed_ms`: the nearest one within
+/// [`MEM_TXT_WITHIN_MS`].
+pub fn mem_txt_of(temp: &[FileStamp], crashed_ms: u64) -> Option<&FileStamp> {
+    temp.iter()
+        .filter(|f| is_mem_txt(&f.name))
+        .map(|f| (f.modified_ms.abs_diff(crashed_ms), f))
+        .filter(|(d, _)| *d <= MEM_TXT_WITHIN_MS)
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, f)| f)
 }
