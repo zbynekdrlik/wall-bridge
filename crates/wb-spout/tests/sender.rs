@@ -286,9 +286,20 @@ fn a_look_tells_when_it_was_asked_and_answered() {
     r.open(handle).unwrap();
     fill(&ctx, &tex, 640, 360, 10);
     let before = std::time::Instant::now();
-    assert_eq!(poll(&mut r, &ctx, &dst), Probe::New);
+    // The answer is there only in the call that returns it, not when the copy was queued.
+    let answered = loop {
+        let call = std::time::Instant::now();
+        match r.poll(&ctx, 2, || dst.clone()).unwrap() {
+            Probe::Busy => std::thread::sleep(std::time::Duration::from_millis(1)),
+            p => {
+                assert_eq!(p, Probe::New);
+                break call;
+            }
+        }
+    };
     let first = r.last_look();
     assert!(before <= first.asked && first.asked <= first.read);
+    assert!(answered <= first.read);
     assert!(first.read <= std::time::Instant::now());
     assert_eq!(poll(&mut r, &ctx, &dst), Probe::Same);
     let second = r.last_look();
