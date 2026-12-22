@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- Mockup for #40 (output presets). Made-up data, nothing here talks to an engine. The real page is Leptos (crates/wb-ui). -->
+<html lang="sk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wall-bridge – návrh presetov</title><link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;--ok:#1a7f37;--warn:#9a6700;--bad:#cf222e;--line:#8885;--soft:#8882;--acc:#0969da}
+@media(prefers-color-scheme:dark){:root{--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#4493f8}}
+*{box-sizing:border-box}body{font:15px/1.4 system-ui,sans-serif;margin:0 auto;max-width:1100px;padding:16px 16px 90px}
+h1{font-size:20px;margin:0}h1 span{font-weight:normal;opacity:.7;font-size:14px}h2{font-size:16px;margin:24px 0 8px}
+.state{color:var(--ok);font-weight:600;font-size:17px}.hint{opacity:.75;font-size:13px;margin:2px 0 8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,select,input{font:inherit;padding:7px 11px;border:1px solid var(--line);border-radius:7px;background:transparent;color:inherit;min-height:38px}
+select,input{background:Canvas}button{cursor:pointer}button:hover{background:var(--soft)}button.main{background:var(--ok);border-color:var(--ok);color:#fff}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.preset[aria-pressed=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}.on{color:var(--ok);font-size:13px;font-weight:600}
+.card{border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.pic{width:100%;display:block;background:#8883;border-radius:6px}.pic text{font:600 90px system-ui;fill:#fff;text-anchor:middle;dominant-baseline:middle}
+label{display:block;font-size:13px;margin-top:8px}label select,label input{display:block;width:100%;margin-top:2px}
+.nums{display:grid;grid-template-columns:34px repeat(4,minmax(0,1fr));gap:6px;align-items:center;margin-top:6px;font-size:13px}.nums input{width:100%;padding:5px}
+.nums b{font-weight:normal;opacity:.75}.wide{grid-column:1/-1}.wide .pic{max-width:460px}.wide .nums{max-width:460px}
+label.chk{display:flex;gap:8px;align-items:center;margin:0;font-size:15px}label.chk input{width:18px;margin:0;min-height:0}
+.dot{width:12px;height:12px;border-radius:3px;display:inline-block}.warn{color:var(--warn);font-size:13px;margin-top:8px}.off{opacity:.55}
+.bar{position:fixed;left:0;right:0;bottom:0;background:Canvas;border-top:1px solid var(--line);padding:10px 16px;display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap}
+dialog{border:1px solid var(--line);border-radius:12px;max-width:420px}
+</style></head><body>
+<div class="row" style="justify-content:space-between"><h1>wall-bridge <span>návrh v1, vymyslené dáta</span></h1><div class="state" id="state"></div></div>
+<h2>Presety</h2><div class="row" id="presets"></div>
+<label style="max-width:380px">Názov presetu<input id="name"></label>
+<h2>1. Obraz z Resolume</h2><p class="hint">Spouty, ktoré Resolume práve posiela. Každý sa dá použiť celý alebo rozrezať na výrezy.</p><div class="grid" id="sources"></div>
+<h2>2. Výstupy karty NVIDIA</h2><p class="hint">Ku každému výstupu vyber obraz, rozlíšenie a frekvenciu. V ponuke je len to, čo pripojený displej podporuje.</p>
+<div class="row" style="margin-bottom:10px"><button id="ident">Ukázať čísla na výstupoch</button><label class="chk"><input type="checkbox" id="join"> Spojiť výstupy do jedného širokého obrazu (Surround)</label></div>
+<div class="grid" id="outs"></div>
+<div class="bar"><span id="msg" class="hint" style="margin:0"></span><button id="save">Uložiť</button><button class="main" id="act">Uložiť a zapnúť</button></div>
+<dialog id="dlg"><p id="dtext"></p><div class="row" style="justify-content:flex-end"><button id="no">Zrušiť</button><button class="main" id="yes">Zapnúť</button></div></dialog>
+<script>
+const COL=['#0969da','#bf3989','#1a7f37','#bc4c00','#8250df','#57606a'];
+const SP={'Arena - Screen 2':[7680,1080],'Arena - LED 1':[1920,1080],'Arena - LED 2':[1920,1080],'Arena - LED 3':[1920,1080],'Arena - LED 4':[1920,1080],'Arena - 4K':[3840,2160]};
+const MODES={'1920 × 1080':[60,59.94,50,30,25],'3840 × 2160':[60,50,30],'1280 × 720':[60,50]},OUT=['HDMI 1','DisplayPort 1','DisplayPort 2','DisplayPort 3'];
+const full=s=>({n:'celý obraz',s,x:0,y:0,w:SP[s][0],h:SP[s][1]});
+const cut=(s,c,r)=>{const[w,h]=SP[s],a=[];for(let j=0;j<r;j++)for(let i=0;i<c;i++)a.push({n:'výrez '+(a.length+1),s,x:i*w/c,y:j*h/r,w:w/c,h:h/r});return a};
+const outs=v=>OUT.map((o,i)=>({src:v[i]??-1,res:'1920 × 1080',hz:60}));
+let P=[{name:'SNV – 3× ultrawide',join:true,sl:[full('Arena - Screen 2')],o:outs([])},
+{name:'Akcia – 4 Spouty',sl:[1,2,3,4].map(i=>full('Arena - LED '+i)),o:outs([0,1,2,3])},
+{name:'Akcia – jeden 4K Spout',sl:cut('Arena - 4K',2,2),o:outs([0,1,2,3])}],cur=2,live=0;
+const $=i=>document.getElementById(i),el=(h)=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild},esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt()+';');
+const lab=x=>x.s+' – '+x.n;
+function pic(s,sl,only){const[w,h]=SP[s];return `<svg class="pic" viewBox="0 0 ${w} ${h}" role="img" aria-label="${s}">`+sl.map((x,i)=>x.s!==s||(only!=null&&only!==i)?'':`<rect x="${x.x+8}" y="${x.y+8}" width="${Math.max(0,x.w-16)}" height="${Math.max(0,x.h-16)}" fill="${COL[i%6]}" fill-opacity=".8"/><text x="${x.x+x.w/2}" y="${x.y+x.h/2}" style="font-size:${Math.min(x.h/4,x.w/7)}px">${sl.filter(y=>y.s===s).length>1?i+1:'celý'}</text>`).join('')+'</svg>'}
+function draw(){const p=P[cur];$('state').textContent='Beží: '+P[live].name;$('name').value=p.name;$('join').checked=!!p.join;
+ const b=$('presets');b.replaceChildren(...P.map((q,i)=>{const e=el(`<button class="preset" aria-pressed="${i===cur}">${esc(q.name)} ${i===live?'<span class="on">● beží</span>':''}</button>`);e.onclick=()=>{cur=i;draw()};return e}));
+ const add=(t,f,d)=>{const e=el(`<button ${d?'disabled':''}>${t}</button>`);e.onclick=f;b.append(e)};
+ add('+ Nový',()=>{P.push({name:'Nový preset',sl:[],o:outs([])});cur=P.length-1;draw()});
+ add('Duplikovať',()=>{const c=structuredClone(p);c.name+=' (kópia)';P.push(c);cur=P.length-1;draw()});
+ add('Zmazať',()=>{P.splice(cur,1);if(live>cur)live--;cur=live;draw()},cur===live);
+ $('sources').replaceChildren(...Object.keys(SP).sort((a,b)=>p.sl.some(x=>x.s===b)-p.sl.some(x=>x.s===a)).map(s=>{const mine=p.sl.map((x,i)=>[x,i]).filter(a=>a[0].s===s);
+  const e=el(`<div class="card ${mine.length?'':'off'} ${mine.length>1?'wide':''}"><strong>${s}</strong><div class="hint">${SP[s].join(' × ')}</div>${mine.length?pic(s,p.sl):''}<div class="row" style="margin-top:8px"></div></div>`);
+  const set=n=>{const keep=p.sl.filter(x=>x.s!==s),old=p.o.map(o=>p.sl[o.src]);p.sl=[...keep,...n];p.o.forEach((o,i)=>o.src=old[i]&&old[i].s!==s?p.sl.indexOf(old[i]):-1);draw()};
+  const B=(t,f)=>{const k=el(`<button>${t}</button>`);k.onclick=f;e.querySelector('.row').append(k)};
+  if(!mine.length)B('Použiť',()=>set([full(s)]));else{B('Celý',()=>set([full(s)]));B('2 × 2',()=>set(cut(s,2,2)));B('4 vedľa seba',()=>set(cut(s,4,1)));B('Nepoužiť',()=>set([]))}
+  if(mine.length>1)e.append(el('<div class="nums"><span></span><b>X</b><b>Y</b><b>Šírka</b><b>Výška</b></div>'));if(mine.length>1)mine.forEach(([x,i])=>{const r=el(`<div class="nums"><span><i class="dot" style="background:${COL[i%6]}"></i> ${i+1}</span></div>`);[['x','X'],['y','Y'],['w','Šírka'],['h','Výška']].forEach(([k,t])=>{const n=el(`<input type="number" aria-label="Výrez ${i+1}: ${t}" title="${t}" value="${x[k]}">`);n.onchange=()=>{const m=(k==='x'||k==='w')?SP[s][0]:SP[s][1];x[k]=Math.min(m,Math.max(0,+n.value||0));if(k==='x'||k==='w')x.w=Math.min(x.w,m-x.x);else x.h=Math.min(x.h,m-x.y);draw()};r.append(n)});e.append(r)});
+  return e}));
+ if(p.join){const x=p.sl[0];$('outs').replaceChildren(el(`<div class="card" style="grid-column:1/-1"><strong>Surround: DisplayPort 1 + 2 + 3</strong><div class="hint">3 × LG ultrawide 2560 × 1080, spolu 7680 × 1080, 60 Hz</div>${x?pic(x.s,p.sl,0):'<div class="warn">Vyber obraz z Resolume.</div>'}<div class="hint">Obraz prechádza plynulo cez všetky displeje. Displeje musia mať rovnaké rozlíšenie a frekvenciu.</div></div>`))}
+ else $('outs').replaceChildren(...p.o.map((o,i)=>{const x=p.sl[o.src];const e=el(`<div class="card ${x?'':'off'}"><strong>${i+1} · ${OUT[i]}</strong><div class="hint">LED procesor ${i+1}</div>${x?pic(x.s,p.sl,o.src):''}
+ <label>Obraz<select><option value="-1">nič (čierna)</option>${p.sl.map((y,j)=>`<option value="${j}" ${j===o.src?'selected':''}>${lab(y)}</option>`).join('')}</select></label>
+ <label>Rozlíšenie<select>${Object.keys(MODES).map(m=>`<option ${m===o.res?'selected':''}>${m}</option>`).join('')}</select></label><label>Frekvencia<select>${MODES[o.res].map(h=>`<option value="${h}" ${h===o.hz?'selected':''}>${String(h).replace('.',',')} Hz</option>`).join('')}</select></label></div>`);
+ const[a,r,z]=e.querySelectorAll('select');a.onchange=()=>{o.src=+a.value;draw()};r.onchange=()=>{o.res=r.value;if(!MODES[o.res].includes(o.hz))o.hz=60;draw()};z.onchange=()=>{o.hz=+z.value;draw()};
+ if(x&&`${x.w} × ${x.h}`!==o.res)e.append(el(`<div class="warn">Obraz má ${x.w} × ${x.h}, výstup ${o.res}. Obraz sa prispôsobí veľkosti výstupu.</div>`));return e}))}
+$('name').onchange=e=>{P[cur].name=e.target.value||'Bez názvu';draw()};$('join').onchange=e=>{P[cur].join=e.target.checked;draw()};
+const say=t=>{$('msg').textContent=t;setTimeout(()=>$('msg').textContent='',4000)};
+$('save').onclick=()=>say('Uložené. Výstupy sa nezmenili.');$('ident').onclick=()=>say('Na každom výstupe by na 5 sekúnd svietilo jeho číslo.');
+$('act').onclick=()=>{$('dtext').textContent=`Zapnúť „${P[cur].name}“? Výstupy na pár sekúnd zhasnú.`;$('dlg').showModal()};$('no').onclick=()=>$('dlg').close();$('yes').onclick=()=>{live=cur;$('dlg').close();draw();say('Preset je zapnutý.')};
+draw();
+</script></body></html>
