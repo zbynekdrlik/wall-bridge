@@ -2,6 +2,8 @@
 //! `wall-bridge.exe`. Live state comes over the `/api/ws` WebSocket; what is shown comes from
 //! `wb_core::dashboard`, so the text is tested on Linux.
 
+pub mod presets;
+
 use leptos::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -186,7 +188,7 @@ fn register_service_worker() {
 pub fn start() {
     console_error_panic_hook::set_once();
     let (status, set_status) = signal(None::<StatusView>);
-    mount_to_body(move || view! { <Dashboard status=status/> });
+    mount_to_body(move || view! { <Dashboard status=status/> <presets::Presets/> });
     connect(set_status, 0);
     register_service_worker();
 }

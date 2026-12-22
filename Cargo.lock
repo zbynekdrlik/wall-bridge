@@ -3732,7 +3732,9 @@ version = "0.2.27"
 dependencies = [
  "any_spawner",
  "console_error_panic_hook",
+ "gloo-net",
  "leptos",
+ "serde",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-test",
