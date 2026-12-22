@@ -365,8 +365,9 @@ pub fn run(
         // A driver reset kills the device for good (0x887A0005): make a new one (#38).
         if let Err(lost) = unsafe { device.GetDeviceRemovedReason() } {
             reader.close();
-            let made = create_device()
-                .and_then(|(d, c, name)| Ok((Reader::new(&d, &cfg.sender.name)?, d, c, name)));
+            let made = create_device().and_then(|(d, c, name)| {
+                Ok((Reader::new(&d, &cfg.sender.name, None)?, d, c, name))
+            });
             match made {
                 Ok((r, d, c, adapter)) => {
                     warn!(reason = ?lost, adapter = %adapter, "graphics device was lost, made a new one");
