@@ -222,3 +222,42 @@ Describe 'Stop-Engines keeps the watchdog from restarting the engine' {
         Should -Invoke -ModuleName WallBridge.Install Enable-ScheduledTask -ParameterFilter { $TaskName -eq 'WallBridge Engine' } -Times 1
     }
 }
+
+Describe 'Disable-GraphicsPerfMonitor' {
+    It 'disables, then stops the service, and logs the change' {
+        $root = Join-Path $TestDrive 'gps-on'
+        $script:order = @()
+        Mock -ModuleName WallBridge.Install Get-Service { [pscustomobject]@{ Name = 'GraphicsPerfSvc'; Status = 'Running'; StartType = 'Manual' } }
+        Mock -ModuleName WallBridge.Install Set-Service { $script:order += "set $Name $StartupType" }
+        Mock -ModuleName WallBridge.Install Stop-Service { $script:order += "stop $Name" }
+        Disable-GraphicsPerfMonitor -Root $root
+        Should -Invoke -ModuleName WallBridge.Install Set-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'GraphicsPerfSvc' -and $StartupType -eq 'Disabled' }
+        Should -Invoke -ModuleName WallBridge.Install Stop-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'GraphicsPerfSvc' }
+        Get-Content (Join-Path $root 'logs\install.log') -Raw | Should -Match 'GraphicsPerfSvc .*was Manual, Running'
+    }
+    It 'changes and logs nothing when it is already off' {
+        $root = Join-Path $TestDrive 'gps-off'
+        Mock -ModuleName WallBridge.Install Get-Service { [pscustomobject]@{ Name = 'GraphicsPerfSvc'; Status = 'Stopped'; StartType = 'Disabled' } }
+        Mock -ModuleName WallBridge.Install Set-Service {}
+        Mock -ModuleName WallBridge.Install Stop-Service {}
+        Disable-GraphicsPerfMonitor -Root $root
+        Should -Invoke -ModuleName WallBridge.Install Set-Service -Times 0 -Exactly
+        Should -Invoke -ModuleName WallBridge.Install Stop-Service -Times 0 -Exactly
+        Join-Path $root 'logs\install.log' | Should -Not -Exist
+    }
+    It 'does nothing on a Windows without the service' {
+        $root = Join-Path $TestDrive 'gps-none'
+        Mock -ModuleName WallBridge.Install Get-Service {}
+        Mock -ModuleName WallBridge.Install Set-Service {}
+        Disable-GraphicsPerfMonitor -Root $root
+        Should -Invoke -ModuleName WallBridge.Install Set-Service -Times 0 -Exactly
+    }
+    It 'logs a failure and lets the install go on' {
+        $root = Join-Path $TestDrive 'gps-fail'
+        Mock -ModuleName WallBridge.Install Get-Service { [pscustomobject]@{ Name = 'GraphicsPerfSvc'; Status = 'Running'; StartType = 'Manual' } }
+        Mock -ModuleName WallBridge.Install Set-Service { throw 'Access is denied' }
+        Mock -ModuleName WallBridge.Install Stop-Service {}
+        { Disable-GraphicsPerfMonitor -Root $root } | Should -Not -Throw
+        Get-Content (Join-Path $root 'logs\install.log') -Raw | Should -Match 'could not switch off GraphicsPerfSvc: .*Access is denied'
+    }
+}
