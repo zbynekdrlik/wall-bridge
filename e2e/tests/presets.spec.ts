@@ -334,3 +334,20 @@ test("the open page follows the displays and senders and keeps the edit", async 
   await expect(page.locator("#outputs .output").nth(3).getByLabel("Obraz")).toHaveValue("3");
   expect(seen).toEqual([]);
 });
+
+test("the displays are read from the card only when the button is pressed", async ({ page }) => {
+  const seen = watch(page);
+  const reads: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/inventory/displays")) reads.push(r.method());
+  });
+  await page.goto("/");
+  await expect(page.locator("#outputs .output")).toHaveCount(1);
+  await expect(page.locator("#outputs-section")).toContainText("obraz na výstupoch pri tom môže raz trhnúť");
+  await page.waitForTimeout(6000);
+  expect(reads).toEqual([]);
+  await page.getByRole("button", { name: "Načítať displeje znova" }).click();
+  await expect(page.locator("#preset-msg")).toHaveText("Displeje sú načítané.");
+  expect(reads).toEqual(["POST"]);
+  expect(seen).toEqual([]);
+});

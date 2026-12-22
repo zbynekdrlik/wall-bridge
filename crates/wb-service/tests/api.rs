@@ -4,13 +4,13 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tower::ServiceExt;
 use wb_core::config::Config;
 use wb_core::health::State;
 use wb_core::pacing::PacingWindow;
-use wb_core::preset_edit::{Inventory, SenderInfo};
+use wb_core::preset_edit::{Inventory, SeenDisplay, SenderInfo};
 use wb_core::sender::SenderState;
 use wb_core::status::{DisplayState, OutputStatus, Status, TopologyState};
 use wb_core::window_log::{WindowLog, WindowRecord, WINDOW_LOG_LEN};
@@ -459,27 +459,33 @@ async fn ws_answers_a_client_close() {
     assert_eq!(answered, Ok(true), "no Close from the server within 3 s");
 }
 
-fn inventory() -> Arc<InventorySource> {
+fn led(monitor: &str) -> SeenDisplay {
     use wb_core::connector::{Connector, ConnectorKind};
-    use wb_core::preset_edit::DisplayInfo;
-    Arc::new(InventorySource::new(|| Inventory {
-        displays: vec![DisplayInfo {
-            monitor: "LED1".into(),
-            name: "LED".into(),
-            modes: vec![],
-            connector: Some(Connector {
-                kind: ConnectorKind::Hdmi,
-                number: Some(1),
-            }),
-            on_desktop: false,
-        }],
-        senders: vec![SenderInfo {
-            name: "Arena - 4K".into(),
-            width: 3840,
-            height: 2160,
-        }],
-        ..Inventory::default()
-    }))
+    SeenDisplay {
+        monitor: monitor.into(),
+        name: "LED".into(),
+        vendor: 0x10de,
+        modes: vec![(1920, 1080, 60_000)],
+        connector: Some(Connector {
+            kind: ConnectorKind::Hdmi,
+            number: Some(1),
+        }),
+        on_desktop: false,
+    }
+}
+
+fn inventory() -> Arc<InventorySource> {
+    Arc::new(InventorySource::new(
+        Config::default(),
+        |_| Some(vec![led("LED1")]),
+        || {
+            vec![SenderInfo {
+                name: "Arena - 4K".into(),
+                width: 3840,
+                height: 2160,
+            }]
+        },
+    ))
 }
 
 async fn put_presets(store: &Arc<PresetStore>, header: bool, body: String) -> (StatusCode, String) {
@@ -600,20 +606,134 @@ async fn a_damaged_presets_file_answers_409() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// A read of the card costs the running wall 1-2 refreshes (measured on SNV, #40), so an open
+/// page never causes one; a new display and the button cause one each.
+#[tokio::test]
+async fn an_open_page_never_reads_the_card_and_a_new_display_reads_it_once() {
+    use std::sync::atomic::AtomicUsize;
+    let (reads, looks) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (r, l) = (reads.clone(), looks.clone());
+    let known = Arc::new(Mutex::new(vec![]));
+    let k = known.clone();
+    let src = Arc::new(InventorySource::new(
+        Config::default(),
+        move |keep| {
+            *k.lock().unwrap() = keep.iter().map(|d| d.monitor.clone()).collect::<Vec<_>>();
+            match r.fetch_add(1, Ordering::SeqCst) {
+                0 => Some(vec![led("LED1")]),
+                _ => Some(vec![led("LED1"), led("LED2")]),
+            }
+        },
+        move || {
+            l.fetch_add(1, Ordering::SeqCst);
+            vec![]
+        },
+    ));
+    let count = || reads.load(Ordering::SeqCst);
+    // At the engine's start, before anyone asks.
+    assert_eq!(count(), 1);
+    let mut st = status();
+    st.outputs = vec![OutputStatus {
+        monitor: "LED1".into(),
+        lead: true,
+        state: State::Ok,
+        error: None,
+        display: status().display,
+        sender: None,
+        pacing: PacingWindow::default(),
+    }];
+    let app = router(
+        Arc::new(RwLock::new(st)),
+        windows(),
+        presets(),
+        src.clone(),
+        Arc::default(),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let ask = |b: axum::http::request::Builder, header: bool| {
+        let app = app.clone();
+        let b = if header {
+            b.header("X-WallBridge-Edit", "1")
+        } else {
+            b
+        };
+        let mut req = b.body(Body::empty()).unwrap();
+        let peer: SocketAddr = "10.77.9.5:50000".parse().unwrap();
+        req.extensions_mut().insert(ConnectInfo(peer));
+        async move {
+            let res = app.oneshot(req).await.unwrap();
+            let code = res.status();
+            let read = res.into_body().collect().await.unwrap().to_bytes();
+            let displays = serde_json::from_slice::<Inventory>(&read).map(|i| i.displays);
+            (code, displays.unwrap_or_default())
+        }
+    };
+    let get = || ask(Request::get("/api/inventory"), false);
+    for _ in 0..50 {
+        assert_eq!(get().await.1.len(), 1);
+    }
+    assert_eq!(count(), 1);
+    // Requests close together share the look at the senders.
+    assert_eq!(looks.load(Ordering::SeqCst), 1);
+    std::thread::sleep(wb_service::inventory::KEEP + Duration::from_millis(50));
+    get().await;
+    assert_eq!(looks.load(Ordering::SeqCst), 2);
+    assert_eq!(count(), 1);
+
+    // Windows sees a second display.
+    let line = |id: &str, usage| format!("{id} usage={usage} connected=true");
+    let two = [line("LED1", 2), line("LED2", 2)];
+    for _ in 0..5 {
+        src.look(&two);
+    }
+    assert_eq!(count(), 2);
+    // What is known is not asked for again.
+    assert_eq!(*known.lock().unwrap(), ["LED1"]);
+    assert_eq!(get().await.1.len(), 2);
+    // One goes to the desktop, then away: the list follows without a read.
+    for _ in 0..2 {
+        src.look(&[line("LED1", 1), line("LED2", 2)]);
+    }
+    assert!(get().await.1[0].on_desktop);
+    for _ in 0..2 {
+        src.look(&two[1..]);
+    }
+    assert_eq!(get().await.1.len(), 1);
+    assert_eq!(count(), 2);
+
+    // The button: a wish of the user, so with the header; two at once are one read, which
+    // leaves out what runs.
+    for _ in 0..2 {
+        src.look(&two);
+    }
+    assert_eq!(count(), 3);
+    std::thread::sleep(wb_service::inventory::KEEP + Duration::from_millis(50));
+    let again = |header| ask(Request::post("/api/inventory/displays"), header);
+    assert_eq!(again(false).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(count(), 3);
+    let (a, b) = tokio::join!(again(true), again(true));
+    assert_eq!((a.0, a.1.len()), (StatusCode::OK, 2));
+    assert_eq!(b.1.len(), 2);
+    assert_eq!(count(), 4);
+    assert_eq!(*known.lock().unwrap(), ["LED1"]);
+}
+
+/// A failed read keeps what is known and is not tried again and again.
 #[test]
-fn the_displays_are_read_once_for_requests_close_together() {
+fn a_failed_read_of_the_displays_keeps_the_last_ones() {
     let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let r = reads.clone();
-    let src = InventorySource::new(move || {
-        r.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Inventory::default()
-    });
-    src.get();
-    src.get();
-    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
-    std::thread::sleep(wb_service::inventory::KEEP + Duration::from_millis(50));
-    src.get();
-    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let src = InventorySource::new(
+        Config::default(),
+        move |_| (r.fetch_add(1, Ordering::SeqCst) == 0).then(|| vec![led("LED1")]),
+        Vec::new,
+    );
+    let two = ["LED1", "LED2"].map(|i| format!("{i} usage=2 connected=true"));
+    for _ in 0..5 {
+        src.look(&two);
+    }
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+    assert_eq!(src.get().displays.len(), 1);
 }
 
 #[tokio::test]
