@@ -385,7 +385,7 @@ pub fn run(job: Job) -> Result<()> {
     info!(adapter = %adapter, "d3d11 device created");
     let mut reader = Reader::new(&device, sender_name, crop)?;
     let mut watch = SenderWatch::new(sender_name);
-    let (mut looks, qpc_hz) = (Looks::default(), crate::qpc::hz());
+    let mut looks = Looks::default();
     // Last listed state of a readable sender, to log each change once (#29).
     let mut was_listed: Option<bool> = None;
     // Every present of 8 ms or more, read on /api/status (#22). Kept across re-acquires;
@@ -687,7 +687,6 @@ pub fn run(job: Job) -> Result<()> {
                         } else {
                             "open"
                         };
-                        looks.forget();
                         match reader.open(h) {
                             Ok(()) => {
                                 info!(
@@ -715,7 +714,6 @@ pub fn run(job: Job) -> Result<()> {
                     }
                     SenderAction::Refresh => {
                         reader.refresh();
-                        looks.forget();
                         info!(
                             handle = format_args!("0x{:x}", reader.open_handle().unwrap_or(0)),
                             "sender refreshed after no new picture (texture kept, #34)"
@@ -772,8 +770,9 @@ pub fn run(job: Job) -> Result<()> {
                             arrivals.push(us);
                             // Never waits: a reader of the page costs at most one entry.
                             if job.lead {
-                                let at = crate::qpc::at(reader.sampled());
-                                if let Some(a) = looks.new_picture(at, qpc_hz, guard_us) {
+                                let look = reader.last_look();
+                                let qpc = crate::qpc::at(look.asked);
+                                if let Some(a) = looks.new_picture(look, qpc, guard_us) {
                                     if let Ok(mut log) = job.arrivals.try_lock() {
                                         log.push(sender_name, a);
                                     }
@@ -796,7 +795,7 @@ pub fn run(job: Job) -> Result<()> {
                     }
                     Ok(Probe::Same) => {
                         if job.lead {
-                            looks.same(crate::qpc::at(reader.sampled()));
+                            looks.same(reader.last_look());
                         }
                         std::thread::sleep(std::time::Duration::from_micros(PROBE_SLEEP_US))
                     }

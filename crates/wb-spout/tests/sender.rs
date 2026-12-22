@@ -273,3 +273,34 @@ fn a_slice_is_read_alone() {
     assert_eq!(off.size(), None);
     assert_eq!(poll(&mut off, &ctx, &dst), Probe::Same);
 }
+
+/// The instants behind `/api/arrivals` (#33).
+#[test]
+fn a_look_tells_when_it_was_asked_and_answered() {
+    let (dev, ctx) = device();
+    let tex = texture(&dev, 640, 360, true);
+    let res: IDXGIResource = tex.cast().unwrap();
+    let handle = unsafe { res.GetSharedHandle() }.unwrap().0 as usize as u32;
+    let dst = texture(&dev, 640, 360, false);
+    let mut r = Reader::new(&dev, "wb-test-look", None).unwrap();
+    r.open(handle).unwrap();
+    fill(&ctx, &tex, 640, 360, 10);
+    let before = std::time::Instant::now();
+    assert_eq!(poll(&mut r, &ctx, &dst), Probe::New);
+    let first = r.last_look();
+    assert!(before <= first.asked && first.asked <= first.read);
+    assert!(first.read <= std::time::Instant::now());
+    assert_eq!(poll(&mut r, &ctx, &dst), Probe::Same);
+    let second = r.last_look();
+    assert_eq!(second.opening, first.opening);
+    assert!(second.asked >= first.read);
+    // Read afresh, or by another reader: not comparable.
+    r.refresh();
+    assert_eq!(poll(&mut r, &ctx, &dst), Probe::New);
+    let third = r.last_look();
+    assert_ne!(third.opening, first.opening);
+    let mut other = Reader::new(&dev, "wb-test-look", None).unwrap();
+    other.open(handle).unwrap();
+    assert_eq!(poll(&mut other, &ctx, &dst), Probe::New);
+    assert_ne!(other.last_look().opening, third.opening);
+}

@@ -1,11 +1,13 @@
 //! The instants of Arena's last pictures (#33).
 
-use wb_core::arrivals::{Arrival, ArrivalLog, Looks, KEPT};
+use std::time::{Duration, Instant};
+use wb_core::arrivals::{Arrival, ArrivalLog, Look, Looks, KEPT};
 
 fn at(qpc: i64) -> Arrival {
     Arrival {
         qpc,
         late_max_us: 1,
+        read_us: 0,
         exact: true,
     }
 }
@@ -33,35 +35,75 @@ fn another_sender_starts_anew() {
     assert_eq!((l.sender(), l.arrivals()), ("Other", vec![at(2)]));
 }
 
-/// Ticks per second, as on Windows: ten a µs.
-const HZ: i64 = 10_000_000;
 const PAUSE_US: u64 = 3_500;
 
-/// The next picture at `us`: how late it can be, and whether it counts as exact.
-fn next(l: &mut Looks, us: i64) -> Option<(u64, bool)> {
-    let a = l.new_picture(us * 10, HZ, PAUSE_US)?;
-    assert_eq!(a.qpc, us * 10);
-    Some((a.late_max_us, a.exact))
+/// Looks of one opening, in µs since the start of the test.
+struct Texture {
+    start: Instant,
+    opening: u64,
+    looks: Looks,
+}
+
+impl Texture {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            opening: 1,
+            looks: Looks::default(),
+        }
+    }
+
+    fn look(&self, asked: u64, read: u64) -> Look {
+        Look {
+            opening: self.opening,
+            asked: self.start + Duration::from_micros(asked),
+            read: self.start + Duration::from_micros(read),
+        }
+    }
+
+    fn same(&mut self, asked: u64) {
+        self.looks.same(self.look(asked, asked + 100));
+    }
+
+    /// The next picture: `late_max_us`, `read_us` and `exact`.
+    fn next(&mut self, asked: u64, read: u64) -> Option<(u64, u64, bool)> {
+        let a = self
+            .looks
+            .new_picture(self.look(asked, read), 77, PAUSE_US)?;
+        assert_eq!(a.qpc, 77);
+        Some((a.late_max_us, a.read_us, a.exact))
+    }
 }
 
 #[test]
 fn a_picture_is_exact_when_no_pause_lay_before_the_look_that_found_it() {
-    let mut l = Looks::default();
-    l.same(10_000 * 10);
-    assert_eq!(next(&mut l, 13_499), Some((3_499, true)));
-    l.same(20_000 * 10);
-    assert_eq!(next(&mut l, 23_500), Some((3_500, false)));
+    let mut t = Texture::new();
+    t.same(10_000);
+    assert_eq!(t.next(13_499, 13_499), Some((3_499, 0, true)));
+    t.same(20_000);
+    assert_eq!(t.next(23_500, 23_500), Some((3_500, 0, false)));
     // The look that found a picture is a look at the old one for the next.
-    assert_eq!(next(&mut l, 24_500), Some((1_000, true)));
-    assert_eq!(next(&mut l, 40_000), Some((15_500, false)));
+    assert_eq!(t.next(24_500, 24_500), Some((1_000, 0, true)));
+    assert_eq!(t.next(40_000, 40_000), Some((15_500, 0, false)));
+}
+
+/// A busy GPU looks later than asked, so the picture may have come after `qpc`.
+#[test]
+fn a_late_answer_of_the_gpu_widens_the_span() {
+    let mut t = Texture::new();
+    t.same(10_000);
+    assert_eq!(t.next(12_000, 13_499), Some((2_000, 1_499, true)));
+    t.same(20_000);
+    assert_eq!(t.next(22_000, 23_500), Some((2_000, 1_500, false)));
 }
 
 #[test]
 fn the_first_look_at_a_texture_is_no_new_picture() {
-    let mut l = Looks::default();
-    assert_eq!(next(&mut l, 1_000), None);
-    assert_eq!(next(&mut l, 2_000), Some((1_000, true)));
+    let mut t = Texture::new();
+    assert_eq!(t.next(1_000, 1_100), None);
+    assert_eq!(t.next(2_000, 2_100), Some((1_000, 100, true)));
     // Opened again while the picture stands still.
-    l.forget();
-    assert_eq!(next(&mut l, 3_000), None);
+    t.opening = 2;
+    assert_eq!(t.next(3_000, 3_100), None);
+    assert_eq!(t.next(4_000, 4_100), Some((1_000, 100, true)));
 }
