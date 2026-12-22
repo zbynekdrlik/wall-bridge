@@ -234,6 +234,36 @@ fn a_refresh_shows_what_is_there_and_keeps_the_edit() {
 }
 
 #[test]
+fn a_panel_inside_the_joined_wall_is_not_called_missing() {
+    let mut inv = inventory(3);
+    let panels = ["GSM7794575846_01", "GSM7794551252_0B", "GSM7794551208_0B"];
+    for (i, m) in panels.into_iter().enumerate() {
+        inv.displays[i].monitor = m.into();
+    }
+    let p = Draft::open(&empty(), &inv).preset();
+    let mut joined = inventory(0);
+    let d = Draft::open(&p, &joined);
+    for i in 0..3 {
+        assert!(!d.outputs[i].connected && d.in_wall(i, &joined));
+    }
+    assert!(!d.in_wall(9, &joined));
+    assert_eq!(d.fit_note(&joined), None);
+    // One panel is there by itself, so nothing is joined and the others are missing.
+    joined.displays = vec![inv.displays[0].clone()];
+    let d = Draft::open(&p, &joined);
+    for i in 0..3 {
+        assert!(!d.in_wall(i, &joined));
+    }
+    assert!(d.fit_note(&joined).unwrap().contains("displeja: 2"));
+    // Another make was never in the wall.
+    let p = Draft::open(&empty(), &inventory(1)).preset();
+    let none = inventory(0);
+    let d = Draft::open(&p, &none);
+    assert!(!d.in_wall(0, &none));
+    assert!(d.fit_note(&none).unwrap().contains("displeja: 1"));
+}
+
+#[test]
 fn a_preset_of_another_venue_moves_to_the_displays_here() {
     let inv = inventory(6);
     let mut p = Draft::open(&empty(), &inv).preset();

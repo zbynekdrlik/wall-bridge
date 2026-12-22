@@ -87,14 +87,15 @@ fn a_picture_is_exact_when_no_pause_lay_before_the_look_that_found_it() {
     assert_eq!(t.next(40_000, 40_000), Some((15_500, 0, false)));
 }
 
-/// A busy GPU looks later than asked, so the picture may have come after `qpc`.
+/// The answer to a look is read at one of the next looks, so on SNV it is always 2.6 to 5.1 ms
+/// old (22.12.2026, 0.2.35 called none of 128 pictures exact). Only a busy GPU makes it older.
 #[test]
-fn a_late_answer_of_the_gpu_widens_the_span() {
+fn only_an_answer_later_than_two_pauses_is_not_exact() {
     let mut t = Texture::new();
     t.same(10_000);
-    assert_eq!(t.next(12_000, 13_499), Some((2_000, 1_499, true)));
+    assert_eq!(t.next(12_000, 18_999), Some((2_000, 6_999, true)));
     t.same(20_000);
-    assert_eq!(t.next(22_000, 23_500), Some((2_000, 1_500, false)));
+    assert_eq!(t.next(22_000, 29_000), Some((2_000, 7_000, false)));
 }
 
 #[test]
