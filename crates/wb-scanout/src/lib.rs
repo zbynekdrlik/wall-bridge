@@ -72,12 +72,15 @@ fn is_special(t: &DisplayTarget) -> windows::core::Result<bool> {
 }
 
 /// "Remove display from desktop" of Windows Settings, on or off, for every connected display
-/// whose StableMonitorId `pick` takes (#40). Returns once Windows shows them so; the number of
-/// displays changed. Windows remembers it for the display. The last display of the desktop is
-/// never taken.
-pub fn set_off_desktop(pick: impl Fn(&str) -> bool, off: bool) -> windows::core::Result<usize> {
+/// whose StableMonitorId `pick` takes (#40). Returns once Windows shows them so, with the ids of
+/// those changed. Windows remembers it for the display. The last display of the desktop is never
+/// taken.
+pub fn set_off_desktop(
+    pick: impl Fn(&str) -> bool,
+    off: bool,
+) -> windows::core::Result<Vec<String>> {
     let m = DisplayManager::Create(DisplayManagerOptions::None)?;
-    let mut changed = 0;
+    let mut changed = vec![];
     for t in connected(&m, &pick)? {
         if is_special(&t)? == off {
             continue;
@@ -121,11 +124,11 @@ pub fn set_off_desktop(pick: impl Fn(&str) -> bool, off: bool) -> windows::core:
         let code = unsafe { DisplayConfigSetDeviceInfo(&set.header) };
         step("desktop switch", WIN32_ERROR(code as u32).ok())?;
         tracing::info!(%monitor, off, "display taken off the desktop or put back");
-        changed += 1;
+        changed.push(monitor);
     }
     let started = std::time::Instant::now();
-    if changed == 0 {
-        return Ok(0);
+    if changed.is_empty() {
+        return Ok(changed);
     }
     loop {
         let mut done = true;

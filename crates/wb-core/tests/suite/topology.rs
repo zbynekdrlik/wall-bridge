@@ -651,7 +651,7 @@ fn a_joined_wall_is_parted_and_neither_way_is_tried_for_ever() {
     for t in 0..MAX_FAILS as u64 {
         assert_eq!(
             part(&mut h, t),
-            KeeperAction::Restore(vec![Step::Desktop, Step::Separate])
+            KeeperAction::Restore(vec![Step::Desktop, Step::Separate, Step::VerifyApart])
         );
         assert!(!h.gave_up);
         h.restore_finished(t, false);

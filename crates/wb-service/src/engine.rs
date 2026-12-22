@@ -10,6 +10,7 @@
 use crate::api::{Shared, SharedArrivals, SharedWindows};
 use crate::numbers::{Numbers, OnOutput};
 use crate::scaler::Scaler;
+use crate::taken::Taken;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -20,6 +21,7 @@ use wb_core::miss_diag::{join_labels, Miss, ReportTime, SlowPoll, SLOW_POLL_US};
 use wb_core::numbers::Step;
 use wb_core::pacing::{Pacer, Show};
 use wb_core::plan::OutputPlan;
+use wb_core::preset::MAX_OUTPUTS;
 use wb_core::region_watch::{
     break_chain, clamp_region, FailAction, FailStreak, GapWatch, MonoMs, RegionWatch, StageRing,
     MAP_FAIL_LIMIT, STAGES,
@@ -322,7 +324,8 @@ pub struct Job {
     /// The lead output writes `/api/arrivals` (#33).
     pub arrivals: SharedArrivals,
     /// The keeper re-specialized the wall; drop the target and acquire it again.
-    pub reacquire: Arc<AtomicBool>,
+    pub reacquire: Arc<Reacquire>,
+    pub taken: Arc<Taken>,
     /// The page wants the outputs to show their numbers (#40).
     pub numbers: Arc<Numbers>,
     pub halt: Halt,
@@ -333,6 +336,9 @@ pub struct Job {
 /// One display is opened at a time: applying a mode fails when another output changed the
 /// display state in between.
 static OPENING: Mutex<()> = Mutex::new(());
+
+/// For each output: drop the display and open it again, because Windows put it on the desktop.
+pub type Reacquire = [AtomicBool; MAX_OUTPUTS];
 
 impl Job {
     fn publish(&self, scanout: Option<&Scanout>, error: Option<String>) -> DisplayState {
@@ -430,10 +436,14 @@ pub fn run(job: Job) -> Result<()> {
         // 1) Acquire the wall.
         let opened = {
             let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+            // The outputs before this one may have taken long.
+            if halt.now() {
+                return Ok(());
+            }
             let monitor = &job.output.monitor;
             let mine = |id: &str| id.contains(monitor.as_str());
             let free = if job.output.take {
-                wb_scanout::set_off_desktop(mine, true).map(|_| ())
+                wb_scanout::set_off_desktop(mine, true).map(|ids| job.taken.add(ids))
             } else {
                 Ok(())
             };
@@ -664,7 +674,7 @@ pub fn run(job: Job) -> Result<()> {
                 .is_multiple_of(cfg.sender.check_every_vb.max(1))
             {
                 let t = Instant::now();
-                if job.reacquire.swap(false, Ordering::SeqCst) {
+                if job.reacquire[job.index].swap(false, Ordering::SeqCst) {
                     warn!("the keeper re-specialized the wall, re-acquiring the display");
                     break;
                 }

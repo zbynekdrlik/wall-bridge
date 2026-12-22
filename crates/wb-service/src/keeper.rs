@@ -4,8 +4,9 @@
 //! that matches the definition.
 
 use crate::api::Shared;
+use crate::engine::Reacquire;
 use crate::supervisor::KeepSurround;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::{error, info, warn};
@@ -113,6 +114,12 @@ fn restore(nv: &Nvapi, def: &WallDef, steps: &[Step], cfg: &Config, pinned: &Raw
                 }
                 std::thread::sleep(SETTLE);
             }
+            Step::VerifyApart => {
+                if wall_target_present(&targets(), wall) {
+                    error!("restore: the wall is still joined");
+                    return false;
+                }
+            }
             Step::VerifyGrid => {
                 if !def.matches(&current) {
                     error!(?current, "restore: layout still differs after re-forming");
@@ -140,10 +147,11 @@ fn restore(nv: &Nvapi, def: &WallDef, steps: &[Step], cfg: &Config, pinned: &Raw
     true
 }
 
-/// `reacquire`: set after a re-specialization, so the engine drops its stale target.
+/// `reacquire`: set when Windows had put a display on the desktop, so its worker drops the
+/// stale target.
 /// `keep`: the running preset has a Surround; without one a joined wall is parted and then left
 /// alone.
-pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>, keep: KeepSurround) {
+pub fn run(cfg: Config, status: Shared, reacquire: Arc<Reacquire>, keep: KeepSurround) {
     let def = cfg.topology.wall_def();
     let pinned = RawGrid::from_bytes(PINNED).expect("pinned grid blob");
     let mut h = KeeperHistory::default();
@@ -172,7 +180,15 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>, keep: KeepSu
             if wall_target_present(&targets(), &cfg.wall.monitor) {
                 let action = part(&mut h, now_ms());
                 act(&action, nv.as_ref(), &def, &cfg, &pinned, &mut h);
+                log_give_up(&action, &h, &mut gave_up_logged);
             }
+            // Read before the targets: a display just being opened is still on the desktop in
+            // the older list.
+            let held: Vec<bool> = {
+                let st = status.read().expect("status lock");
+                let held = st.outputs.iter().map(|o| o.display.target_acquired);
+                held.collect()
+            };
             let live_targets = targets();
             let mut st = status.write().expect("status lock");
             st.set_specialized(&live_targets);
@@ -181,6 +197,16 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>, keep: KeepSu
             st.topology.failures = h.failures(now_ms()) as u32;
             st.topology.gave_up = h.gave_up;
             st.warnings.clear();
+            if h.gave_up {
+                st.warnings
+                    .push("Surround: the joined wall cannot be parted".into());
+            }
+            for (i, o) in st.outputs.iter().enumerate() {
+                if held.get(i) == Some(&true) && !o.display.specialized {
+                    warn!(monitor = %o.monitor, "display is back on the desktop, taking it again");
+                    reacquire[i].store(true, Ordering::SeqCst);
+                }
+            }
             drop(st);
             drop(kept);
             rest(every, &keep, was_kept);
@@ -223,13 +249,7 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>, keep: KeepSu
         if was != h.matches {
             info!(matches = h.matches, span_live, unknown = h.unknown, grids = ?read, "topology changed");
         }
-        if action == KeeperAction::GiveUp && !gave_up_logged {
-            error!(
-                failures = h.failures(now_ms()),
-                "surround keeper gave up, needs attention"
-            );
-            gave_up_logged = true;
-        }
+        log_give_up(&action, &h, &mut gave_up_logged);
         if let KeeperAction::Restore(steps) = &action {
             warn!(?steps, grids = ?read, "surround layout differs from the definition, restoring");
         }
@@ -238,16 +258,14 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>, keep: KeepSu
             if steps.contains(&Step::Specialize) {
                 h.matches = true;
                 info!("surround layout restored, asking the engine to re-acquire the wall");
-                reacquire.store(true, Ordering::SeqCst);
+                // A preset with the Surround has one output.
+                reacquire[0].store(true, Ordering::SeqCst);
             } else {
                 // The panels are listed now: join them in the next check, without a wait.
                 continue;
             }
         }
 
-        if !h.gave_up {
-            gave_up_logged = false;
-        }
         let mut warnings = drift_warnings(&cfg.topology, os, driver);
         if h.unknown {
             warnings.push("Surround: wall displays not visible and the wall not acquired".into());
@@ -297,7 +315,11 @@ fn act(
     let KeeperAction::Restore(steps) = action else {
         return false;
     };
-    let ok = nv.is_some_and(|n| restore(n, def, steps, cfg, pinned));
+    // Not a failed try: the driver is still starting.
+    let Some(nv) = nv else {
+        return false;
+    };
+    let ok = restore(nv, def, steps, cfg, pinned);
     h.restore_finished(now_ms(), ok);
     if ok {
         info!(?steps, "surround steps done");
@@ -309,6 +331,14 @@ fn act(
         );
     }
     ok
+}
+
+fn log_give_up(action: &KeeperAction, h: &KeeperHistory, logged: &mut bool) {
+    if *action == KeeperAction::GiveUp && !*logged {
+        let failures = h.failures(now_ms());
+        error!(failures, "surround keeper gave up, needs attention");
+    }
+    *logged = h.gave_up;
 }
 
 /// Waits for the next check, or until another preset wants the wall otherwise.

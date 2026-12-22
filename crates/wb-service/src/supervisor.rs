@@ -3,9 +3,10 @@
 //! module starts and stops.
 
 use crate::api::{Shared, SharedArrivals, SharedWindows};
-use crate::engine::{self, Halt, Job};
+use crate::engine::{self, Halt, Job, Reacquire};
 use crate::numbers::Numbers;
 use crate::presets::{PresetStore, SaveError, SwitchRequest};
+use crate::taken::Taken;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, TryLockError};
@@ -15,6 +16,7 @@ use tracing::{error, info, info_span, warn};
 use wb_core::config::Config;
 use wb_core::plan::{plan, Plan};
 use wb_core::preset::{Preset, PresetFile};
+use wb_core::status::{same_make, wall_target_present};
 use wb_core::switcher::{not_on, Action, Answer, OutputFact, Switcher};
 
 /// How soon a stop, an ended worker or a request of the page is noticed.
@@ -34,7 +36,8 @@ pub struct Engine {
     pub status: Shared,
     pub windows: SharedWindows,
     pub arrivals: SharedArrivals,
-    pub reacquire: Arc<AtomicBool>,
+    pub reacquire: Arc<Reacquire>,
+    pub taken: Arc<Taken>,
     pub stop: Arc<AtomicBool>,
     pub keep: KeepSurround,
     pub presets: Arc<PresetStore>,
@@ -83,6 +86,8 @@ impl Engine {
     pub fn run(self, boot: Plan) -> Result<(), String> {
         let started = Instant::now();
         let mut sw = Switcher::new(boot);
+        // The engine ended in the middle of a switch.
+        self.give_back(sw.running());
         let mut workers = self.start(sw.running(), started)?;
         let mut waiting: Option<SwitchRequest> = None;
         let mut looked = Instant::now();
@@ -179,6 +184,24 @@ impl Engine {
         }
     }
 
+    /// Displays that an earlier preset took off the desktop and `next` does not use go back to
+    /// it: a screen of the operator, or the grabber. The wall's panels are the keeper's.
+    fn give_back(&self, next: &Plan) {
+        let wall = self.cfg.wall.monitor.as_str();
+        let stays = |id: &str| {
+            same_make(id, wall) || next.outputs.iter().any(|o| id.contains(o.monitor.as_str()))
+        };
+        self.taken.give_back(stays, |monitor| {
+            match wb_scanout::set_off_desktop(|id| id == monitor, false) {
+                Ok(_) => wall_target_present(&targets(), monitor),
+                Err(e) => {
+                    warn!(%monitor, err = ?e, "display not given back to the desktop");
+                    false
+                }
+            }
+        });
+    }
+
     fn end(&self, workers: Workers) -> Result<(), String> {
         if workers.end() {
             Ok(())
@@ -257,13 +280,16 @@ impl Engine {
             std::thread::sleep(TICK);
         };
         self.end(old)?;
+        self.give_back(next);
         *keep = next.surround;
         drop(keep);
         if self.stop.load(Ordering::SeqCst) {
             return Ok(None);
         }
         // Meant for the workers that are gone.
-        self.reacquire.store(false, Ordering::SeqCst);
+        for r in self.reacquire.iter() {
+            r.store(false, Ordering::SeqCst);
+        }
         self.status
             .write()
             .expect("status lock")
@@ -291,6 +317,7 @@ impl Engine {
                 windows: self.windows.clone(),
                 arrivals: self.arrivals.clone(),
                 reacquire: self.reacquire.clone(),
+                taken: self.taken.clone(),
                 numbers: self.numbers.clone(),
                 halt: workers.halt.clone(),
                 started,

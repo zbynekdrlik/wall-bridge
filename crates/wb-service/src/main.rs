@@ -39,7 +39,7 @@ fn main() {
             "--wall-to-desktop" => {
                 let cfg = Config::load(&config_path).unwrap_or_default();
                 match wb_scanout::set_off_desktop(|id| id.contains(&cfg.wall.monitor), false) {
-                    Ok(n) => println!("displays put on the desktop: {n}"),
+                    Ok(n) => println!("put on the desktop: {n:?}"),
                     Err(e) => {
                         eprintln!("{e:?}");
                         std::process::exit(1);
@@ -152,7 +152,7 @@ fn main() {
     wb_service::priority::spawn_helper("displays", move || wb_service::inventory::watch(&watched))
         .expect("displays thread");
 
-    let reacquire = Arc::new(AtomicBool::new(false));
+    let reacquire = Arc::new(wb_service::engine::Reacquire::default());
     let keep = Arc::new(std::sync::Mutex::new(boot.surround));
     if cfg.topology.enabled {
         let (kcfg, kstatus, kreacquire) = (cfg.clone(), status.clone(), reacquire.clone());
@@ -247,6 +247,9 @@ fn main() {
         stop,
         keep,
         presets,
+        taken: Arc::new(wb_service::taken::Taken::open(
+            PathBuf::from(ROOT).join("taken-displays.json"),
+        )),
         numbers,
         requests,
     };

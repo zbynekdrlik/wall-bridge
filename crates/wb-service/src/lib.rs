@@ -10,6 +10,7 @@ pub mod numbers;
 pub mod presets;
 pub mod qpc;
 pub mod scene;
+pub mod taken;
 
 #[cfg(windows)]
 pub mod arena_proc;

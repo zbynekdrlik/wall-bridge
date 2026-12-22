@@ -37,6 +37,8 @@ pub enum Step {
     FormGrid,
     /// Read back and compare with the definition.
     VerifyGrid,
+    /// The joined wall is gone.
+    VerifyApart,
     /// Make sure the wall is off the desktop again.
     Specialize,
 }
@@ -286,7 +288,11 @@ pub fn list_panels(h: &mut KeeperHistory, now_ms: u64) -> KeeperAction {
 
 /// The wall is joined while the preset wants separate displays.
 pub fn part(h: &mut KeeperHistory, now_ms: u64) -> KeeperAction {
-    change(&[Step::Desktop, Step::Separate], h, now_ms)
+    change(
+        &[Step::Desktop, Step::Separate, Step::VerifyApart],
+        h,
+        now_ms,
+    )
 }
 
 fn change(steps: &[Step], h: &mut KeeperHistory, now_ms: u64) -> KeeperAction {
