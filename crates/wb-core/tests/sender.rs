@@ -440,3 +440,28 @@ fn a_new_handle_after_a_failed_probe_resets_the_back_off() {
     w.picture(11_000);
     assert_eq!(w.state(11_000).last_picture_age_ms, Some(0));
 }
+
+/// The driver reset on resolume-snv on 22.12.2026 (#38): every open on the dead device failed.
+#[test]
+fn a_new_graphics_device_opens_the_same_handle_at_once() {
+    let mut w = SenderWatch::new("Arena - Screen 2");
+    w.tick(0, seen(1));
+    w.picture(100);
+    let mut now = 500;
+    for _ in 0..12 {
+        w.forget();
+        while w.tick(now, seen(1)) != SenderAction::Open(1) {
+            now += 500;
+        }
+    }
+    w.device_replaced();
+    assert!(!w.state(now).connected);
+    assert_eq!(w.tick(now + 500, seen(1)), SenderAction::Open(1));
+    // Its first picture is read afresh, so it says nothing about Arena being alive.
+    let age = w.state(now + 600).last_picture_age_ms;
+    w.picture(now + 600);
+    assert_eq!(w.state(now + 600).last_picture_age_ms, age);
+    // The count of failures starts again too.
+    w.forget();
+    assert_eq!(w.tick(now + 1_000, seen(1)), SenderAction::Open(1));
+}

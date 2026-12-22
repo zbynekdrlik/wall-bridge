@@ -3,6 +3,7 @@
 //! Recovery without a process restart:
 //! - the display target is lost or cannot be opened → retry with back-off, status `failed`;
 //! - the sender's handle changes (Arena restart) → re-open, the last picture stays meanwhile;
+//! - the graphics driver resets → new D3D11 device, then the display and the sender again;
 //! - the sender disappears → hold the last picture, status `degraded`.
 
 use crate::api::{Shared, SharedWindows};
@@ -336,7 +337,7 @@ pub fn run(
     }
     let (class, thread, tid) = crate::priority::effective();
     info!(class, vblank_thread = thread, tid, "scheduling priority");
-    let (device, ctx, adapter) = create_device()?;
+    let (mut device, mut ctx, adapter) = create_device()?;
     info!(adapter = %adapter, "d3d11 device created");
     let mut reader = Reader::new(&device, &cfg.sender.name, None)?;
     let mut watch = SenderWatch::new(&cfg.sender.name);
@@ -360,6 +361,31 @@ pub fn run(
             reader.close();
             info!("graceful stop: before acquiring the wall");
             return Ok(());
+        }
+        // A driver reset kills the device for good (0x887A0005): make a new one (#38).
+        if let Err(lost) = unsafe { device.GetDeviceRemovedReason() } {
+            reader.close();
+            let made = create_device()
+                .and_then(|(d, c, name)| Ok((Reader::new(&d, &cfg.sender.name)?, d, c, name)));
+            match made {
+                Ok((r, d, c, adapter)) => {
+                    warn!(reason = ?lost, adapter = %adapter, "graphics device was lost, made a new one");
+                    (reader, device, ctx) = (r, d, c);
+                    watch.device_replaced();
+                }
+                Err(e) => {
+                    let wait = REOPEN_BACKOFF_S[attempt.min(REOPEN_BACKOFF_S.len() - 1)];
+                    error!(reason = ?lost, err = ?e, retry_s = wait, "graphics device lost, no new one yet");
+                    attempt += 1;
+                    publish_state(
+                        &status,
+                        display_state(&cfg, None),
+                        started.elapsed().as_secs(),
+                    );
+                    sleep_unless_stopped(&stop, wait);
+                    continue;
+                }
+            }
         }
         // 1) Acquire the wall.
         let mut scanout = match wb_scanout::open(&cfg.wall.monitor, None, &device) {
@@ -539,6 +565,10 @@ pub fn run(
                 let t = Instant::now();
                 if reacquire.swap(false, Ordering::SeqCst) {
                     warn!("the keeper re-specialized the wall, re-acquiring the display");
+                    break;
+                }
+                if let Err(e) = unsafe { device.GetDeviceRemovedReason() } {
+                    error!(err = ?e, "graphics device lost, starting over with a new one");
                     break;
                 }
                 let seen = reader.seen();
