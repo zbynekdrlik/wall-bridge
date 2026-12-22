@@ -37,6 +37,7 @@ fn inventory(displays: usize) -> Inventory {
         senders: vec![sender("4K", 3840, 2160), sender("A", 1920, 1080)],
         surround: Some(wide),
         joined: None,
+        wall_there: false,
     }
 }
 
@@ -242,22 +243,23 @@ fn a_panel_inside_the_joined_wall_is_not_called_missing() {
     }
     let p = Draft::open(&empty(), &inv).preset();
     let mut joined = inventory(0);
+    joined.wall_there = true;
     let d = Draft::open(&p, &joined);
     for i in 0..3 {
         assert!(!d.outputs[i].connected && d.in_wall(i, &joined));
     }
     assert!(!d.in_wall(9, &joined));
     assert_eq!(d.fit_note(&joined), None);
-    // One panel is there by itself, so nothing is joined and the others are missing.
-    joined.displays = vec![inv.displays[0].clone()];
-    let d = Draft::open(&p, &joined);
+    // The TVs are off: nothing is joined, and all three are missing.
+    joined.wall_there = false;
     for i in 0..3 {
         assert!(!d.in_wall(i, &joined));
     }
-    assert!(d.fit_note(&joined).unwrap().contains("displeja: 2"));
+    assert!(d.fit_note(&joined).unwrap().contains("displeja: 3"));
     // Another make was never in the wall.
     let p = Draft::open(&empty(), &inventory(1)).preset();
-    let none = inventory(0);
+    let mut none = inventory(0);
+    none.wall_there = true;
     let d = Draft::open(&p, &none);
     assert!(!d.in_wall(0, &none));
     assert!(d.fit_note(&none).unwrap().contains("displeja: 1"));
@@ -555,6 +557,9 @@ fn the_inventory_offers_the_cards_outputs_only() {
     };
     let senders = vec![sender("4K", 3840, 2160)];
     let inv = Inventory::from_seen(list(), senders.clone(), &cfg);
+    assert!(inv.wall_there);
+    let without = Inventory::from_seen(vec![seen("LED1", 0x10de, &[])], vec![], &cfg);
+    assert!(!without.wall_there && without.surround.is_some());
     // The virtual desktop display is no output; the joined wall is offered as `surround`.
     let ids: Vec<_> = inv.displays.iter().map(|d| d.monitor.as_str()).collect();
     assert_eq!(ids, ["LED1"]);

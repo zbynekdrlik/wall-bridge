@@ -306,3 +306,18 @@ fn the_walls_panels_are_told_by_their_make() {
         assert!(!panels_off_desktop(&other, WALL), "{other:?}");
     }
 }
+
+#[test]
+fn a_display_that_is_not_listed_is_not_on_the_desktop() {
+    use wb_core::status::on_desktop;
+    let line = |l: &str| vec![l.to_string()];
+    assert!(on_desktop(&line("LED1_0 usage=1 connected=true"), "LED1"));
+    for other in [
+        vec![],
+        line("LED1_0 usage=2 connected=true"),
+        line("LED1_0 usage=1 connected=false"),
+        line("LED2_0 usage=1 connected=true"),
+    ] {
+        assert!(!on_desktop(&other, "LED1"), "{other:?}");
+    }
+}

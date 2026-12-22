@@ -9,10 +9,9 @@ fn only_our_displays_that_no_output_uses_go_back_also_after_a_restart() {
     let _ = std::fs::remove_file(&path);
     let t = Taken::open(path.clone());
     assert!(t.ids().is_empty());
-    t.add(vec![]);
-    assert!(!path.exists());
-    t.add(vec!["GRABBER".into(), "LED1".into()]);
-    t.add(vec!["LED1".into(), "LED2".into()]);
+    for id in ["GRABBER", "LED1", "LED1", "LED2"] {
+        t.add(id);
+    }
 
     let t = Taken::open(path.clone());
     assert_eq!(t.ids(), ["GRABBER", "LED1", "LED2"]);
