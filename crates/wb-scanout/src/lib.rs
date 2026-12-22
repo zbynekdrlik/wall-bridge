@@ -3,12 +3,16 @@
 
 #![cfg(windows)]
 
+use wb_core::connector::{Connector, TargetName};
+use wb_core::preset::{pick_mode, Mode};
+use wb_core::preset_edit::rate_text;
 use windows::core::{Interface, HSTRING};
 use windows::Devices::Display::Core::*;
-use windows::Devices::Display::DisplayMonitorUsageKind;
+use windows::Devices::Display::{DisplayMonitor, DisplayMonitorUsageKind};
 use windows::Foundation::Collections::IIterable;
 use windows::Graphics::DirectX::{DirectXColorSpace, DirectXPixelFormat};
 use windows::Graphics::SizeInt32;
+use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::System::WinRT::Display::IDisplayDeviceInterop;
@@ -47,12 +51,211 @@ pub fn list_targets() -> windows::core::Result<Vec<String>> {
     Ok(out)
 }
 
-/// Picks the special-purpose target whose StableMonitorId contains `want` (or the first one).
+/// A display the card sees now, read without taking it from anyone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Display {
+    /// StableMonitorId.
+    pub monitor: String,
+    /// The name from its EDID.
+    pub name: String,
+    /// Off the desktop ("Remove display from desktop"), so the engine may open it.
+    pub specialized: bool,
+    /// PCI vendor of the adapter it hangs on; a virtual display's driver has none.
+    pub vendor: u32,
+    /// Progressive mono modes as (width, height, mHz), the display's preferred ones first.
+    pub modes: Vec<(u32, u32, u32)>,
+    /// `None` = the kind of its socket is unknown.
+    pub connector: Option<Connector>,
+}
+
+/// The connected displays with the modes they offer. The mode query owns no target, so it may
+/// run beside a live scanout, but it costs the picture there 1-2 refreshes (SNV, 22.12.2026).
+/// A display that `known` (vendor, id) answers is not asked for anything but its place on the
+/// desktop; when it knows all of them, the mode query is not made at all.
+pub fn list_displays(
+    known: impl Fn(u32, &str) -> Option<Display>,
+) -> windows::core::Result<Vec<Display>> {
+    let m = DisplayManager::Create(DisplayManagerOptions::None)?;
+    let mut query: Option<DisplayState> = None;
+    let mut out: Vec<Display> = vec![];
+    for t in m.GetCurrentTargets()? {
+        if !t.IsConnected()? {
+            continue;
+        }
+        let monitor = t.StableMonitorId()?.to_string();
+        if out.iter().any(|d| d.monitor == monitor) {
+            continue;
+        }
+        let vendor = t.Adapter()?.PciVendorId()?;
+        let specialized = t.UsageKind()? == DisplayMonitorUsageKind::SpecialPurpose;
+        if let Some(d) = known(vendor, &monitor) {
+            out.push(Display { specialized, ..d });
+            continue;
+        }
+        let state = match &query {
+            Some(s) => s.clone(),
+            None => query.insert(mode_query(&m)?).clone(),
+        };
+        let modes = target_modes(&state, &t).unwrap_or_else(|e| {
+            tracing::warn!(%monitor, err = ?e, "modes of a display not readable");
+            vec![]
+        });
+        let seen = t.TryGetMonitor();
+        let connector = seen.as_ref().ok().and_then(|m| connector(&t, m, &monitor));
+        out.push(Display {
+            monitor,
+            connector,
+            name: seen
+                .and_then(|m| m.DisplayName())
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
+            specialized,
+            vendor,
+            modes,
+        });
+    }
+    Ok(out)
+}
+
+fn mode_query(m: &DisplayManager) -> windows::core::Result<DisplayState> {
+    let res = step("mode query", m.TryReadCurrentStateForModeQuery())?;
+    if res.ErrorCode()? != DisplayManagerResult::Success {
+        return Err(windows::core::Error::new(
+            E_FAIL,
+            format!("mode query failed: {:?}", res.ErrorCode()?.0),
+        ));
+    }
+    res.State()
+}
+
+fn connector(t: &DisplayTarget, m: &DisplayMonitor, monitor: &str) -> Option<Connector> {
+    let physical = m.PhysicalConnector().map_or(0, |k| k.0);
+    let name = target_name(t)
+        .inspect_err(
+            |e| tracing::warn!(monitor, err = ?e, "connector number of a display not readable"),
+        )
+        .ok();
+    let c = Connector::from_windows(physical, name);
+    // All that Windows says, to compare with the print on the card (#40).
+    tracing::info!(monitor, physical, target = ?t.AdapterRelativeId(), ?name, connector = ?c, "connector of a display");
+    c
+}
+
+/// The driver's kind and number of the target's socket. Both are of the socket, not of the
+/// display in it, so the other displays do not change them.
+fn target_name(t: &DisplayTarget) -> windows::core::Result<TargetName> {
+    let adapter = t.Adapter()?.Id()?;
+    let mut n = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+            size: std::mem::size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+            adapterId: LUID {
+                LowPart: adapter.LowPart,
+                HighPart: adapter.HighPart,
+            },
+            id: t.AdapterRelativeId()?,
+        },
+        ..Default::default()
+    };
+    let code = unsafe { DisplayConfigGetDeviceInfo(&mut n as *mut _ as *mut _) };
+    WIN32_ERROR(code as u32).ok()?;
+    Ok(TargetName {
+        technology: n.outputTechnology.0,
+        instance: n.connectorInstance,
+    })
+}
+
+fn target_modes(
+    state: &DisplayState,
+    t: &DisplayTarget,
+) -> windows::core::Result<Vec<(u32, u32, u32)>> {
+    let path = match state.GetPathForTarget(t) {
+        Ok(p) => p,
+        Err(_) => step("connect", state.ConnectTarget(t))?,
+    };
+    let mut out = vec![];
+    for option in [
+        DisplayModeQueryOptions::OnlyPreferredResolution,
+        DisplayModeQueryOptions::None,
+    ] {
+        for (_, m) in plain_modes(&path, option)? {
+            let mode = (m.width, m.height, m.hz_milli);
+            if !out.contains(&mode) {
+                out.push(mode);
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn step<T>(name: &str, r: windows::core::Result<T>) -> windows::core::Result<T> {
     r.map_err(|e| windows::core::Error::new(e.code(), format!("{name}: {}", e.message())))
 }
 
-pub fn open(want: &str, d3d: &ID3D11Device) -> windows::core::Result<Scanout> {
+/// The mode as the presets write it; `None` = interlaced or stereo, never used.
+fn plain_mode(m: &DisplayModeInfo) -> windows::core::Result<Option<Mode>> {
+    if m.IsInterlaced()? || m.IsStereo()? {
+        return Ok(None);
+    }
+    let r = m.PresentationRate()?.VerticalSyncRate;
+    let s = m.SourceResolution()?;
+    Ok(Some(Mode {
+        width: s.Width as u32,
+        height: s.Height as u32,
+        hz_milli: (r.Numerator as u64 * 1000 / r.Denominator.max(1) as u64) as u32,
+    }))
+}
+
+fn plain_modes(
+    path: &DisplayPath,
+    options: DisplayModeQueryOptions,
+) -> windows::core::Result<Vec<(DisplayModeInfo, Mode)>> {
+    let mut out = vec![];
+    for m in step("modes", path.FindModes(options))? {
+        if let Some(p) = plain_mode(&m)? {
+            out.push((m, p));
+        }
+    }
+    tracing::debug!(modes = ?out.iter().map(|(_, m)| m).collect::<Vec<_>>(), "display modes");
+    Ok(out)
+}
+
+/// The preferred resolution at the rate nearest 60 Hz.
+fn preferred_mode(path: &DisplayPath) -> windows::core::Result<(DisplayModeInfo, u32)> {
+    let mut modes = plain_modes(path, DisplayModeQueryOptions::OnlyPreferredResolution)?;
+    if modes.is_empty() {
+        modes = plain_modes(path, DisplayModeQueryOptions::None)?;
+    }
+    modes
+        .into_iter()
+        .min_by_key(|(_, m)| m.hz_milli.abs_diff(60_000))
+        .map(|(i, m)| (i, m.hz_milli))
+        .ok_or_else(|| windows::core::Error::new(E_FAIL, "no mode"))
+}
+
+/// The mode a preset asks for, or an error: another one is never taken silently.
+fn exact_mode(path: &DisplayPath, want: Mode) -> windows::core::Result<(DisplayModeInfo, u32)> {
+    let mut modes = plain_modes(path, DisplayModeQueryOptions::None)?;
+    let offered: Vec<Mode> = modes.iter().map(|(_, m)| *m).collect();
+    let i = pick_mode(&offered, want).ok_or_else(|| {
+        // Shown on the page as the reason a preset did not come up.
+        let rate = rate_text(want.hz_milli);
+        windows::core::Error::new(
+            E_FAIL,
+            format!("displej neponúka {} × {}, {rate}", want.width, want.height),
+        )
+    })?;
+    let (info, m) = modes.swap_remove(i);
+    Ok((info, m.hz_milli))
+}
+
+/// Opens the special-purpose target whose StableMonitorId contains `want` (or the first one),
+/// in `want_mode` (`None` = its preferred resolution nearest 60 Hz).
+pub fn open(
+    want: &str,
+    want_mode: Option<Mode>,
+    d3d: &ID3D11Device,
+) -> windows::core::Result<Scanout> {
     let manager = DisplayManager::Create(DisplayManagerOptions::EnforceSourceOwnership)?;
     let mut target: Option<DisplayTarget> = None;
     for t in manager.GetCurrentTargets()? {
@@ -87,40 +290,11 @@ pub fn open(want: &str, d3d: &ID3D11Device) -> windows::core::Result<Scanout> {
         windows::Foundation::PropertyValue::CreateBoolean(false)?.cast()?;
     step("interlace", path.SetIsInterlaced(&nointerlace))?;
     step("scaling", path.SetScaling(DisplayPathScaling::Identity))?;
-    let mut modes = step(
-        "modes",
-        path.FindModes(DisplayModeQueryOptions::OnlyPreferredResolution),
-    )?;
-    if modes.Size()? == 0 {
-        modes = step("modes_all", path.FindModes(DisplayModeQueryOptions::None))?;
-    }
-    tracing::debug!("modes: {}", modes.Size()?);
-    let mut best: Option<(DisplayModeInfo, f64)> = None;
-    for m in modes {
-        let r = m.PresentationRate()?;
-        let hz = r.VerticalSyncRate.Numerator as f64 / r.VerticalSyncRate.Denominator.max(1) as f64;
-        let sr = m.SourceResolution()?;
-        tracing::debug!(
-            "  mode {}x{} {:.3} Hz interlaced={} stereo={}",
-            sr.Width,
-            sr.Height,
-            hz,
-            m.IsInterlaced()?,
-            m.IsStereo()?
-        );
-        if m.IsInterlaced()? || m.IsStereo()? {
-            continue;
-        }
-        let score = (hz - 60.0).abs();
-        if best
-            .as_ref()
-            .map(|b| score < (b.1 - 60.0).abs())
-            .unwrap_or(true)
-        {
-            best = Some((m, hz));
-        }
-    }
-    let (mode, hz) = best.ok_or_else(|| windows::core::Error::new(E_FAIL, "no mode"))?;
+    let (mode, hz_milli) = match want_mode {
+        Some(w) => exact_mode(&path, w)?,
+        None => preferred_mode(&path)?,
+    };
+    let hz = hz_milli as f64 / 1000.0;
     step("applymode", path.ApplyPropertiesFromMode(&mode))?;
     let applied = step("tryapply", state.TryApply(DisplayStateApplyOptions::None))?;
     if applied.Status()? != DisplayStateOperationStatus::Success {

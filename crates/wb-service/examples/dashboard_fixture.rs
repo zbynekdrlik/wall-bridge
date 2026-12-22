@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 use wb_core::health::{Reason, State};
 use wb_core::pacing::PacingWindow;
 use wb_core::sender::SenderState;
-use wb_core::status::{DisplayState, Status, TopologyState};
+use wb_core::status::{DisplayState, OutputStatus, PresetState, Status, TopologyState};
 
 #[tokio::main]
 async fn main() {
@@ -16,17 +16,16 @@ async fn main() {
         Some("failed") => State::Failed(vec![Reason::DisplayNotAcquired]),
         _ => State::Ok,
     };
+    let display = DisplayState {
+        specialized: true,
+        target_acquired: true,
+        width: 7680,
+        height: 1080,
+        hz: 59.978,
+    };
     let status = Status {
         version: env!("CARGO_PKG_VERSION").into(),
-        state,
         uptime_s: 42,
-        display: DisplayState {
-            specialized: true,
-            target_acquired: true,
-            width: 7680,
-            height: 1080,
-            hz: 59.978,
-        },
         topology: TopologyState {
             matches: true,
             last_restore_ms: None,
@@ -50,12 +49,43 @@ async fn main() {
         warnings: vec![],
         slow_shows: vec![],
         slow_shows_total: 0,
+        preset: PresetState {
+            running: "SNV".into(),
+            ..Default::default()
+        },
+        // The wall of the preset "SNV", the only one that runs here.
+        outputs: vec![OutputStatus {
+            monitor: wb_core::config::Config::default().wall.monitor,
+            lead: true,
+            state: state.clone(),
+            error: None,
+            display: display.clone(),
+            sender: None,
+            pacing: Default::default(),
+        }],
+        state,
+        display,
     };
+    let status = Arc::new(RwLock::new(status));
+    let presets = Arc::new(wb_service::presets::PresetStore::open(
+        std::env::temp_dir().join(format!("wb-fixture-{}.json", std::process::id())),
+        &wb_core::config::Config::default(),
+    ));
+    let (st, store) = (status.clone(), presets.clone());
+    let requests = presets.connect_engine();
+    std::thread::spawn(move || switch(&st, &store, requests));
     let app = wb_service::api::router(
-        Arc::new(RwLock::new(status)),
+        status,
         Arc::new(RwLock::new(wb_core::window_log::WindowLog::new(
             wb_core::window_log::WINDOW_LOG_LEN,
         ))),
+        presets,
+        Arc::new(wb_service::inventory::InventorySource::new(
+            wb_core::config::Config::default(),
+            |_| Some(displays()),
+            senders,
+        )),
+        Arc::default(),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
@@ -68,4 +98,106 @@ async fn main() {
     )
     .await
     .expect("serve");
+}
+
+/// Stands for the engine: a preset is up after the shortest time a real one
+/// takes, long enough for the pushed status to show the switch. One with "nejde" in its name
+/// never is, nor the joined wall with "Arena - LED 1".
+fn switch(
+    status: &RwLock<Status>,
+    presets: &wb_service::presets::PresetStore,
+    requests: std::sync::mpsc::Receiver<wb_service::presets::SwitchRequest>,
+) {
+    let set = |p| status.write().expect("status lock").preset = p;
+    for r in requests {
+        let before = presets.get().active;
+        let name = r.preset.name.clone();
+        set(PresetState {
+            running: name.clone(),
+            switching: true,
+            error: None,
+        });
+        presets.hold(true);
+        std::thread::sleep(std::time::Duration::from_millis(
+            wb_core::switcher::SETTLE_MS,
+        ));
+        presets.hold(false);
+        let led = |o: &wb_core::preset::Output| {
+            let source = o.source.as_ref();
+            source.is_some_and(|s| s.sender == "Arena - LED 1")
+        };
+        let wrong = r.preset.surround && r.preset.outputs.iter().any(led);
+        if name.contains("nejde") || wrong {
+            let why = "Výstup 1 (LED0001): displej sa nepodarilo získať.";
+            let error = Some(wb_core::switcher::not_on(&name, &before, why));
+            set(PresetState {
+                running: before,
+                switching: false,
+                error,
+            });
+            let _ = r.reply.send(Err(why.into()));
+        } else {
+            presets.confirm(&r.preset).expect("saved preset");
+            set(PresetState {
+                running: name,
+                ..Default::default()
+            });
+            let _ = r.reply.send(Ok(()));
+        }
+    }
+}
+
+/// Made-up Spout senders for the preset page (#40).
+fn senders() -> Vec<wb_core::preset_edit::SenderInfo> {
+    let sender = |name: &str, width, height| wb_core::preset_edit::SenderInfo {
+        name: name.into(),
+        width,
+        height,
+    };
+    let mut senders = vec![
+        sender("Arena - Screen 2", 7680, 1080),
+        sender("Arena - 4K", 3840, 2160),
+    ];
+    senders.extend((1..=4).map(|i| sender(&format!("Arena - LED {i}"), 1920, 1080)));
+    senders
+}
+
+/// Made-up displays: four LED processors, and the operator's own monitor, which stays on the
+/// Windows desktop.
+fn displays() -> Vec<wb_core::preset_edit::SeenDisplay> {
+    use wb_core::connector::{Connector, ConnectorKind};
+    use wb_core::preset_edit::SeenDisplay;
+    let seen = |i: u32, id: &str, name: String, socket: Option<(ConnectorKind, u32)>| SeenDisplay {
+        monitor: format!("{id}_1C_07E8_{i}"),
+        name,
+        vendor: 0x10de,
+        modes: vec![
+            (1920, 1080, 60_000),
+            (1920, 1080, 59_940),
+            (1920, 1080, 50_000),
+            (3840, 2160, 60_000),
+        ],
+        connector: socket.map(|(kind, n)| Connector {
+            kind,
+            number: Some(n),
+        }),
+        on_desktop: i == 5,
+    };
+    // HDMI 1, DisplayPort 1 and 2; the socket of the fourth is unknown.
+    let socket = |i| match i {
+        1 => Some((ConnectorKind::Hdmi, 1)),
+        2 | 3 => Some((ConnectorKind::DisplayPort, i - 1)),
+        _ => None,
+    };
+    let led = |i| {
+        seen(
+            i,
+            &format!("LED000{i}"),
+            format!("LED procesor {i}"),
+            socket(i),
+        )
+    };
+    let mut all: Vec<_> = (1..=4).map(led).collect();
+    all.push(seen(5, "OPERATOR", "Monitor operátora".into(), None));
+    all
 }

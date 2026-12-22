@@ -2,12 +2,14 @@
 //! `wall-bridge.exe`. Live state comes over the `/api/ws` WebSocket; what is shown comes from
 //! `wb_core::dashboard`, so the text is tested on Linux.
 
+pub mod presets;
+
 use leptos::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 use wasm_bindgen::prelude::*;
-use wb_core::dashboard::{headline, rows, StatusView};
+use wb_core::dashboard::{headline, preset_line, rows, StatusView};
 
 /// The version the page was built with (the same workspace version as the engine).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -56,6 +58,10 @@ pub fn Dashboard(status: ReadSignal<Option<StatusView>>) -> impl IntoView {
     };
     view! {
         <h1>"wall-bridge " <span id="version">{format!("v{VERSION}")}</span></h1>
+        {move || status.get().and_then(|s| preset_line(&s)).map(|(class, text, why)| view! {
+            <div id="running" class=class>{text}</div>
+            {why.map(|w| view! { <div id="not-running" class="warn">{w}</div> })}
+        })}
         <div id="state" class=move || line().0>{move || line().1}</div>
         <table id="rows">{table}</table>
     }
@@ -186,7 +192,7 @@ fn register_service_worker() {
 pub fn start() {
     console_error_panic_hook::set_once();
     let (status, set_status) = signal(None::<StatusView>);
-    mount_to_body(move || view! { <Dashboard status=status/> });
+    mount_to_body(move || view! { <Dashboard status=status/> <presets::Presets status=status/> });
     connect(set_status, 0);
     register_service_worker();
 }

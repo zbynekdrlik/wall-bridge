@@ -1,20 +1,29 @@
 //! `GET /api/status` (JSON), `GET /api/ws` (the same JSON, pushed every second),
 //! `GET /api/windows?since_ms=` (the last hour of 10 s pacing windows, #36), the dashboard
-//! (the Leptos app from `crates/wb-ui`, embedded at build time, #31) and `POST /api/stop`
-//! (loopback only).
+//! (the Leptos app from `crates/wb-ui`, embedded at build time, #31), `GET`/`PUT /api/presets`
+//! with `POST /api/presets/activate` and `GET /api/inventory` (the output presets, #40),
+//! `POST /api/inventory/displays` (reads the displays from the card again), `POST /api/outputs/numbers` (each output shows its
+//! number for a while, #40) and `POST /api/stop` (loopback only).
 
+use crate::inventory::InventorySource;
+use crate::numbers::Numbers;
+use crate::presets::{Edit, PresetStore, SaveError};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
+use wb_core::numbers::Request;
+use wb_core::preset::{Preset, PresetFile};
+use wb_core::preset_save::{ACTIVE_CHANGED, STALE};
 use wb_core::status::Status;
 use wb_core::text_cache::TextCache;
 use wb_core::window_log::{WindowLog, WindowRecord};
@@ -44,6 +53,9 @@ struct Ui;
 struct ApiState {
     status: Shared,
     windows: SharedWindows,
+    presets: Arc<PresetStore>,
+    inventory: Arc<InventorySource>,
+    numbers: Arc<Numbers>,
     /// Set by `POST /api/stop`; the engine leaves its loop between probes and exits (#20).
     stop: Arc<AtomicBool>,
     /// The status JSON for the sockets, built at most once per [`WS_PUSH`] for all of them,
@@ -55,16 +67,31 @@ struct ApiState {
 
 /// The server must be served with `into_make_service_with_connect_info::<SocketAddr>()`,
 /// so `/api/stop` can tell loopback callers from the LAN.
-pub fn router(status: Shared, windows: SharedWindows, stop: Arc<AtomicBool>) -> Router {
+pub fn router(
+    status: Shared,
+    windows: SharedWindows,
+    presets: Arc<PresetStore>,
+    inventory: Arc<InventorySource>,
+    numbers: Arc<Numbers>,
+    stop: Arc<AtomicBool>,
+) -> Router {
     Router::new()
         .route("/api/status", get(status_json))
         .route("/api/ws", get(status_ws))
         .route("/api/windows", get(windows_json))
+        .route("/api/presets", get(presets_json).put(save_presets))
+        .route("/api/presets/activate", post(activate_preset))
+        .route("/api/inventory", get(inventory_json))
+        .route("/api/inventory/displays", post(read_displays))
+        .route("/api/outputs/numbers", post(show_numbers))
         .route("/api/stop", post(stop_engine))
         .fallback(ui_file)
         .with_state(ApiState {
             status,
             windows,
+            presets,
+            inventory,
+            numbers,
             stop,
             text: Arc::new(Mutex::new(TextCache::new(WS_PUSH.as_millis() as u64))),
             sockets: Arc::new(Semaphore::new(MAX_SOCKETS)),
@@ -113,6 +140,182 @@ async fn windows_json(
         [(header::CACHE_CONTROL, "no-store")],
         Json(WindowsBody { windows }),
     )
+}
+
+/// Header a change of the presets must carry; see [`STOP_HEADER`] for why it keeps other web
+/// pages out. The page is used from the LAN, so there is no loopback check.
+pub const EDIT_HEADER: &str = "X-WallBridge-Edit";
+
+async fn presets_json(State(s): State<ApiState>) -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-store")], Json(s.presets.get()))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PresetList {
+    /// The list as the page read it before the edit.
+    base: Vec<Preset>,
+    presets: Vec<Preset>,
+}
+
+async fn inventory_json(State(s): State<ApiState>) -> impl IntoResponse {
+    let body = tokio::task::spawn_blocking(move || s.inventory.get())
+        .await
+        .expect("inventory read panicked");
+    ([(header::CACHE_CONTROL, "no-store")], Json(body))
+}
+
+/// The button that reads the displays from the card again. It can cost a running output a
+/// refresh, so it needs the edit header.
+async fn read_displays(
+    State(s): State<ApiState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if !may_edit(peer, &headers, "displays") {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let running: Vec<String> = {
+        let st = s.status.read().expect("status lock poisoned");
+        let lit = st.outputs.iter().filter(|o| o.display.target_acquired);
+        lit.map(|o| o.monitor.clone()).collect()
+    };
+    let body = tokio::task::spawn_blocking(move || s.inventory.read_again(&running))
+        .await
+        .expect("inventory read panicked");
+    Json(body).into_response()
+}
+
+/// Saves the list of presets. The outputs do not change.
+async fn save_presets(
+    State(s): State<ApiState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<PresetList>,
+) -> Response {
+    change(peer, &headers, "save", async {
+        s.presets.save(&body.base, body.presets)
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Activate {
+    name: String,
+    /// A changed form of it, not saved yet: the way to change the running preset.
+    #[serde(default)]
+    edit: Option<ActivateEdit>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActivateEdit {
+    preset: Preset,
+    base: Vec<Preset>,
+}
+
+/// Puts a preset on the outputs. Answers when they run, or 409 with the reason when the
+/// previous preset stays.
+async fn activate_preset(
+    State(s): State<ApiState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Activate>,
+) -> Response {
+    let edit = body.edit.map(|e| Edit {
+        preset: e.preset,
+        base: e.base,
+    });
+    change(
+        peer,
+        &headers,
+        "activate",
+        s.presets.switch(&body.name, edit),
+    )
+    .await
+}
+
+async fn change(
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    what: &str,
+    run: impl Future<Output = Result<PresetFile, SaveError>>,
+) -> Response {
+    if !may_edit(peer, headers, what) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match run.await {
+        Ok(file) => {
+            info!(%peer, what, active = %file.active, "presets changed on the page");
+            Json(file).into_response()
+        }
+        Err(e) => {
+            warn!(%peer, what, err = ?e, "preset change failed");
+            let code = match e {
+                SaveError::Refused(why) => return (StatusCode::CONFLICT, why).into_response(),
+                SaveError::Stale => {
+                    return (StatusCode::PRECONDITION_FAILED, STALE).into_response()
+                }
+                SaveError::ActiveChanged => {
+                    return (StatusCode::CONFLICT, ACTIVE_CHANGED).into_response()
+                }
+                SaveError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                SaveError::Damaged(_) => StatusCode::CONFLICT,
+                SaveError::Unknown(_) => StatusCode::NOT_FOUND,
+                SaveError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            (code, format!("{e:?}")).into_response()
+        }
+    }
+}
+
+fn may_edit(peer: SocketAddr, headers: &HeaderMap, what: &str) -> bool {
+    let ok = headers.get(EDIT_HEADER).and_then(|v| v.to_str().ok()) == Some("1");
+    if !ok {
+        warn!(%peer, what, "preset change refused: no {EDIT_HEADER} header");
+    }
+    ok
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cards {
+    /// The displays in the order of their cards on the page: the first one shows 1.
+    monitors: Vec<String>,
+}
+
+/// Each running output shows the number of its card, then its picture again by itself. 409 with
+/// the reason when none of them runs.
+async fn show_numbers(
+    State(s): State<ApiState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Cards>,
+) -> Response {
+    if !may_edit(peer, &headers, "numbers") {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let now_ms = s.numbers.now_ms();
+    let request = Request {
+        cards: body.monitors,
+        asked_ms: now_ms,
+    };
+    let shown: Vec<usize> = {
+        let st = s.status.read().expect("status lock poisoned");
+        st.outputs
+            .iter()
+            .filter(|o| o.display.target_acquired)
+            .filter_map(|o| request.number_for(&o.monitor, now_ms))
+            .collect()
+    };
+    info!(%peer, cards = ?request.cards, ?shown, "numbers on the outputs asked for");
+    if shown.is_empty() {
+        let why = "Žiadny z týchto výstupov teraz nie je zapnutý.";
+        return (StatusCode::CONFLICT, why).into_response();
+    }
+    s.numbers.ask(request);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn status_ws(

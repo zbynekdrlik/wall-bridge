@@ -1,6 +1,8 @@
 //! Spout's shared-memory layout: the sender list and the per-sender texture info.
 //! The Windows side maps the memory; parsing lives here so it is tested on Linux.
 
+use crate::preset::Crop;
+
 /// Size of `SharedTextureInfo` (handle, width, height, format, usage, 256 B description, partner id).
 pub const INFO_LEN: usize = 280;
 /// One name slot in the `SpoutSenderNames` mapping.
@@ -58,6 +60,15 @@ pub fn sample_boxes(width: u32, height: u32) -> Vec<(u32, u32)> {
             let y = (((k % 4) * 2 + 1) * height / 8).min(max_y);
             (x, y)
         })
+        .collect()
+}
+
+/// The probe boxes of one slice of the picture, in the picture's pixels (#40): a change
+/// elsewhere in the picture is no new picture for this slice.
+pub fn sample_boxes_in(slice: Crop) -> Vec<(u32, u32)> {
+    sample_boxes(slice.width, slice.height)
+        .into_iter()
+        .map(|(x, y)| (slice.x + x, slice.y + y))
         .collect()
 }
 

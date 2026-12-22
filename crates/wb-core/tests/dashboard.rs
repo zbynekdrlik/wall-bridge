@@ -1,7 +1,7 @@
 //! The dashboard's text, computed from the `/api/status` JSON (#31). The Leptos UI only
 //! renders what these functions return.
 
-use wb_core::dashboard::{headline, rows, StatusView};
+use wb_core::dashboard::{headline, preset_line, preset_mark, rows, StatusView};
 use wb_core::health::{Reason, State};
 use wb_core::pacing::PacingWindow;
 use wb_core::sender::SenderState;
@@ -45,6 +45,8 @@ fn status(state: State) -> Status {
         warnings: vec![],
         slow_shows: vec![],
         slow_shows_total: 0,
+        preset: Default::default(),
+        outputs: vec![],
     }
 }
 
@@ -158,4 +160,95 @@ fn rows_keep_their_order() {
             "Beží",
         ]
     );
+}
+
+#[test]
+fn several_outputs_get_a_row_with_a_line_each() {
+    use wb_core::status::OutputStatus;
+    let mut s = status(State::Ok);
+    let output = |monitor: &str, on: bool, sender: Option<SenderState>| OutputStatus {
+        monitor: monitor.into(),
+        lead: false,
+        state: State::Ok,
+        error: None,
+        display: DisplayState {
+            target_acquired: on,
+            width: 1920,
+            ..s.display.clone()
+        },
+        sender,
+        pacing: PacingWindow::default(),
+    };
+    let mut lost = s.sender.clone();
+    lost.connected = false;
+    let mut outputs = vec![
+        output("LED1", true, Some(s.sender.clone())),
+        output("LED2", true, Some(lost)),
+        output("LED3", true, None),
+        output("LED4", false, None),
+    ];
+    outputs[3].error = Some("nie je tam".into());
+    s.outputs = outputs[..1].to_vec();
+    // One output is what the other rows describe.
+    assert!(!rows(&view(&s)).iter().any(|(l, _)| l == "Výstupy"));
+    s.outputs = outputs;
+    let r = rows(&view(&s));
+    assert_eq!(
+        value(&r, "Výstupy"),
+        "1. LED1: 1920×1080 @ 59.978 Hz, Arena - Screen 2\n\
+         2. LED2: 1920×1080 @ 59.978 Hz, Arena - Screen 2 chýba\n\
+         3. LED3: 1920×1080 @ 59.978 Hz, čierna\n\
+         4. LED4: nezískaný (nie je tam)"
+    );
+}
+
+#[test]
+fn the_running_preset_is_named_with_what_it_does() {
+    use wb_core::plan::config_wall;
+    let mut plan = config_wall(&Default::default());
+    plan.name = "Akcia".into();
+    plan.outputs.push(plan.outputs[0].clone());
+    let line = |s: &Status| preset_line(&view(s)).map(|(c, t, _)| (c, t));
+    let mut s = status(State::Ok);
+    assert_eq!(line(&s), None);
+
+    s.begin(&plan, true);
+    assert_eq!(line(&s), Some(("degraded", "Zapína sa: Akcia".into())));
+    s.preset.switching = false;
+    let dark = "Zapnutý preset: Akcia, žiadny výstup nesvieti";
+    assert_eq!(line(&s), Some(("failed", dark.into())));
+    s.outputs[1].display.target_acquired = true;
+    let half = "Beží: Akcia, svieti 1 z 2 výstupov";
+    assert_eq!(line(&s), Some(("degraded", half.into())));
+    s.outputs[0].display.target_acquired = true;
+    assert_eq!(line(&s), Some(("ok", "Beží: Akcia".into())));
+
+    // A refused or failed switch: what runs, and why not the other one.
+    s.preset.error = Some("Preset „B“ sa nezapol.".into());
+    let (class, text, why) = preset_line(&view(&s)).unwrap();
+    assert_eq!((class, text.as_str()), ("ok", "Beží: Akcia"));
+    assert_eq!(why.as_deref(), Some("Preset „B“ sa nezapol."));
+}
+
+#[test]
+fn the_list_marks_a_dark_preset_as_dark() {
+    let mut s = status(State::Ok);
+    let mark = |s: &Status| preset_mark(&view(s)).map(|(n, c, t)| (n, c, t.to_string()));
+    assert_eq!(mark(&s), None);
+    s.begin(&wb_core::plan::config_wall(&Default::default()), true);
+    let of = |class, text: &str| Some(("SNV".to_string(), class, text.to_string()));
+    assert_eq!(mark(&s), of("warn", "zapína sa"));
+    s.preset.switching = false;
+    assert_eq!(mark(&s), of("warn", "nesvieti"));
+    s.outputs[0].display.target_acquired = true;
+    assert_eq!(mark(&s), of("on", "beží"));
+}
+
+/// A status without the preset (an older engine behind an open page) is still read.
+#[test]
+fn a_status_without_a_preset_is_read() {
+    let mut v = serde_json::to_value(status(State::Ok)).unwrap();
+    v.as_object_mut().unwrap().remove("preset");
+    let s: StatusView = serde_json::from_value(v).unwrap();
+    assert_eq!(preset_line(&s), None);
 }

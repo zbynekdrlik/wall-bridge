@@ -1,8 +1,9 @@
 //! The `/api/status` body, also read by SongPlayer's wall report and the tray.
 
-use crate::health::{Reason, State};
+use crate::health::{judge, overall, Reason, State};
 use crate::pacing::PacingWindow;
-use crate::sender::SenderState;
+use crate::plan::Plan;
+use crate::sender::{SenderState, SenderWatch};
 use crate::slow_show::SlowShow;
 use serde::{Serialize, Serializer};
 
@@ -29,6 +30,72 @@ pub struct TopologyState {
     pub gave_up: bool,
 }
 
+impl DisplayState {
+    fn dark() -> DisplayState {
+        DisplayState {
+            specialized: false,
+            target_acquired: false,
+            width: 0,
+            height: 0,
+            hz: 0.0,
+        }
+    }
+}
+
+/// One output of the running preset (#40).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutputStatus {
+    /// The display as the preset names it.
+    pub monitor: String,
+    /// The top-level `display`, `sender` and `pacing` and `/api/windows` describe this output.
+    pub lead: bool,
+    pub state: State,
+    /// Why it cannot show its picture as the preset wants.
+    pub error: Option<String>,
+    pub display: DisplayState,
+    /// `None` = a black output.
+    pub sender: Option<SenderState>,
+    pub pacing: PacingWindow,
+}
+
+impl Serialize for OutputStatus {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a> {
+            monitor: &'a str,
+            lead: bool,
+            state: &'static str,
+            reasons: &'a [Reason],
+            error: &'a Option<String>,
+            display: &'a DisplayState,
+            sender: &'a Option<SenderState>,
+            pacing: &'a PacingWindow,
+        }
+        Wire {
+            monitor: &self.monitor,
+            lead: self.lead,
+            state: self.state.label(),
+            reasons: self.state.reasons(),
+            error: &self.error,
+            display: &self.display,
+            sender: &self.sender,
+            pacing: &self.pacing,
+        }
+        .serialize(s)
+    }
+}
+
+/// The preset on the outputs (#40).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct PresetState {
+    /// Its outputs run, or are being started.
+    pub running: String,
+    /// It is being tried: if it does not come up, the previous one comes back.
+    pub switching: bool,
+    /// Why the last wanted preset is not the running one. Also the last of the `warnings`.
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
     pub version: String,
@@ -43,6 +110,113 @@ pub struct Status {
     pub slow_shows: Vec<SlowShow>,
     /// Slow presents recorded since the engine started, overwritten ones included.
     pub slow_shows_total: u64,
+    pub preset: PresetState,
+    /// Every output of the running preset, in its order.
+    pub outputs: Vec<OutputStatus>,
+}
+
+/// What an output's worker reports each window.
+pub struct WindowReport {
+    pub display: DisplayState,
+    pub sender: SenderState,
+    pub pacing: PacingWindow,
+    pub slow_shows: Vec<SlowShow>,
+    pub slow_shows_total: u64,
+    pub uptime_s: u64,
+}
+
+impl Status {
+    /// The workers of `plan` are about to start: every output is dark until they report.
+    pub fn begin(&mut self, plan: &Plan, switching: bool) {
+        self.preset.running = plan.name.clone();
+        self.preset.switching = switching;
+        let lead = plan.lead();
+        self.outputs = plan
+            .outputs
+            .iter()
+            .enumerate()
+            .map(|(i, o)| OutputStatus {
+                monitor: o.monitor.clone(),
+                lead: i == lead,
+                state: State::Failed(vec![Reason::DisplayNotAcquired]),
+                error: None,
+                display: DisplayState::dark(),
+                sender: o
+                    .source
+                    .as_ref()
+                    .map(|s| SenderWatch::new(&s.sender).state(0)),
+                pacing: PacingWindow::default(),
+            })
+            .collect();
+        self.slow_shows.clear();
+        self.slow_shows_total = 0;
+        self.refresh();
+    }
+
+    /// The worker of output `i` got or lost its display; `error` says why it has none.
+    pub fn set_display(
+        &mut self,
+        i: usize,
+        display: DisplayState,
+        error: Option<String>,
+        uptime_s: u64,
+    ) {
+        self.outputs[i].display = display;
+        self.outputs[i].error = error;
+        self.uptime_s = uptime_s;
+        self.refresh();
+    }
+
+    /// The window of output `i`. `specialized` stays the keeper's: it reads the live targets.
+    pub fn set_window(&mut self, i: usize, r: WindowReport) {
+        let o = &mut self.outputs[i];
+        o.display = DisplayState {
+            specialized: o.display.specialized,
+            ..r.display
+        };
+        o.sender = o.sender.is_some().then_some(r.sender);
+        o.pacing = r.pacing;
+        if o.lead {
+            self.slow_shows = r.slow_shows;
+            self.slow_shows_total = r.slow_shows_total;
+        }
+        self.uptime_s = r.uptime_s;
+        self.refresh();
+    }
+
+    /// The keeper's read of the live targets. The states follow with the next window.
+    pub fn set_specialized(&mut self, targets: &[String]) {
+        for o in &mut self.outputs {
+            o.display.specialized = specialized_from_targets(targets, &o.monitor);
+            if o.lead {
+                self.display.specialized = o.display.specialized;
+            }
+        }
+    }
+
+    /// The top-level fields from the lead output, and every state.
+    fn refresh(&mut self) {
+        let mut lead = State::Ok;
+        for o in &mut self.outputs {
+            o.state = judge(&o.display, None, o.sender.as_ref(), &o.pacing);
+            if o.lead {
+                self.display = o.display.clone();
+                self.sender = match &o.sender {
+                    Some(s) => s.clone(),
+                    None => SenderWatch::new("").state(0),
+                };
+                self.pacing = o.pacing.clone();
+                lead = judge(
+                    &o.display,
+                    Some(&self.topology),
+                    o.sender.as_ref(),
+                    &o.pacing,
+                );
+            }
+        }
+        let others = self.outputs.iter().enumerate().filter(|(_, o)| !o.lead);
+        self.state = overall(lead, others.map(|(i, o)| (i + 1, &o.state)));
+    }
 }
 
 impl Serialize for Status {
@@ -57,9 +231,11 @@ impl Serialize for Status {
             topology: &'a TopologyState,
             sender: &'a SenderState,
             pacing: &'a PacingWindow,
-            warnings: &'a [String],
+            warnings: Vec<&'a String>,
             slow_shows: &'a [SlowShow],
             slow_shows_total: u64,
+            preset: &'a PresetState,
+            outputs: &'a [OutputStatus],
         }
         Wire {
             version: &self.version,
@@ -70,9 +246,11 @@ impl Serialize for Status {
             topology: &self.topology,
             sender: &self.sender,
             pacing: &self.pacing,
-            warnings: &self.warnings,
+            warnings: self.warnings.iter().chain(&self.preset.error).collect(),
             slow_shows: &self.slow_shows,
             slow_shows_total: self.slow_shows_total,
+            preset: &self.preset,
+            outputs: &self.outputs,
         }
         .serialize(s)
     }

@@ -78,3 +78,17 @@ fn icon_is_the_three_panel_wall() {
     assert_eq!(at(15, 11), &red, "bottom-right panel corner");
     assert_ne!(icon_rgba(Light::Green), px);
 }
+
+#[test]
+fn other_outputs_are_named_by_their_number() {
+    let v = view(Some(&st(
+        "degraded",
+        serde_json::json!([{"output_failed": 2}, {"output_degraded": 3}]),
+    )));
+    assert!(
+        v.line
+            .ends_with("výstup 2 nesvieti, výstup 3 beží, niečo nesedí"),
+        "{}",
+        v.line
+    );
+}

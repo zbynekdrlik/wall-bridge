@@ -4,7 +4,10 @@ pub mod api;
 pub mod arena_api;
 pub mod atomic;
 pub mod crash_keep;
+pub mod inventory;
 pub mod logging;
+pub mod numbers;
+pub mod presets;
 pub mod scene;
 
 #[cfg(windows)]
@@ -17,3 +20,7 @@ pub mod instance;
 pub mod keeper;
 #[cfg(windows)]
 pub mod priority;
+#[cfg(windows)]
+pub mod scaler;
+#[cfg(windows)]
+pub mod supervisor;

@@ -3,7 +3,7 @@
 Runs on dev1, on the SNV LAN, so the production PCs carry no extra load beyond one more
 NDI connection on the sender. Each source gets its own receiver thread.
 
-    ndi_watch.py --log-dir DIR "SONGS-SNV (Arena - BG)=10.77.9.212:5961" ...
+    ndi_watch.py --log-dir DIR "SONGS-SNV (Arena - BG)=10.77.9.26:5961" ...
 
 Log: DIR/ndi-watch.YYYY-MM-DD.jsonl (UTC). Events: start, connect, format, gap, stall
 (no frame for STALL_S), resume, minute, error.

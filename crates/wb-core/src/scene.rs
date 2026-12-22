@@ -37,6 +37,31 @@ pub struct ArenaId {
     pub started_ms: u64,
 }
 
+/// How a run of Arena ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ended {
+    pub arena: ArenaId,
+    pub exit_code: u32,
+}
+
+/// One look at the processes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Seen {
+    pub running: Option<ArenaId>,
+    /// The last Arena that was seen running and then ended.
+    pub ended: Option<Ended>,
+}
+
+/// Windows ends a crashed process with the exception as its exit code, an NTSTATUS error. Arena
+/// writes no crash folder for a fail-fast inside the graphics driver (SNV, 22.12.2026, 12:22
+/// and 16:07), so there this code is the only sign. A process that somebody ended has
+/// 1, or 0xFFFFFFFF from PowerShell and .NET.
+fn is_crash_code(code: u32) -> bool {
+    /// Ctrl+C, or the console was closed.
+    const CONTROL_C_EXIT: u32 = 0xC000_013A;
+    code >> 28 == 0xC && code != CONTROL_C_EXIT
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scene {
     /// How many layers the composition has, as far as counted.
@@ -55,6 +80,9 @@ pub struct Memory {
     pub scene: Scene,
     /// When that process was seen gone (Unix ms).
     pub gone_ms: Option<u64>,
+    /// The exit code of that process.
+    #[serde(default)]
+    pub exit_code: Option<u32>,
     /// The next Arena process, while its decision is pending.
     pub relaunch: Option<ArenaId>,
     /// Crash copies that were in the archive before this process could crash.
@@ -70,6 +98,7 @@ impl Memory {
             arena,
             scene: Scene::default(),
             gone_ms: None,
+            exit_code: None,
             relaunch: None,
             known_crashes,
             guard_ends,
@@ -280,8 +309,9 @@ pub fn judge(m: &Memory, now: ArenaId, ev: &Evidence) -> Result<(), Why> {
         .filter(|c| c.at_ms > m.arena.started_ms)
         .collect();
     let guard_rose = matches!((m.guard_ends, ev.guard_ends), (Some(was), Some(is)) if is > was);
+    let died = m.exit_code.is_some_and(is_crash_code);
     let crash = match crashes[..] {
-        [] if !guard_rose => return Err(Why::NormalStart),
+        [] if !guard_rose && !died => return Err(Why::NormalStart),
         [] => None,
         [one] => Some(one),
         _ => return Err(Why::SeveralCrashes),

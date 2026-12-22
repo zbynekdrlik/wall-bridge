@@ -5,6 +5,7 @@
 use std::ffi::CString;
 use std::time::Instant;
 use wb_core::miss_diag::PollSteps;
+use wb_core::preset::Crop;
 use wb_core::sender::SenderSeen;
 use wb_core::spout_lock::LockGate;
 use wb_core::spout_wire::{self, TextureInfo, INFO_LEN, SAMPLES};
@@ -83,6 +84,8 @@ pub struct Reader {
     device: ID3D11Device,
     stage: ID3D11Texture2D,
     open: Option<Open>,
+    /// The slice to read; `None` = the whole picture (#40).
+    crop: Option<Crop>,
     prev_sig: Vec<u8>,
     /// Probe boxes are queued on the GPU and not read back yet.
     pending: bool,
@@ -96,7 +99,7 @@ pub struct Reader {
 }
 
 impl Reader {
-    pub fn new(device: &ID3D11Device, name: &str) -> Result<Reader> {
+    pub fn new(device: &ID3D11Device, name: &str, crop: Option<Crop>) -> Result<Reader> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: 8 * SAMPLES,
             Height: 8,
@@ -119,6 +122,7 @@ impl Reader {
             device: device.clone(),
             stage: stage.ok_or_else(|| Error::from(E_FAIL))?,
             open: None,
+            crop,
             prev_sig: vec![],
             pending: false,
             gate: LockGate::default(),
@@ -204,15 +208,27 @@ impl Reader {
         self.open.as_ref().map(|o| o.handle)
     }
 
-    /// Size of the open texture.
+    /// Size of what is read: the slice as far as it lies in the open texture, or all of it.
     pub fn size(&self) -> Option<(u32, u32)> {
-        self.open.as_ref().map(|o| (o.width, o.height))
+        self.region().map(|r| (r.width, r.height))
+    }
+
+    fn region(&self) -> Option<Crop> {
+        let o = self.open.as_ref()?;
+        let whole = Crop {
+            x: 0,
+            y: 0,
+            width: o.width,
+            height: o.height,
+        };
+        self.crop.unwrap_or(whole).within(o.width, o.height)
     }
 
     /// Probes the sender once and never blocks on the GPU: it queues the probe-box copy,
     /// and reads it back only when the GPU is done (`Busy` until then). Waits for Arena's
     /// mutex at most `max_wait_ms`. On a new picture, `dst()` names the texture to copy it
     /// into (while Arena's mutex is held); a picture larger than `dst` is cropped top-left.
+    /// A slice that lies wholly outside the picture never gives a new one: `size` is `None`.
     pub fn poll(
         &mut self,
         ctx: &ID3D11DeviceContext,
@@ -237,9 +253,10 @@ impl Reader {
         dst: impl FnOnce() -> ID3D11Texture2D,
         steps: &mut PollSteps,
     ) -> Result<Probe> {
-        let Some(o) = &self.open else {
+        let (Some(region), Some(o)) = (self.region(), &self.open) else {
             return Ok(Probe::Same);
         };
+        let (right, bottom) = (region.x + region.width, region.y + region.height);
         let now = self.epoch.elapsed().as_millis() as u64;
         let gate = &mut self.gate;
         let bypassed = &mut self.bypassed;
@@ -278,16 +295,13 @@ impl Reader {
                 return Ok(Probe::LockTimeout);
             };
             let t = Instant::now();
-            for (k, (x, y)) in spout_wire::sample_boxes(o.width, o.height)
-                .into_iter()
-                .enumerate()
-            {
+            for (k, (x, y)) in spout_wire::sample_boxes_in(region).into_iter().enumerate() {
                 let b = D3D11_BOX {
                     left: x,
                     top: y,
                     front: 0,
-                    right: (x + 8).min(o.width),
-                    bottom: (y + 8).min(o.height),
+                    right: (x + 8).min(right),
+                    bottom: (y + 8).min(bottom),
                     back: 1,
                 };
                 unsafe {
@@ -357,15 +371,17 @@ impl Reader {
         unsafe {
             let mut dd = D3D11_TEXTURE2D_DESC::default();
             dst.GetDesc(&mut dd);
-            if dd.Width == o.width && dd.Height == o.height {
+            if (dd.Width, dd.Height) == (o.width, o.height)
+                && (region.width, region.height) == (o.width, o.height)
+            {
                 ctx.CopyResource(&dst, &o.tex);
             } else {
                 let b = D3D11_BOX {
-                    left: 0,
-                    top: 0,
+                    left: region.x,
+                    top: region.y,
                     front: 0,
-                    right: o.width.min(dd.Width),
-                    bottom: o.height.min(dd.Height),
+                    right: region.x + region.width.min(dd.Width),
+                    bottom: region.y + region.height.min(dd.Height),
                     back: 1,
                 };
                 ctx.CopySubresourceRegion(&dst, 0, 0, 0, 0, &o.tex, 0, Some(&b));

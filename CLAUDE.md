@@ -1,6 +1,6 @@
 # wall-bridge — Project Instructions
 
-A Windows process on the SNV Resolume PC (`win-resolume`, 10.77.9.201). It reads Resolume Arena's Spout output (`Arena - Screen 2`, 7680×1080) and shows it on the LED/TV wall (NVIDIA Surround 7680×1080@60).
+A Windows process on the SNV Resolume PC (`win-resolume`, 10.77.9.21). It reads Resolume Arena's Spout output (`Arena - Screen 2`, 7680×1080) and shows it on the LED/TV wall (NVIDIA Surround 7680×1080@60).
 
 How it works:
 - It takes the wall display off the Windows desktop (Display.Core "specialized" display).
@@ -28,12 +28,12 @@ It started as an MVP inside songplayer (zbynekdrlik/songplayer#259, 29.10.2026).
 - Spec: `docs/superpowers/specs/2026-10-29-wall-bridge-production-design.md`. Plan: `docs/superpowers/plans/2026-10-29-wall-bridge-production.md`. Ticket #2.
 
 ## Deploy / test
-- SNV (`win-resolume`, 10.77.9.201) is reached only through the `win-resolume` MCP.
+- SNV (`win-resolume`, 10.77.9.21) is reached only through the `win-resolume` MCP.
 - Install / upgrade: download a release zip (verify `SHA256SUMS`), expand it, run `install.ps1 -Source <dir>`.
   - It installs into `C:\ProgramData\WallBridge\app\<version>` and keeps one rollback version.
   - It registers the tasks `\WallBridge\` Engine (logon of `Resolume`, restart every minute), Tray, Watchdog (SYSTEM, every minute) and Update (SYSTEM, hourly).
 - Autoupgrade follows the stable release, installs only 03:00–05:00, and rolls back when unhealthy. `autoupdate.disabled` stops it; `channel.txt` = `dev` follows `dev-latest`.
-- Status: `http://10.77.9.201:8930/api/status`, the last hour of 10 s pacing windows `/api/windows?since_ms=<unix ms>` (#36, read by songplayer's wall gate), dashboard `http://10.77.9.201:8930/`. Logs: `C:\ProgramData\WallBridge\logs\` (engine, install, watchdog); tray log `%LOCALAPPDATA%\WallBridge\logs`.
+- Status: `http://10.77.9.21:8930/api/status`, the last hour of 10 s pacing windows `/api/windows?since_ms=<unix ms>` (#36, read by songplayer's wall gate), dashboard `http://10.77.9.21:8930/`. Logs: `C:\ProgramData\WallBridge\logs\` (engine, install, watchdog); tray log `%LOCALAPPDATA%\WallBridge\logs`.
 - Diagnostics on the PC: `wall-bridge.exe --topology read` (and `separate` for a restore test, wall goes dark).
   - `wall-bridge.exe` is a GUI-subsystem exe (no console window at logon). From PowerShell, send its output to a file: `Start-Process -Wait -NoNewWindow -RedirectStandardOutput out.txt`. `& exe` loses the output (os error 232). The installer uses `Get-ExeVersion`.
 - The old MVP stays in `C:\ProgramData\SongPlayer\diag\wall-bridge\mvp\` for rollback.

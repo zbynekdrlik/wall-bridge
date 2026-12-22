@@ -34,6 +34,18 @@ fn main() {
                 let cfg = Config::load(&config_path).unwrap_or_default();
                 std::process::exit(topology_cli(&what, &cfg));
             }
+            // The displays and senders as the preset page gets them (#40). Reads the card: a
+            // running wall may miss a refresh.
+            "--inventory" => {
+                let cfg = Config::load(&config_path).unwrap_or_default();
+                let file = PathBuf::from(ROOT).join("presets.json");
+                let presets = wb_service::presets::PresetStore::open(file, &cfg).get();
+                let seen = wb_service::inventory::read_displays(&cfg, &[]).unwrap_or_default();
+                let senders = wb_service::inventory::read_senders(&cfg, &presets);
+                let inv = wb_core::preset_edit::Inventory::from_seen(seen, senders, &cfg);
+                println!("{}", serde_json::to_string_pretty(&inv).expect("json"));
+                return;
+            }
             other => {
                 eprintln!("unknown argument {other}");
                 std::process::exit(2);
@@ -69,7 +81,18 @@ fn main() {
         }
     };
 
-    let status = Arc::new(RwLock::new(Status {
+    let presets = Arc::new(wb_service::presets::PresetStore::open(
+        PathBuf::from(ROOT).join("presets.json"),
+        &cfg,
+    ));
+    let requests = presets.connect_engine();
+    // Without a presets file, and for the preset "SNV" made from the config, today's wall (#40).
+    let (boot, boot_error) = wb_core::plan::boot_plan(&presets.get(), &cfg);
+    if let Some(why) = &boot_error {
+        error!(%why, "active preset cannot run on this PC");
+    }
+
+    let mut first = Status {
         version: env!("CARGO_PKG_VERSION").into(),
         state: State::Failed(vec![wb_core::health::Reason::DisplayNotAcquired]),
         uptime_s: 0,
@@ -92,17 +115,37 @@ fn main() {
         warnings: vec![],
         slow_shows: vec![],
         slow_shows_total: 0,
-    }));
+        preset: wb_core::status::PresetState {
+            error: boot_error,
+            ..Default::default()
+        },
+        outputs: vec![],
+    };
+    first.begin(&boot, false);
+    let status = Arc::new(RwLock::new(first));
 
     if let Err(e) = wb_service::priority::raise_process() {
         error!(err = ?e, "could not raise the process to the High class");
     }
 
+    // The displays are read here, before the keeper and the outputs touch them.
+    let (dcfg, scfg, spresets) = (cfg.clone(), cfg.clone(), presets.clone());
+    let inventory = Arc::new(wb_service::inventory::InventorySource::new(
+        cfg.clone(),
+        move |known| wb_service::inventory::read_displays(&dcfg, known),
+        move || wb_service::inventory::read_senders(&scfg, &spresets.get()),
+    ));
+    let watched = inventory.clone();
+    wb_service::priority::spawn_helper("displays", move || wb_service::inventory::watch(&watched))
+        .expect("displays thread");
+
     let reacquire = Arc::new(AtomicBool::new(false));
+    let keep = Arc::new(std::sync::Mutex::new(boot.surround));
     if cfg.topology.enabled {
         let (kcfg, kstatus, kreacquire) = (cfg.clone(), status.clone(), reacquire.clone());
+        let kkeep = keep.clone();
         wb_service::priority::spawn_helper("keeper", move || {
-            wb_service::keeper::run(kcfg, kstatus, kreacquire)
+            wb_service::keeper::run(kcfg, kstatus, kreacquire, kkeep)
         })
         .expect("keeper thread");
     } else {
@@ -125,7 +168,7 @@ fn main() {
                 let scfg = cfg.scene.clone();
                 wb_service::priority::spawn_helper("scene", move || {
                     let mut arena = wb_service::arena_proc::ArenaProc::default();
-                    wb_service::scene::run(files, &scfg, move || arena.current())
+                    wb_service::scene::run(files, &scfg, move || arena.look())
                 })
                 .expect("scene thread");
             } else {
@@ -145,6 +188,9 @@ fn main() {
     )));
     let api_windows = windows.clone();
     let api_status = status.clone();
+    let api_presets = presets.clone();
+    let numbers = Arc::new(wb_service::numbers::Numbers::default());
+    let api_numbers = numbers.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let api_stop = stop.clone();
     let port = cfg.api.port;
@@ -155,8 +201,15 @@ fn main() {
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(l) => {
                     info!(%addr, "status api listening");
-                    let app = wb_service::api::router(api_status, api_windows, api_stop)
-                        .into_make_service_with_connect_info::<std::net::SocketAddr>();
+                    let app = wb_service::api::router(
+                        api_status,
+                        api_windows,
+                        api_presets,
+                        inventory,
+                        api_numbers,
+                        api_stop,
+                    )
+                    .into_make_service_with_connect_info::<std::net::SocketAddr>();
                     if let Err(e) = axum::serve(l, app).await {
                         error!(err = ?e, "status api stopped");
                     }
@@ -167,13 +220,26 @@ fn main() {
     })
     .expect("api thread");
 
-    match wb_service::engine::run(cfg, status, windows, reacquire, stop) {
+    // The outputs run on their own threads; this one only watches them.
+    wb_service::priority::helper_thread();
+    let engine = wb_service::supervisor::Engine {
+        cfg,
+        status,
+        windows,
+        reacquire,
+        stop,
+        keep,
+        presets,
+        numbers,
+        requests,
+    };
+    match engine.run(boot) {
         Ok(()) => {
             info!("engine stopped gracefully, exiting");
             std::process::exit(0);
         }
         Err(e) => {
-            error!(err = ?e, "engine failed to start");
+            error!(err = %e, "engine failed");
             std::process::exit(1);
         }
     }

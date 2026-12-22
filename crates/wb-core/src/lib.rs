@@ -1,11 +1,17 @@
 //! Pure wall-bridge logic: pacing, sender watch, health, status, config.
 pub mod config;
+pub mod connector;
 pub mod crash_keep;
 pub mod dashboard;
+pub mod display_watch;
 pub mod health;
 pub mod miss_diag;
+pub mod numbers;
 pub mod pacing;
+pub mod plan;
 pub mod preset;
+pub mod preset_edit;
+pub mod preset_save;
 pub mod region_watch;
 pub mod scene;
 pub mod sender;
@@ -13,6 +19,7 @@ pub mod slow_show;
 pub mod spout_lock;
 pub mod spout_wire;
 pub mod status;
+pub mod switcher;
 pub mod text_cache;
 pub mod timefmt;
 pub mod topology;

@@ -19,6 +19,28 @@ pub struct StatusView {
     pub sender: SenderView,
     pub pacing: PacingView,
     pub warnings: Vec<String>,
+    /// Every output of the running preset (#40); the fields above describe the lead one.
+    #[serde(default)]
+    pub outputs: Vec<OutputView>,
+    #[serde(default)]
+    pub preset: PresetView,
+}
+
+/// The preset on the outputs (#40).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PresetView {
+    pub running: String,
+    pub switching: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct OutputView {
+    pub monitor: String,
+    pub error: Option<String>,
+    pub display: DisplayView,
+    /// `None` = a black output.
+    pub sender: Option<SenderView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -79,6 +101,70 @@ pub fn headline(s: &StatusView) -> (String, String) {
     (s.state.clone(), text)
 }
 
+/// What the page says about the running preset: (CSS class, text, why the last wanted one is
+/// not running). `None` from an engine without presets.
+pub fn preset_line(s: &StatusView) -> Option<(&'static str, String, Option<String>)> {
+    let p = &s.preset;
+    if p.running.is_empty() {
+        return None;
+    }
+    let all = s.outputs.len();
+    let lit = s
+        .outputs
+        .iter()
+        .filter(|o| o.display.target_acquired)
+        .count();
+    let (class, text) = if p.switching {
+        ("degraded", format!("Zapína sa: {}", p.running))
+    } else if lit == 0 {
+        (
+            "failed",
+            format!("Zapnutý preset: {}, žiadny výstup nesvieti", p.running),
+        )
+    } else if lit < all {
+        (
+            "degraded",
+            format!("Beží: {}, svieti {lit} z {all} výstupov", p.running),
+        )
+    } else {
+        ("ok", format!("Beží: {}", p.running))
+    };
+    Some((class, text, p.error.clone()))
+}
+
+/// The mark in the list of presets: (the running preset, CSS class, text).
+pub fn preset_mark(s: &StatusView) -> Option<(String, &'static str, &'static str)> {
+    let (class, _, _) = preset_line(s)?;
+    let (class, text) = match class {
+        _ if s.preset.switching => ("warn", "zapína sa"),
+        "failed" => ("warn", "nesvieti"),
+        _ => ("on", "beží"),
+    };
+    Some((s.preset.running.clone(), class, text))
+}
+
+/// "LED0001: 1920×1080 @ 60.000 Hz, Arena - 4K".
+fn output_line(o: &OutputView) -> String {
+    let d = &o.display;
+    let mut text = if d.target_acquired {
+        let picture = match &o.sender {
+            None => "čierna".to_string(),
+            Some(s) if s.connected => s.name.clone(),
+            Some(s) => format!("{} chýba", s.name),
+        };
+        format!(
+            "{}: {}×{} @ {:.3} Hz, {picture}",
+            o.monitor, d.width, d.height, d.hz
+        )
+    } else {
+        format!("{}: nezískaný", o.monitor)
+    };
+    if let Some(e) = &o.error {
+        text.push_str(&format!(" ({e})"));
+    }
+    text
+}
+
 /// The table, in display order: (label, value). A multi-line value uses `\n`.
 pub fn rows(s: &StatusView) -> Vec<(String, String)> {
     let d = &s.display;
@@ -130,6 +216,16 @@ pub fn rows(s: &StatusView) -> Vec<(String, String)> {
         ),
         ("Beží", format!("{} s", s.uptime_s)),
     ];
+    // One output is described by the rows above.
+    if s.outputs.len() > 1 {
+        let lines: Vec<String> = s
+            .outputs
+            .iter()
+            .enumerate()
+            .map(|(i, o)| format!("{}. {}", i + 1, output_line(o)))
+            .collect();
+        out.push(("Výstupy", lines.join("\n")));
+    }
     if !s.warnings.is_empty() {
         out.push(("Upozornenia", s.warnings.join("\n")));
     }

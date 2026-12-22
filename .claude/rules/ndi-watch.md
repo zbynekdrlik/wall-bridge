@@ -5,7 +5,7 @@ paths:
 
 # ndi-watch (ticket #15)
 
-- Watches the two NDI sources Arena on songs-snv (10.77.9.212) sends to Arena on resolume-snv: `SONGS-SNV (Arena - BG)` :5961 and `SONGS-SNV (Arena - TXT)` :5962, both 1920x1080 UYVA at 60 fps (9.11.).
+- Watches the two NDI sources Arena on songs-snv (10.77.9.26) sends to Arena on resolume-snv: `SONGS-SNV (Arena - BG)` :5961 and `SONGS-SNV (Arena - TXT)` :5962, both 1920x1080 UYVA at 60 fps (9.11.).
 - It runs on dev1 (10.77.9.195, same LAN), not on the production PCs. Receiving at the highest bandwidth reuses the sender's single encode; the lowest bandwidth would make the songs-snv laptop encode an extra proxy stream.
 - Service: systemd `--user` unit `ndi-watch` (linger is on). The unit file is a symlink from `~/.config/systemd/user/` to `tools/ndi-watch/ndi-watch.service`, so it runs the dev checkout.
   - Venv: `~/.local/share/ndi-watch/venv` (`pip install -r tools/ndi-watch/requirements.txt`). `ndi-python` bundles libndi; nothing system-wide.

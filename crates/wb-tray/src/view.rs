@@ -48,10 +48,17 @@ fn reason_text(r: &serde_json::Value) -> String {
             "display_on_desktop" => "stena je na ploche Windows".into(),
             other => other.into(),
         },
-        serde_json::Value::Object(o) => match o.get("missed_vblanks") {
-            Some(n) => format!("zmeškané vblanky: {n}"),
-            None => r.to_string(),
-        },
+        serde_json::Value::Object(o) => {
+            if let Some(n) = o.get("missed_vblanks") {
+                format!("zmeškané vblanky: {n}")
+            } else if let Some(n) = o.get("output_failed") {
+                format!("výstup {n} nesvieti")
+            } else if let Some(n) = o.get("output_degraded") {
+                format!("výstup {n} beží, niečo nesedí")
+            } else {
+                r.to_string()
+            }
+        }
         other => other.to_string(),
     }
 }

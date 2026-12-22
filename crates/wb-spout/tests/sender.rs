@@ -1,8 +1,11 @@
 //! Runs on Windows (CI windows-latest, WARP device): an in-process Spout sender built from the
 //! same shared-memory layout Arena publishes, read back through `Reader`.
+//! Never run the whole file on a PC with a live Spout sender: `sender()` overwrites the real
+//! `SpoutSenderNames` list. `a_slice_is_read_alone` publishes nothing and is safe there.
 #![cfg(windows)]
 
 use std::ffi::CString;
+use wb_core::preset::Crop;
 use wb_core::spout_wire::{INFO_LEN, NAME_SLOT};
 use wb_spout::{list_senders, Probe, Reader};
 use windows::core::{Interface, PCSTR, PCWSTR};
@@ -144,7 +147,7 @@ fn reads_new_and_same_pictures() {
     let (dev, ctx) = device();
     let s = sender(&dev, "wb-test-a", 640, 360);
     assert!(list_senders().contains(&"wb-test-a".to_string()));
-    let mut r = Reader::new(&dev, "wb-test-a").unwrap();
+    let mut r = Reader::new(&dev, "wb-test-a", None).unwrap();
     let seen = r.seen().unwrap();
     assert_eq!(seen.handle, s.handle);
     assert!(seen.listed);
@@ -161,7 +164,7 @@ fn reads_new_and_same_pictures() {
 fn size_mismatch_reported() {
     let (dev, ctx) = device();
     let s = sender(&dev, "wb-test-b", 3840, 540);
-    let mut r = Reader::new(&dev, "wb-test-b").unwrap();
+    let mut r = Reader::new(&dev, "wb-test-b", None).unwrap();
     let seen = r.seen().unwrap();
     assert_eq!((seen.width, seen.height), (3840, 540));
     r.open(s.handle).unwrap();
@@ -174,6 +177,99 @@ fn size_mismatch_reported() {
 #[test]
 fn missing_sender_is_not_seen() {
     let (dev, _ctx) = device();
-    let r = Reader::new(&dev, "wb-test-nobody").unwrap();
+    let r = Reader::new(&dev, "wb-test-nobody", None).unwrap();
     assert!(r.seen().is_none());
+}
+
+/// Fills one rectangle of the texture with `v`.
+fn fill_rect(ctx: &ID3D11DeviceContext, tex: &ID3D11Texture2D, c: Crop, v: u8) {
+    let data = vec![v; (c.width * c.height * 4) as usize];
+    let b = D3D11_BOX {
+        left: c.x,
+        top: c.y,
+        front: 0,
+        right: c.x + c.width,
+        bottom: c.y + c.height,
+        back: 1,
+    };
+    unsafe {
+        ctx.UpdateSubresource(tex, 0, Some(&b), data.as_ptr() as _, c.width * 4, 0);
+        ctx.Flush();
+    }
+}
+
+/// The blue value of every pixel.
+fn pixels(
+    dev: &ID3D11Device,
+    ctx: &ID3D11DeviceContext,
+    t: &ID3D11Texture2D,
+    w: u32,
+    h: u32,
+) -> Vec<u8> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_STAGING,
+        BindFlags: 0,
+        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+        MiscFlags: 0,
+    };
+    let mut stage = None;
+    let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+    let mut out = vec![];
+    unsafe {
+        dev.CreateTexture2D(&desc, None, Some(&mut stage)).unwrap();
+        let stage = stage.unwrap();
+        ctx.CopyResource(&stage, t);
+        ctx.Map(&stage, 0, D3D11_MAP_READ, 0, Some(&mut m)).unwrap();
+        for y in 0..h {
+            let row = (m.pData as *const u8).add((y * m.RowPitch) as usize);
+            out.extend((0..w).map(|x| *row.add(x as usize * 4)));
+        }
+        ctx.Unmap(&stage, 0);
+    }
+    out
+}
+
+#[test]
+fn a_slice_is_read_alone() {
+    let (dev, ctx) = device();
+    let quarter = |x, y| Crop {
+        x,
+        y,
+        width: 320,
+        height: 180,
+    };
+    // Four pictures in one texture; the slice is the bottom right one.
+    let tex = texture(&dev, 640, 360, true);
+    fill(&ctx, &tex, 640, 360, 10);
+    fill_rect(&ctx, &tex, quarter(320, 180), 200);
+    let res: IDXGIResource = tex.cast().unwrap();
+    let handle = unsafe { res.GetSharedHandle().unwrap() }.0 as usize as u32;
+    let mut r = Reader::new(&dev, "wb-test-slice", Some(quarter(320, 180))).unwrap();
+    r.open(handle).unwrap();
+    assert_eq!(r.size(), Some((320, 180)));
+    let dst = texture(&dev, 320, 180, false);
+    assert_eq!(poll(&mut r, &ctx, &dst), Probe::New);
+    assert!(pixels(&dev, &ctx, &dst, 320, 180).iter().all(|&v| v == 200));
+
+    // A change in a neighbour is no new picture here; a change in the slice is.
+    fill_rect(&ctx, &tex, quarter(0, 180), 90);
+    assert_eq!(poll(&mut r, &ctx, &dst), Probe::Same);
+    fill_rect(&ctx, &tex, quarter(320, 180), 55);
+    assert_eq!(poll(&mut r, &ctx, &dst), Probe::New);
+    assert!(pixels(&dev, &ctx, &dst, 320, 180).iter().all(|&v| v == 55));
+
+    // A slice outside the picture has no size and never gives a picture.
+    let mut off = Reader::new(&dev, "wb-test-slice", Some(quarter(640, 0))).unwrap();
+    off.open(handle).unwrap();
+    assert_eq!(off.size(), None);
+    assert_eq!(poll(&mut off, &ctx, &dst), Probe::Same);
 }

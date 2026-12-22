@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, UNIX_EPOCH};
 use wb_core::config::SceneCfg;
-use wb_core::scene::{ArenaApi, ArenaId, LayerRead, Memory};
+use wb_core::scene::{ArenaApi, ArenaId, Ended, LayerRead, Memory, Seen};
 use wb_service::arena_api::{ArenaRest, Guard, SongPlayer};
 use wb_service::scene::{Files, Watch};
 
@@ -162,10 +162,12 @@ struct Pc {
     world: Arc<Mutex<World>>,
     port: u16,
     process: Rc<Cell<Option<ArenaId>>>,
+    /// How the last Arena ended.
+    ended: Rc<Cell<Option<Ended>>>,
     now: u64,
 }
 
-type BoxedProcess = Box<dyn FnMut() -> Result<Option<ArenaId>, String>>;
+type BoxedProcess = Box<dyn FnMut() -> Result<Seen, String>>;
 
 impl Pc {
     fn new(tag: &str) -> Pc {
@@ -184,6 +186,7 @@ impl Pc {
             root,
             world,
             process: Rc::new(Cell::new(Some(OLD))),
+            ended: Rc::default(),
             now: T0 + 60_000,
         };
         pc.write_log(SHOW_LOG, T0 + 60_000);
@@ -203,13 +206,22 @@ impl Pc {
     }
 
     fn engine(&self) -> Watch<BoxedProcess> {
-        let process = self.process.clone();
+        let (process, ended) = (self.process.clone(), self.ended.clone());
         let cfg = SceneCfg {
             arena_port: self.port,
             songplayer_port: self.port,
             ..Default::default()
         };
-        Watch::new(self.files(), &cfg, Box::new(move || Ok(process.get())))
+        Watch::new(
+            self.files(),
+            &cfg,
+            Box::new(move || {
+                Ok(Seen {
+                    running: process.get(),
+                    ended: ended.get(),
+                })
+            }),
+        )
     }
 
     fn tick(&mut self, e: &mut Watch<BoxedProcess>, n: usize) {
@@ -397,6 +409,37 @@ fn a_crash_after_save_and_quit_is_left_alone() {
     pc.arena_starts(NEW);
     pc.tick(&mut e, 5);
     pc.assert_left_alone();
+}
+
+/// A fail-fast in the graphics driver leaves no crash folder, only the exit code.
+#[test]
+fn a_crash_without_a_crash_folder_is_known_by_its_exit_code() {
+    for (exit_code, restart, connected) in [
+        (0xC000_0409, false, 2),
+        (0xC000_0409, true, 2),
+        (0, false, 0),
+    ] {
+        let mut pc = Pc::new(&format!("exit{exit_code}{restart}"));
+        let mut e = pc.learned();
+        pc.ended.set(Some(Ended {
+            arena: OLD,
+            exit_code,
+        }));
+        pc.arena_ends();
+        pc.tick(&mut e, 1);
+        if restart {
+            // The new engine has not seen the old Arena end.
+            pc.ended.set(None);
+            e = pc.engine();
+            pc.tick(&mut e, 1);
+        }
+        assert_eq!(pc.memory().exit_code, Some(exit_code));
+        pc.arena_starts(NEW);
+        pc.tick(&mut e, 1);
+        assert_eq!(pc.connects().len(), connected, "{exit_code:#x} {restart}");
+        assert_eq!(pc.memory().arena, NEW);
+        assert_eq!(pc.memory().exit_code, None);
+    }
 }
 
 #[test]

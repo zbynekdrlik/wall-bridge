@@ -16,7 +16,8 @@ use std::time::{Duration, SystemTime};
 use tracing::{error, info, warn};
 use wb_core::config::SceneCfg;
 use wb_core::scene::{
-    decide, reconnect, ArenaId, Crash, Decision, Event, Evidence, LogTail, Memory, Scene, Tracker,
+    decide, reconnect, ArenaId, Crash, Decision, Event, Evidence, LogTail, Memory, Scene, Seen,
+    Tracker,
 };
 
 /// Between two reads of the scene.
@@ -42,7 +43,7 @@ pub struct Watch<P> {
     files: Files,
     arena: ArenaRest,
     songplayer: SongPlayer,
-    /// The running Arena process.
+    /// The running Arena process, and how the last one ended.
     process: P,
     memory: Option<Memory>,
     tracker: Tracker,
@@ -58,7 +59,7 @@ pub struct Watch<P> {
     failing: BTreeSet<&'static str>,
 }
 
-impl<P: FnMut() -> Result<Option<ArenaId>, String>> Watch<P> {
+impl<P: FnMut() -> Result<Seen, String>> Watch<P> {
     pub fn new(files: Files, cfg: &SceneCfg, process: P) -> Watch<P> {
         let memory = match read_memory(&files.memory) {
             Ok(m) => m,
@@ -90,11 +91,12 @@ impl<P: FnMut() -> Result<Option<ArenaId>, String>> Watch<P> {
 
     /// One look; returns how long to wait before the next.
     pub fn tick(&mut self, now_ms: u64) -> Duration {
-        let running = (self.process)();
-        let Some(running) = self.checked("arena process", running) else {
+        let seen = (self.process)();
+        let Some(seen) = self.checked("arena process", seen) else {
             return PENDING_TICK;
         };
-        match (running, self.memory.as_ref().map(|m| m.arena)) {
+        self.note_exit(&seen);
+        match (seen.running, self.memory.as_ref().map(|m| m.arena)) {
             (None, None) => PENDING_TICK,
             (None, Some(_)) => {
                 self.gone(now_ms);
@@ -161,6 +163,20 @@ impl<P: FnMut() -> Result<Option<ArenaId>, String>> Watch<P> {
         }
     }
 
+    /// Keeps the exit code of the remembered Arena, on disk for an engine that restarts before
+    /// the decision.
+    fn note_exit(&mut self, seen: &Seen) {
+        let Some(m) = &mut self.memory else { return };
+        let Some(ended) = seen.ended.filter(|e| e.arena == m.arena) else {
+            return;
+        };
+        if m.exit_code.is_none() {
+            m.exit_code = Some(ended.exit_code);
+            info!(arena = ?ended.arena, exit_code = %format!("{:#x}", ended.exit_code), "arena's exit code");
+            self.save();
+        }
+    }
+
     /// The remembered Arena ended and no new one runs yet.
     fn gone(&mut self, now_ms: u64) {
         let Some(m) = &mut self.memory else { return };
@@ -199,6 +215,7 @@ impl<P: FnMut() -> Result<Option<ArenaId>, String>> Watch<P> {
             ?crashes,
             guard_ends_before = ?m.guard_ends,
             guard_ends_now = ?evidence.guard_ends,
+            exit_code = ?m.exit_code.map(|c| format!("{c:#x}")),
             guard_why = ?guard.and_then(|g| g.why),
             age_ms,
             "arena start judged"
@@ -284,7 +301,7 @@ impl<P: FnMut() -> Result<Option<ArenaId>, String>> Watch<P> {
         }
         let tail = log_tail(&self.files.arena_log).map_err(|e| e.to_string());
         if let Some(tail) = self.checked("arena log", tail) {
-            if (self.process)().is_ok_and(|p| p.is_none_or(|p| p == id)) {
+            if (self.process)().is_ok_and(|p| p.running.is_none_or(|p| p == id)) {
                 self.log = Some(tail);
             }
         }
@@ -340,7 +357,7 @@ fn read_memory(path: &std::path::Path) -> Result<Option<Memory>, String> {
 }
 
 /// The helper thread.
-pub fn run(files: Files, cfg: &SceneCfg, process: impl FnMut() -> Result<Option<ArenaId>, String>) {
+pub fn run(files: Files, cfg: &SceneCfg, process: impl FnMut() -> Result<Seen, String>) {
     info!(memory = %files.memory.display(), arena_port = cfg.arena_port, songplayer_port = cfg.songplayer_port, "scene reconnect watching");
     let mut watch = Watch::new(files, cfg, process);
     loop {
