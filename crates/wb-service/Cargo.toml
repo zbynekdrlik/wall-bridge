@@ -18,6 +18,8 @@ serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
+# Arena's and SongPlayer's REST APIs on this PC (#39); wb-tray uses it too.
+ureq = { version = "2", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 wb-spout = { path = "../wb-spout" }
@@ -32,6 +34,7 @@ windows = { version = "0.58", features = [
   "Win32_Media",
   "Win32_Security",
   "Win32_System_Console",
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Threading",
   "Win32_UI_HiDpi",
 ] }
