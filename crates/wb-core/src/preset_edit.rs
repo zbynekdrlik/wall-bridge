@@ -292,9 +292,12 @@ impl Draft {
         }
     }
 
+    /// A display on the desktop may be the operator's own: it is only offered.
     fn use_all(&mut self) {
         for i in 0..self.outputs.len() {
-            self.set_used(i, true);
+            if !self.outputs[i].on_desktop {
+                self.set_used(i, true);
+            }
         }
     }
 
@@ -306,7 +309,7 @@ impl Draft {
     pub fn can_use(&self, output: usize) -> bool {
         self.outputs
             .get(output)
-            .is_some_and(|o| o.used || (!o.on_desktop && self.used() < MAX_OUTPUTS))
+            .is_some_and(|o| o.used || self.used() < MAX_OUTPUTS)
     }
 
     /// Puts the display into the preset, or leaves it out: the engine then does not touch it.
@@ -322,10 +325,7 @@ impl Draft {
             let mut used = self.outputs.iter().filter(|o| o.used);
             used.any(|o| same_display(&o.monitor, &i.monitor))
         };
-        inv.displays
-            .iter()
-            .filter(|i| !i.on_desktop && !taken(i))
-            .collect()
+        inv.displays.iter().filter(|i| !taken(i)).collect()
     }
 
     /// The output moves to another display with its picture, and with its mode when the display
@@ -340,7 +340,7 @@ impl Draft {
         };
         o.monitor = to.monitor.clone();
         o.connected = true;
-        o.on_desktop = false;
+        o.on_desktop = to.on_desktop;
         if !to.modes.is_empty() {
             let kept = o.mode.and_then(|m| pick_mode(&to.modes, m));
             o.mode = Some(to.modes[kept.unwrap_or(0)]);

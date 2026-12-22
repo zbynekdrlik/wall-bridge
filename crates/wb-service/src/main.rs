@@ -34,6 +34,19 @@ fn main() {
                 let cfg = Config::load(&config_path).unwrap_or_default();
                 std::process::exit(topology_cli(&what, &cfg));
             }
+            // Puts the wall back on the desktop, as Windows sometimes does: for tests of the
+            // keeper (e2e/snv/stall-test.ps1).
+            "--wall-to-desktop" => {
+                let cfg = Config::load(&config_path).unwrap_or_default();
+                match wb_scanout::set_off_desktop(|id| id.contains(&cfg.wall.monitor), false) {
+                    Ok(n) => println!("displays put on the desktop: {n}"),
+                    Err(e) => {
+                        eprintln!("{e:?}");
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
             // The displays and senders as the preset page gets them (#40). Reads the card: a
             // running wall may miss a refresh.
             "--inventory" => {

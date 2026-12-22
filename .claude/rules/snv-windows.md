@@ -54,7 +54,9 @@ paths:
   - Safe order: specialize, restart Arena, connect scene, start bridge. A display vanishing under a running Arena stalls it.
   - The grabber shows Arena's direct output unless routed through the bridge: compare latency only on the same path.
 - **FormGrid -191 when the TVs come on (6.11.):** `SetDisplayGrids` returned -191, yet the 1x3 grid and the specialization were in place ~6 s later. The restore still counts as failed, but 3 healthy reads in a row (wall matches, span live or specialized) clear the failure history; one good read between collapses does not, so such restores never add up to `gave_up`.
-- **NVAPI with a specialized wall:** `--topology separate` cannot touch the wall while it is off the desktop (NVAPI does not list it). A restore test first returns the wall to the desktop (`spec_toggle.ps1 -Want off`, run in `Resolume`'s session through a one-shot interactive task).
+- **NVAPI and displays off the desktop:** it lists none of them. With all wall panels off the desktop, joined or one by one (22.12., #40), a read answers -130; with one back it lists only that one. So the keeper puts them on the desktop first (`Step::Desktop`). `--topology separate` by hand needs `wall-bridge.exe --wall-to-desktop` before it.
+- **"Remove display from desktop" by API (22.12., #40):** `DisplayConfigSetDeviceInfo` type 13 with `GUID_MONITOR_OVERRIDE_PSEUDO_SPECIALIZED`, elevated; under a second, both ways (`wb_scanout::set_off_desktop`). Any other type GUID answers 87. Do not click it in Settings: the equal display names are renumbered after every click.
+- **Mode list:** `FindModes` on the path of a display in use offers only its present mode. Disconnect and connect the target in the query's own state first; nothing happens to the display.
 - **Reboot with the wall specialized (30.10.):** Windows keeps the Surround grid and the specialization; wall-bridge is `ok` ~2 min after boot without a restore.
   - The grabber becomes `\\.\DISPLAY1` (was DISPLAY2 while the wall sat on the desktop). Arena binds its "Display" output to the adapter output (`…\Video\{GUID}\0001`), so that output does not open. Accepted by the owner: the grabber is only for measurement; re-point the output then, with his OK.
 - **Tray icon visibility:** Windows 11 keys a notify icon by exe path (`HKCU\Control Panel\NotifyIconSettings`), so each `app\<version>\` is a new, hidden icon. The tray sets `IsPromoted=1` itself; Explorer applies it at once.
@@ -74,7 +76,7 @@ paths:
 - **Scheduling priority (6.11.):** SongPlayer and obs64 run in the High class (obs64 through the Process Lasso rule `DefaultPriorities=obs64.exe,high`); Arena runs Normal.
   - A task started at Task Scheduler's default priority (7) runs BelowNormal. The engine therefore raises itself to High, and the installer sets `-Priority 1`.
   - The vblank thread runs TIME_CRITICAL (15) and the API/keeper threads BELOW_NORMAL. Songplayer reads Dante `late_bins` across any priority change: audio wins, so revert first if it worsens.
-- **SNV runner jobs** run in session 1 as `Resolume`, elevated: they can run `spec_toggle.ps1` and see Arena and Spout directly (`docs/runner.md`).
+- **SNV runner jobs** run in session 1 as `Resolume`, elevated: they can take displays off the desktop and see Arena and Spout directly (`docs/runner.md`).
 - **Never kill the engine (13.11., #20):** a kill inside a Spout probe leaves `Arena - Screen 2_SpoutAccessMutex` abandoned. Arena (Spout 2.007.017) takes it and never releases it, so every other reader is locked out (wall black 04:30–04:38Z; SongPlayer's SpoutGL gate blind).
   - Stop it gracefully: `POST http://127.0.0.1:8930/api/stop` with header `X-WallBridge-Stop: 1` (loopback only). It exits 0 in ~60 ms. The installer does this first and disables the watchdog meanwhile.
   - Already stuck: the engine reads past it (`lock_bypassed>0`). Only an Arena relaunch frees it (songplayer's call); the engine then takes WAIT_ABANDONED and releases it.

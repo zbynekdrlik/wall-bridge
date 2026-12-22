@@ -15,7 +15,7 @@ use tracing::{error, info, info_span, warn};
 use wb_core::config::Config;
 use wb_core::plan::{plan, Plan};
 use wb_core::preset::{Preset, PresetFile};
-use wb_core::switcher::{not_on, still_dark, Action, Answer, OutputFact, Switcher};
+use wb_core::switcher::{not_on, Action, Answer, OutputFact, Switcher};
 
 /// How soon a stop, an ended worker or a request of the page is noticed.
 const TICK: Duration = Duration::from_millis(20);
@@ -41,9 +41,6 @@ pub struct Engine {
     pub numbers: Arc<Numbers>,
     pub requests: Receiver<SwitchRequest>,
 }
-
-/// Reads of the displays before a failure counts as "none there" when a preset is given up.
-const TARGET_READS: u32 = 10;
 
 fn targets() -> Vec<String> {
     wb_scanout::list_targets().unwrap_or_else(|e| {
@@ -88,9 +85,6 @@ impl Engine {
         let mut sw = Switcher::new(boot);
         let mut workers = self.start(sw.running(), started)?;
         let mut waiting: Option<SwitchRequest> = None;
-        // The preset of `Action::Stay` and its entry on disk then: its asker has been answered,
-        // it may still come up.
-        let mut late: Option<(Preset, Option<Preset>)> = None;
         let mut looked = Instant::now();
         loop {
             // Before `stop` is read: a worker that ended because of it is not a fault.
@@ -99,10 +93,10 @@ impl Engine {
                 return self.end(workers);
             }
             let now_ms = started.elapsed().as_millis() as u64;
-            let action = if sw.watched() {
+            let action = if sw.on_trial() {
                 if looked.elapsed() >= TRIAL_LOOK || ended.contains(&true) {
                     looked = Instant::now();
-                    sw.tick(now_ms, &self.facts(&ended), || self.targets_at_rest())
+                    sw.tick(now_ms, &self.facts(&ended), targets)
                 } else {
                     Action::None
                 }
@@ -122,31 +116,9 @@ impl Engine {
                 Action::Confirm => {
                     self.status.write().expect("status lock").preset.switching = false;
                     info!(preset = %sw.running().name, "preset is up");
-                    let late = late.take();
                     if let Some(r) = waiting.take() {
                         self.save(r);
-                    } else if let Some((p, before)) = late {
-                        self.tell(None);
-                        // The page shows a failure as the preset's error.
-                        let _ = self.confirmed(&p, self.presets.confirm_late(&p, before.as_ref()));
                     }
-                }
-                Action::Stay(why) => {
-                    let running = sw.running().clone();
-                    error!(preset = %running.name, %why, "preset did not come up and the previous one cannot, waiting for its displays");
-                    self.tell(Some(still_dark(&running.name, &why)));
-                    if let Some(r) = waiting.take() {
-                        // Read before others may save again.
-                        let mut saved = self.presets.get().presets.into_iter();
-                        let before = saved.find(|p| p.name == r.preset.name);
-                        late = Some((r.preset, before));
-                        let _ = r.reply.send(Err(why));
-                    }
-                    self.presets.hold(false);
-                    let Some(w) = self.replace(workers, &running, false, started)? else {
-                        return Ok(());
-                    };
-                    workers = w;
                 }
                 Action::RollBack(why) => {
                     let running = sw.running().clone();
@@ -247,23 +219,6 @@ impl Engine {
         })
     }
 
-    /// The displays there now, read when the keeper is not in the middle of a restore, and it
-    /// starts none after it: until [`Engine::replace`] it keeps nothing.
-    fn targets_at_rest(&self) -> Vec<String> {
-        while !self.set_keep(false) && !self.stop.load(Ordering::SeqCst) {
-            std::thread::sleep(TICK);
-        }
-        // One failed read would look like displays that are gone.
-        for _ in 0..TARGET_READS {
-            match wb_scanout::list_targets() {
-                Ok(t) => return t,
-                Err(e) => warn!(err = ?e, "list display targets failed, reading again"),
-            }
-            std::thread::sleep(TICK);
-        }
-        targets()
-    }
-
     fn facts(&self, ended: &[bool]) -> Vec<OutputFact> {
         let st = self.status.read().expect("status lock");
         st.outputs
@@ -273,12 +228,13 @@ impl Engine {
                 acquired: o.display.target_acquired,
                 ended,
                 error: o.error.clone(),
+                hopeless: o.hopeless,
             })
             .collect()
     }
 
-    /// Hands the Surround over to the keeper (or takes it), ends the old workers and starts
-    /// those of `next`. `None` = a graceful stop came meanwhile and the workers have ended.
+    /// Ends the old workers, tells the keeper whether the wall is to be joined and starts the
+    /// workers of `next`. `None` = a graceful stop came meanwhile and the workers have ended.
     fn replace(
         &self,
         old: Workers,
@@ -286,14 +242,23 @@ impl Engine {
         switching: bool,
         started: Instant,
     ) -> Result<Option<Workers>, String> {
-        // The old outputs still show their picture while the keeper finishes a restore.
-        while !self.set_keep(next.surround) {
+        // The old outputs still show their picture while the keeper finishes a restore. It
+        // begins the next one only when they have let go of their displays.
+        let mut keep = loop {
+            match self.keep.try_lock() {
+                Ok(k) => break k,
+                // The keeper panicked: there is none to wait for.
+                Err(TryLockError::Poisoned(k)) => break k.into_inner(),
+                Err(TryLockError::WouldBlock) => {}
+            }
             if self.stop.load(Ordering::SeqCst) {
                 return self.end(old).map(|()| None);
             }
             std::thread::sleep(TICK);
-        }
+        };
         self.end(old)?;
+        *keep = next.surround;
+        drop(keep);
         if self.stop.load(Ordering::SeqCst) {
             return Ok(None);
         }
@@ -304,18 +269,6 @@ impl Engine {
             .expect("status lock")
             .begin(next, switching);
         self.start(next, started).map(Some)
-    }
-
-    fn set_keep(&self, on: bool) -> bool {
-        match self.keep.try_lock() {
-            Ok(mut k) => {
-                *k = on;
-                true
-            }
-            Err(TryLockError::WouldBlock) => false,
-            // The keeper panicked: there is none to wait for.
-            Err(TryLockError::Poisoned(_)) => true,
-        }
     }
 
     fn start(&self, plan: &Plan, started: Instant) -> Result<Workers, String> {

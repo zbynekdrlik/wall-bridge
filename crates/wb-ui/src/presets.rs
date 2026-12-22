@@ -654,7 +654,7 @@ fn output_card(page: Page, d: &Draft, inv: &Inventory, i: usize) -> AnyView {
             {joined.map(|j| view! { <div class="hint">{j.text()}</div> })}
             {(!o.connected).then(|| view! { <div class="warn">"Displej nie je pripojený."</div> })}
             {o.on_desktop.then(|| view! {
-                <div class="warn">"Displej je na pracovnej ploche Windows, preto ho preset nemôže použiť. Odober ho z nej: Nastavenia, Systém, Obrazovka, Rozšírené zobrazenie, Odstrániť displej z pracovnej plochy."</div>
+                <div class="warn">"Displej je teraz na pracovnej ploche Windows. Keď ho dáš do presetu a ten zapneš, z plochy zmizne."</div>
             })}
             {use_it}
             {give}

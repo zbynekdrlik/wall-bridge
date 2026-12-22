@@ -29,6 +29,8 @@ pub struct WallDef {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
+    /// Put the wall, or its panels, back on the desktop: NVAPI lists nothing else.
+    Desktop,
     /// Set each wall display as its own 1x1 grid.
     Separate,
     /// Set the 1 x N wall grid.
@@ -72,9 +74,9 @@ pub struct KeeperHistory {
 }
 
 impl KeeperHistory {
-    /// The running preset has no Surround (#40): nothing is kept, so nothing differs. What was
-    /// counted for the wall starts over when a preset wants it again.
-    pub fn not_kept(&mut self) {
+    /// Another preset runs, one that wants the Surround or one that does not (#40): what was
+    /// counted for the previous one starts over.
+    pub fn start_over(&mut self) {
         *self = KeeperHistory {
             matches: true,
             last_restore_ms: self.last_restore_ms,
@@ -265,15 +267,33 @@ pub fn decide(
         return KeeperAction::None;
     }
     h.mismatches = 0;
-    if h.failures(now_ms) >= MAX_FAILS {
-        h.gave_up = true;
-        return KeeperAction::GiveUp;
-    }
-    h.gave_up = false;
-    KeeperAction::Restore(vec![
+    let steps = [
         Step::Separate,
         Step::FormGrid,
         Step::VerifyGrid,
         Step::Specialize,
-    ])
+    ];
+    change(&steps, h, now_ms)
+}
+
+/// The wall's panels are off the desktop one by one while the preset wants them joined. The
+/// next read lists them, and one that finds them all separate is enough to join them.
+pub fn list_panels(h: &mut KeeperHistory, now_ms: u64) -> KeeperAction {
+    let action = change(&[Step::Desktop], h, now_ms);
+    h.mismatches = CONFIRM_READS - 1;
+    action
+}
+
+/// The wall is joined while the preset wants separate displays.
+pub fn part(h: &mut KeeperHistory, now_ms: u64) -> KeeperAction {
+    change(&[Step::Desktop, Step::Separate], h, now_ms)
+}
+
+fn change(steps: &[Step], h: &mut KeeperHistory, now_ms: u64) -> KeeperAction {
+    h.gave_up = h.failures(now_ms) >= MAX_FAILS;
+    if h.gave_up {
+        KeeperAction::GiveUp
+    } else {
+        KeeperAction::Restore(steps.to_vec())
+    }
 }

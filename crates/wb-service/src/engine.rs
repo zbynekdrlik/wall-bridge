@@ -430,7 +430,14 @@ pub fn run(job: Job) -> Result<()> {
         // 1) Acquire the wall.
         let opened = {
             let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
-            wb_scanout::open(&job.output.monitor, job.output.mode, &device)
+            let monitor = &job.output.monitor;
+            let mine = |id: &str| id.contains(monitor.as_str());
+            let free = if job.output.take {
+                wb_scanout::set_off_desktop(mine, true).map(|_| ())
+            } else {
+                Ok(())
+            };
+            free.and_then(|()| wb_scanout::open(monitor, job.output.mode, &device))
         };
         let mut scanout = match opened {
             Ok(s) => {
@@ -448,6 +455,10 @@ pub fn run(job: Job) -> Result<()> {
                 error!(err = ?e, monitor = %job.output.monitor, retry_s = wait, "display target not acquired");
                 attempt += 1;
                 job.publish(None, Some(e.message()));
+                if e.code() == wb_scanout::NO_SUCH_MODE {
+                    let mut st = job.status.write().expect("status lock");
+                    st.set_hopeless(job.index);
+                }
                 sleep_unless_stopped(halt, wait);
                 continue;
             }
