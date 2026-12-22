@@ -178,7 +178,7 @@ impl Engine {
     /// The preset runs: only now is it the active one on disk, so a crash while it was tried
     /// starts the previous one.
     fn save(&self, r: SwitchRequest) {
-        let saved = self.presets.activate(&r.preset.name);
+        let saved = self.presets.confirm(&r.preset);
         let answer = saved.map(|_| ()).map_err(|e| {
             error!(preset = %r.preset.name, err = ?e, "running preset not saved as the active one");
             let text = format!(

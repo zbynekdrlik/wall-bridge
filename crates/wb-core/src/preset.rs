@@ -79,6 +79,34 @@ pub struct PresetFile {
     pub presets: Vec<Preset>,
 }
 
+/// [`PresetFile`] as it lies in `presets.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredPresets {
+    active: String,
+    presets: Vec<Preset>,
+    /// "SNV" was the unedited wall of `config.toml` when this was written, so it is taken from
+    /// there again. Files from before this mark do not have it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    snv_from_config: bool,
+}
+
+impl StoredPresets {
+    pub fn open(self, cfg: &Config) -> PresetFile {
+        let mut presets = self.presets;
+        if self.snv_from_config {
+            let wall = PresetFile::config_wall(cfg);
+            for p in presets.iter_mut().filter(|p| p.name == wall.name) {
+                *p = wall.clone();
+            }
+        }
+        PresetFile {
+            active: self.active,
+            presets,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PresetError {
     EmptyName,
@@ -131,28 +159,46 @@ impl Preset {
 }
 
 impl PresetFile {
-    /// The file of an installation that has none yet: today's wall as the preset "SNV".
-    pub fn from_config(cfg: &Config) -> PresetFile {
-        let name = "SNV".to_string();
-        PresetFile {
-            active: name.clone(),
-            presets: vec![Preset {
-                name,
-                surround: cfg.topology.enabled,
-                outputs: vec![Output {
-                    monitor: cfg.wall.monitor.clone(),
-                    mode: Some(Mode {
-                        width: cfg.wall.width,
-                        height: cfg.wall.height,
-                        hz_milli: cfg.topology.freq * 1000,
-                    }),
-                    source: Some(Source {
-                        sender: cfg.sender.name.clone(),
-                        crop: None,
-                    }),
-                }],
+    /// The wall of `config.toml` as the built-in preset "SNV".
+    fn config_wall(cfg: &Config) -> Preset {
+        Preset {
+            name: "SNV".to_string(),
+            surround: cfg.topology.enabled,
+            outputs: vec![Output {
+                monitor: cfg.wall.monitor.clone(),
+                mode: Some(Mode {
+                    width: cfg.wall.width,
+                    height: cfg.wall.height,
+                    hz_milli: cfg.topology.freq * 1000,
+                }),
+                source: Some(Source {
+                    sender: cfg.sender.name.clone(),
+                    crop: None,
+                }),
             }],
         }
+    }
+
+    /// The file of an installation that has none yet: today's wall as the preset "SNV".
+    pub fn from_config(cfg: &Config) -> PresetFile {
+        let wall = PresetFile::config_wall(cfg);
+        PresetFile {
+            active: wall.name.clone(),
+            presets: vec![wall],
+        }
+    }
+
+    pub fn to_stored(&self, cfg: &Config) -> StoredPresets {
+        StoredPresets {
+            active: self.active.clone(),
+            presets: self.presets.clone(),
+            snv_from_config: self.follows_config(cfg),
+        }
+    }
+
+    /// The preset "SNV" is the wall of `config.toml`, so a change there reaches the wall.
+    pub fn follows_config(&self, cfg: &Config) -> bool {
+        self.presets.contains(&PresetFile::config_wall(cfg))
     }
 
     pub fn active_preset(&self) -> Option<&Preset> {

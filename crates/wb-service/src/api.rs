@@ -6,7 +6,7 @@
 
 use crate::inventory::InventorySource;
 use crate::numbers::Numbers;
-use crate::presets::{PresetStore, SaveError};
+use crate::presets::{Edit, PresetStore, SaveError};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
@@ -22,6 +22,7 @@ use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
 use wb_core::numbers::Request;
 use wb_core::preset::{Preset, PresetFile};
+use wb_core::preset_save::{ACTIVE_CHANGED, STALE};
 use wb_core::status::Status;
 use wb_core::text_cache::TextCache;
 use wb_core::window_log::{WindowLog, WindowRecord};
@@ -150,6 +151,8 @@ async fn presets_json(State(s): State<ApiState>) -> impl IntoResponse {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PresetList {
+    /// The list as the page read it before the edit.
+    base: Vec<Preset>,
     presets: Vec<Preset>,
 }
 
@@ -168,7 +171,7 @@ async fn save_presets(
     Json(body): Json<PresetList>,
 ) -> Response {
     change(peer, &headers, "save", async {
-        s.presets.save(body.presets)
+        s.presets.save(&body.base, body.presets)
     })
     .await
 }
@@ -177,9 +180,19 @@ async fn save_presets(
 #[serde(deny_unknown_fields)]
 struct Activate {
     name: String,
+    /// A changed form of it, not saved yet: the way to change the running preset.
+    #[serde(default)]
+    edit: Option<ActivateEdit>,
 }
 
-/// Puts a saved preset on the outputs. Answers when they run, or 409 with the reason when the
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActivateEdit {
+    preset: Preset,
+    base: Vec<Preset>,
+}
+
+/// Puts a preset on the outputs. Answers when they run, or 409 with the reason when the
 /// previous preset stays.
 async fn activate_preset(
     State(s): State<ApiState>,
@@ -187,7 +200,17 @@ async fn activate_preset(
     headers: HeaderMap,
     Json(body): Json<Activate>,
 ) -> Response {
-    change(peer, &headers, "activate", s.presets.switch(&body.name)).await
+    let edit = body.edit.map(|e| Edit {
+        preset: e.preset,
+        base: e.base,
+    });
+    change(
+        peer,
+        &headers,
+        "activate",
+        s.presets.switch(&body.name, edit),
+    )
+    .await
 }
 
 async fn change(
@@ -208,6 +231,12 @@ async fn change(
             warn!(%peer, what, err = ?e, "preset change failed");
             let code = match e {
                 SaveError::Refused(why) => return (StatusCode::CONFLICT, why).into_response(),
+                SaveError::Stale => {
+                    return (StatusCode::PRECONDITION_FAILED, STALE).into_response()
+                }
+                SaveError::ActiveChanged => {
+                    return (StatusCode::CONFLICT, ACTIVE_CHANGED).into_response()
+                }
                 SaveError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
                 SaveError::Damaged(_) => StatusCode::CONFLICT,
                 SaveError::Unknown(_) => StatusCode::NOT_FOUND,

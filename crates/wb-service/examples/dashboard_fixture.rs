@@ -106,7 +106,7 @@ fn switch(
     let set = |p| status.write().expect("status lock").preset = p;
     for r in requests {
         let before = presets.get().active;
-        let name = r.preset.name;
+        let name = r.preset.name.clone();
         set(PresetState {
             running: name.clone(),
             switching: true,
@@ -125,7 +125,7 @@ fn switch(
             });
             let _ = r.reply.send(Err(why.into()));
         } else {
-            presets.activate(&name).expect("saved preset");
+            presets.confirm(&r.preset).expect("saved preset");
             set(PresetState {
                 running: name,
                 ..Default::default()

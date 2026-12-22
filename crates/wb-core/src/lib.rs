@@ -10,6 +10,7 @@ pub mod pacing;
 pub mod plan;
 pub mod preset;
 pub mod preset_edit;
+pub mod preset_save;
 pub mod region_watch;
 pub mod scene;
 pub mod sender;
