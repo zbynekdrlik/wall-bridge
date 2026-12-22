@@ -93,12 +93,12 @@ if ($vblank.Count -ne 1) { throw "vblank thread $tid not found in engine pid $($
 if ($vblank[0].BasePriority -ne 15) { throw "vblank thread $tid base priority is $($vblank[0].BasePriority), expected 15" }
 Step "engine class High, vblank thread $tid base priority 15"
 
-# 4c. Helper threads (keeper, api, its tokio workers, the log writer, crash-keep) log their id when they
+# 4c. Helper threads (keeper, api, its tokio workers, the log writer, crash-keep, scene) log their id when they
 # lower themselves; each one still alive must be at 12 (BELOW_NORMAL in the High class).
 $start = Select-String -Path $log.FullName -Pattern ('wall-bridge starting version="' + [regex]::Escape($version)) | Select-Object -Last 1
 $lowered = @(Select-String -Path $log.FullName -Pattern 'thread lowered' | Where-Object { $_.LineNumber -gt $start.LineNumber } |
     ForEach-Object { if ($_.Line -match 'thread="?([^" ]+)"? tid=(\d+)') { [pscustomobject]@{ Name = $Matches[1]; Tid = [int]$Matches[2] } } })
-foreach ($want in 'keeper', 'api', 'tracing-appender', 'crash-keep') {
+foreach ($want in 'keeper', 'api', 'tracing-appender', 'crash-keep', 'scene') {
     if (-not ($lowered | Where-Object Name -eq $want)) { throw "no 'thread lowered' line for $want after the engine start" }
 }
 foreach ($t in $lowered) {
