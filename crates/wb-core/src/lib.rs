@@ -5,6 +5,7 @@ pub mod dashboard;
 pub mod health;
 pub mod miss_diag;
 pub mod pacing;
+pub mod preset;
 pub mod region_watch;
 pub mod sender;
 pub mod slow_show;
