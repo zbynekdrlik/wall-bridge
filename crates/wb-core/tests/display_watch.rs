@@ -96,3 +96,19 @@ fn a_display_listed_twice_counts_once() {
     let now = vec![("LED 1".to_string(), false)];
     assert_eq!(settle(&mut w, &twice), Look::Changed { now, read: true });
 }
+
+#[test]
+fn a_display_that_the_button_missed_is_found_when_it_is_back() {
+    let mut w = started();
+    // LED2 restarts just while the user has the displays read, and is back before two looks.
+    w.displays_read(ids(&["LED1"]));
+    w.look_afresh();
+    let both = there(&["LED1", "LED2"]);
+    match (w.look(&both), w.look(&both)) {
+        (Look::Changed { read: true, .. }, Look::Nothing)
+        | (Look::Nothing, Look::Changed { read: true, .. }) => {}
+        l => panic!("{l:?}"),
+    }
+    // Not found again: not asked without end.
+    assert_eq!(w.look(&both), Look::Nothing);
+}

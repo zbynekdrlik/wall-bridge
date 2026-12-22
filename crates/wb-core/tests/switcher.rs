@@ -319,3 +319,30 @@ fn the_page_reads_what_is_on_and_why() {
         "Preset „SNV“ zatiaľ nesvieti, skúša sa ďalej. Dôvod."
     );
 }
+
+/// The wall's TVs were off, so nothing was joined, and one LED restarts at the deadline.
+#[test]
+fn without_a_joined_wall_the_previous_preset_returns_also_with_a_display_missing() {
+    for now in [vec!["LED1 usage=2 connected=true".to_string()], vec![]] {
+        let mut s = Switcher::new(event());
+        assert_eq!(s.request(Ok(wall()), &there()), Answer::Switch);
+        s.started(0);
+        assert!(matches!(
+            s.tick(JOIN_MS, &[dark()], || now),
+            Action::RollBack(_)
+        ));
+        assert_eq!(s.running(), &event());
+    }
+}
+
+#[test]
+fn displays_joined_under_another_name_are_joined_too() {
+    let mut s = Switcher::new(event());
+    assert_eq!(s.request(Ok(wall()), &there()), Answer::Switch);
+    s.started(0);
+    let foreign = || vec!["NVS1234 usage=1 connected=true".to_string()];
+    assert!(matches!(
+        s.tick(JOIN_MS, &[dark()], foreign),
+        Action::Stay(_)
+    ));
+}

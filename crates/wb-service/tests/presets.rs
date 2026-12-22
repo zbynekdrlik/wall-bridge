@@ -208,3 +208,30 @@ fn a_damaged_file_keeps_the_wall_running_and_is_not_overwritten() {
         assert_eq!(fs::read_to_string(d.file()).unwrap(), text);
     }
 }
+
+#[test]
+fn a_preset_that_comes_up_late_does_not_overwrite_its_newer_form() {
+    let d = Dir::new("late");
+    let s = d.open();
+    let list = s.save(&s.get().presets, with_event(&s)).unwrap().presets;
+    let tried = list[1].clone();
+    // Untouched meanwhile: it becomes the active one.
+    assert_eq!(
+        s.confirm_late(&tried, Some(&tried)).unwrap().active,
+        "Akcia"
+    );
+    s.confirm(&list[0]).unwrap();
+    // Edited, or deleted, while its displays were awaited.
+    let mut edited = list.clone();
+    edited[1].surround = true;
+    for newer in [edited, list[..1].to_vec()] {
+        let base = s.get().presets;
+        s.save(&base, newer.clone()).unwrap();
+        assert!(matches!(
+            s.confirm_late(&tried, Some(&tried)),
+            Err(SaveError::Stale)
+        ));
+        assert_eq!(s.get().presets, newer);
+        assert_eq!(d.open().get().active, "SNV");
+    }
+}

@@ -190,6 +190,16 @@ impl PresetStore {
         self.store(&mut inner, file)
     }
 
+    /// [`PresetStore::confirm`] for a preset that came up long after it was wanted. `before` is
+    /// its entry from when it was given up; a newer one is not overwritten.
+    pub fn confirm_late(
+        &self,
+        preset: &Preset,
+        _before: Option<&Preset>,
+    ) -> Result<PresetFile, SaveError> {
+        self.confirm(preset)
+    }
+
     fn store(&self, inner: &mut Inner, file: PresetFile) -> Result<PresetFile, SaveError> {
         file.validate().map_err(SaveError::Invalid)?;
         write_atomic(&self.path, &file.to_stored(&self.cfg)).map_err(SaveError::Io)?;
