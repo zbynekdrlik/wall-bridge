@@ -1,7 +1,8 @@
 //! The output presets on disk (#40): `presets.json` beside `config.toml`.
 
+use crate::atomic::write_atomic;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tracing::{error, info};
@@ -108,14 +109,4 @@ fn read(path: &Path) -> Result<Option<PresetFile>, String> {
     let file: PresetFile = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     file.validate().map_err(|e| format!("{e:?}"))?;
     Ok(Some(file))
-}
-
-/// A power cut leaves the old file or the new one, never half of it.
-pub(crate) fn write_atomic(path: &Path, file: &impl serde::Serialize) -> io::Result<()> {
-    let part = path.with_extension("json.part");
-    let mut f = fs::File::create(&part)?;
-    f.write_all(&serde_json::to_vec_pretty(file)?)?;
-    f.sync_all()?;
-    drop(f);
-    fs::rename(&part, path)
 }

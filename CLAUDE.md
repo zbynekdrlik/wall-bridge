@@ -45,7 +45,7 @@ It started as an MVP inside songplayer (zbynekdrlik/songplayer#259, 29.10.2026).
 
 ## Owner rules (carried over from songplayer)
 - Never change the operator's Arena composition permanently without his OK.
-- Clips run only from his Stream Deck.
+- Clips run only from his Stream Deck. One exception (owner, 22.12.2026, #39): after an Arena crash the engine connects the scene that played before it.
 - Event mode = hands off.
 
 ## Related projects
