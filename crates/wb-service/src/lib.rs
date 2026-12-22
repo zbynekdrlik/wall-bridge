@@ -1,6 +1,7 @@
 //! wall-bridge service: engine (Windows), status API and dashboard, logging.
 
 pub mod api;
+pub mod crash_keep;
 pub mod logging;
 
 #[cfg(windows)]

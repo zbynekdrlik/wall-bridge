@@ -240,12 +240,13 @@ impl Scanout {
             ctx.Flush();
             let mut done = BOOL(0);
             loop {
-                let _ = ctx.GetData(
+                // "Not ready" is a success code; an error is a lost device, which never gets done.
+                ctx.GetData(
                     &self.query,
                     Some(&mut done as *mut BOOL as *mut _),
                     std::mem::size_of::<BOOL>() as u32,
                     0,
-                );
+                )?;
                 if done.as_bool() {
                     break;
                 }

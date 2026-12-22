@@ -3,6 +3,8 @@
 #![cfg(windows)]
 
 use std::ffi::CString;
+use std::time::Instant;
+use wb_core::miss_diag::PollSteps;
 use wb_core::sender::SenderSeen;
 use wb_core::spout_lock::LockGate;
 use wb_core::spout_wire::{self, TextureInfo, INFO_LEN, SAMPLES};
@@ -89,6 +91,8 @@ pub struct Reader {
     /// Reads made without the mutex since the last `take_bypassed`.
     bypassed: u64,
     epoch: std::time::Instant,
+    /// What the last `poll` spent its time on (#38).
+    steps: PollSteps,
 }
 
 impl Reader {
@@ -120,6 +124,7 @@ impl Reader {
             gate: LockGate::default(),
             bypassed: 0,
             epoch: std::time::Instant::now(),
+            steps: PollSteps::default(),
         })
     }
 
@@ -214,6 +219,24 @@ impl Reader {
         max_wait_ms: u32,
         dst: impl FnOnce() -> ID3D11Texture2D,
     ) -> Result<Probe> {
+        let mut steps = PollSteps::default();
+        let r = self.poll_steps(ctx, max_wait_ms, dst, &mut steps);
+        self.steps = steps;
+        r
+    }
+
+    /// Where the last `poll` spent its time (#38).
+    pub fn last_steps(&self) -> PollSteps {
+        self.steps
+    }
+
+    fn poll_steps(
+        &mut self,
+        ctx: &ID3D11DeviceContext,
+        max_wait_ms: u32,
+        dst: impl FnOnce() -> ID3D11Texture2D,
+        steps: &mut PollSteps,
+    ) -> Result<Probe> {
         let Some(o) = &self.open else {
             return Ok(Probe::Same);
         };
@@ -248,9 +271,13 @@ impl Reader {
         };
 
         if !self.pending {
-            let Some(held) = lock(o.mutex) else {
+            let t = Instant::now();
+            let got = lock(o.mutex);
+            steps.lock_us += t.elapsed().as_micros() as u64;
+            let Some(held) = got else {
                 return Ok(Probe::LockTimeout);
             };
+            let t = Instant::now();
             for (k, (x, y)) in spout_wire::sample_boxes(o.width, o.height)
                 .into_iter()
                 .enumerate()
@@ -276,13 +303,17 @@ impl Reader {
                     )
                 };
             }
+            let flush_t = Instant::now();
+            steps.boxes_us += flush_t.duration_since(t).as_micros() as u64;
             unsafe { ctx.Flush() };
+            steps.boxes_flush_us += flush_t.elapsed().as_micros() as u64;
             unlock(o.mutex, held);
             self.pending = true;
         }
 
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        match unsafe {
+        let t = Instant::now();
+        let map = unsafe {
             ctx.Map(
                 &self.stage,
                 0,
@@ -290,7 +321,9 @@ impl Reader {
                 D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
                 Some(&mut mapped),
             )
-        } {
+        };
+        steps.map_us += t.elapsed().as_micros() as u64;
+        match map {
             Ok(()) => {}
             Err(e) if e.code() == DXGI_ERROR_WAS_STILL_DRAWING => return Ok(Probe::Busy),
             Err(e) => {
@@ -312,11 +345,15 @@ impl Reader {
             return Ok(Probe::Same);
         }
 
-        let Some(held) = lock(o.mutex) else {
+        let t = Instant::now();
+        let got = lock(o.mutex);
+        steps.lock_us += t.elapsed().as_micros() as u64;
+        let Some(held) = got else {
             // prev_sig stays: the next probe sees the change again.
             return Ok(Probe::LockTimeout);
         };
         let dst = dst();
+        let t = Instant::now();
         unsafe {
             let mut dd = D3D11_TEXTURE2D_DESC::default();
             dst.GetDesc(&mut dd);
@@ -333,8 +370,11 @@ impl Reader {
                 };
                 ctx.CopySubresourceRegion(&dst, 0, 0, 0, 0, &o.tex, 0, Some(&b));
             }
-            ctx.Flush();
         }
+        let flush_t = Instant::now();
+        steps.copy_us += flush_t.duration_since(t).as_micros() as u64;
+        unsafe { ctx.Flush() };
+        steps.copy_flush_us += flush_t.elapsed().as_micros() as u64;
         unlock(o.mutex, held);
         self.prev_sig = sig;
         Ok(Probe::New)

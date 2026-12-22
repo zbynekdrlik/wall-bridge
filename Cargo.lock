@@ -3655,7 +3655,7 @@ dependencies = [
 
 [[package]]
 name = "wb-core"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "serde",
  "serde_json",
@@ -3664,7 +3664,7 @@ dependencies = [
 
 [[package]]
 name = "wb-scanout"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "tracing",
  "windows",
@@ -3672,7 +3672,7 @@ dependencies = [
 
 [[package]]
 name = "wb-service"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "axum",
  "futures-util",
@@ -3695,7 +3695,7 @@ dependencies = [
 
 [[package]]
 name = "wb-spout"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "wb-core",
  "windows",
@@ -3703,7 +3703,7 @@ dependencies = [
 
 [[package]]
 name = "wb-topology"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "tracing",
  "wb-core",
@@ -3712,7 +3712,7 @@ dependencies = [
 
 [[package]]
 name = "wb-tray"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "arboard",
  "serde",
@@ -3728,7 +3728,7 @@ dependencies = [
 
 [[package]]
 name = "wb-ui"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "any_spawner",
  "console_error_panic_hook",

@@ -212,6 +212,29 @@ function Stop-Engines([string]$Root, [int]$WaitS = 15, [int]$Port = 8930, [int]$
     }
 }
 
+# Windows starts GraphicsPerfSvc by itself every 10 000 refreshes (166.67 s). Its DxgKrnl trace
+# session makes the kernel suspend the GPU scheduler for 8-20 ms, and the wall misses a refresh
+# (#38). The hourly update task calls this too: a Windows update can restore the default.
+# Undo: sc.exe config GraphicsPerfSvc start= demand
+function Disable-GraphicsPerfMonitor([string]$Root) {
+    $name = 'GraphicsPerfSvc'
+    try {
+        $svc = Get-Service -Name $name -ErrorAction SilentlyContinue
+        if (-not $svc) { return }
+        # Read both before the change: ServiceController reads them on first use.
+        $startType, $status = "$($svc.StartType)", "$($svc.Status)"
+        if ($startType -eq 'Disabled' -and $status -eq 'Stopped') { return }
+        Set-Service -Name $name -StartupType Disabled
+        # No wait: a service that hangs while stopping must not hold up the install.
+        Stop-Service -Name $name -Force -NoWait
+        Write-InstallLog $Root "$name switched off, it stalls the GPU (#38); was $startType, $status"
+    } catch {
+        # The wall works without this, only less smoothly: never fail an install over it.
+        $why = "could not switch off ${name}: $($_.Exception.Message)"
+        try { Write-InstallLog $Root $why } catch { Write-Warning "$why; log: $($_.Exception.Message)" }
+    }
+}
+
 Export-ModuleMember -Function Get-ExeVersion, Invoke-WithEngineRestore, Get-PrunableVersions, Get-DefaultConfig, Install-AppFiles, `
     Register-EngineTask, Register-WatchdogTask, Register-TrayTask, Register-UpdateTask, Request-EngineStop, Stop-Engines, `
-    Write-InstallLog
+    Write-InstallLog, Disable-GraphicsPerfMonitor

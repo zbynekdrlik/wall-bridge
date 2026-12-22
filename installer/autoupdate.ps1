@@ -16,6 +16,8 @@ Import-Module (Join-Path $PSScriptRoot 'WallBridge.Install.psm1') -Force
 
 function Log([string]$m) { Write-InstallLog $Root "update: $m" }
 
+Disable-GraphicsPerfMonitor -Root $Root
+
 try {
     if (Test-Path (Join-Path $Root 'autoupdate.disabled')) { Log 'disabled by autoupdate.disabled'; exit 0 }
     $channel = 'stable'

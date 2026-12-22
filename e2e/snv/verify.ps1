@@ -93,12 +93,12 @@ if ($vblank.Count -ne 1) { throw "vblank thread $tid not found in engine pid $($
 if ($vblank[0].BasePriority -ne 15) { throw "vblank thread $tid base priority is $($vblank[0].BasePriority), expected 15" }
 Step "engine class High, vblank thread $tid base priority 15"
 
-# 4c. Helper threads (keeper, api, its tokio workers, the log writer) log their id when they
+# 4c. Helper threads (keeper, api, its tokio workers, the log writer, crash-keep) log their id when they
 # lower themselves; each one still alive must be at 12 (BELOW_NORMAL in the High class).
 $start = Select-String -Path $log.FullName -Pattern ('wall-bridge starting version="' + [regex]::Escape($version)) | Select-Object -Last 1
 $lowered = @(Select-String -Path $log.FullName -Pattern 'thread lowered' | Where-Object { $_.LineNumber -gt $start.LineNumber } |
     ForEach-Object { if ($_.Line -match 'thread="?([^" ]+)"? tid=(\d+)') { [pscustomobject]@{ Name = $Matches[1]; Tid = [int]$Matches[2] } } })
-foreach ($want in 'keeper', 'api', 'tracing-appender') {
+foreach ($want in 'keeper', 'api', 'tracing-appender', 'crash-keep') {
     if (-not ($lowered | Where-Object Name -eq $want)) { throw "no 'thread lowered' line for $want after the engine start" }
 }
 foreach ($t in $lowered) {
@@ -106,6 +106,21 @@ foreach ($t in $lowered) {
     if ($live.Count -eq 1 -and $live[0].BasePriority -ne 12) { throw "$($t.Name) thread $($t.Tid) base priority is $($live[0].BasePriority), expected 12" }
 }
 Step "helper threads lowered: $(($lowered | ForEach-Object Name) -join ', ')"
+
+# 4d. The crash keep (#39) watches Arena's BugSplat folder of the user the engine runs as.
+$watch = Select-String -Path $log.FullName -Pattern 'arena crash keep watching' | Where-Object { $_.LineNumber -gt $start.LineNumber } | Select-Object -Last 1
+if (-not $watch) { throw "no 'arena crash keep watching' line after the engine start" }
+# The runner's own %TEMP% may differ from the engine's, so match the profile layout.
+if ($watch.Line -match 'bugsplat=(C:\\Users\\[^\\ ]+\\AppData\\Local\\Temp\\BugSplat)(\s|$)') { $bugsplat = $Matches[1] }
+else { throw "crash keep watches no user's Temp\BugSplat: $($watch.Line)" }
+Step "crash keep watching $bugsplat"
+
+# 4e. The Windows service that suspends the GPU every 10 000 refreshes is off (#38).
+$gps = Get-Service GraphicsPerfSvc -ErrorAction SilentlyContinue
+if ($gps -and ($gps.StartType -ne 'Disabled' -or $gps.Status -ne 'Stopped')) {
+    throw "GraphicsPerfSvc is $($gps.StartType), $($gps.Status), expected Disabled, Stopped"
+}
+Step 'GraphicsPerfSvc off'
 
 # 5. The tray runs from this version's folder and its icon is promoted to the taskbar.
 $trayExe = Join-Path $app 'wall-bridge-tray.exe'
