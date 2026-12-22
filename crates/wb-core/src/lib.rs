@@ -8,6 +8,7 @@ pub mod pacing;
 pub mod preset;
 pub mod preset_edit;
 pub mod region_watch;
+pub mod scene;
 pub mod sender;
 pub mod slow_show;
 pub mod spout_lock;

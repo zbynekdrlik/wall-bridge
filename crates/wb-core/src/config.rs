@@ -10,7 +10,20 @@ pub struct Config {
     pub wall: WallCfg,
     pub pacing: PacingCfg,
     pub topology: TopologyCfg,
+    pub scene: SceneCfg,
     pub diag: DiagCfg,
+}
+
+/// After an Arena crash the engine connects the scene that played before it (#39).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SceneCfg {
+    /// `false`: Arena's scene is neither read nor connected.
+    pub reconnect: bool,
+    /// Arena's web server (REST API) on this PC.
+    pub arena_port: u16,
+    /// SongPlayer's API on this PC, for its wall guard's count of ended Arenas.
+    pub songplayer_port: u16,
 }
 
 /// Diagnostics, all off by default.
@@ -135,6 +148,16 @@ pub fn drift_warnings(
 impl Default for ApiCfg {
     fn default() -> Self {
         ApiCfg { port: 8930 }
+    }
+}
+
+impl Default for SceneCfg {
+    fn default() -> Self {
+        SceneCfg {
+            reconnect: true,
+            arena_port: 8090,
+            songplayer_port: 8920,
+        }
     }
 }
 
