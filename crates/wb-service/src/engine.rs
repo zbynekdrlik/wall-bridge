@@ -7,13 +7,14 @@
 //! - the graphics driver resets → new D3D11 device, then the display and the sender again;
 //! - the sender disappears → hold the last picture, status `degraded`.
 
-use crate::api::{Shared, SharedWindows};
+use crate::api::{Shared, SharedArrivals, SharedWindows};
 use crate::numbers::{Numbers, OnOutput};
 use crate::scaler::Scaler;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tracing::{debug, error, info, warn};
+use wb_core::arrivals::Looks;
 use wb_core::config::Config;
 use wb_core::miss_diag::{join_labels, Miss, ReportTime, SlowPoll, SLOW_POLL_US};
 use wb_core::numbers::Step;
@@ -318,6 +319,8 @@ pub struct Job {
     pub lead: bool,
     pub status: Shared,
     pub windows: SharedWindows,
+    /// The lead output writes `/api/arrivals` (#33).
+    pub arrivals: SharedArrivals,
     /// The keeper re-specialized the wall; drop the target and acquire it again.
     pub reacquire: Arc<AtomicBool>,
     /// The page wants the outputs to show their numbers (#40).
@@ -382,6 +385,7 @@ pub fn run(job: Job) -> Result<()> {
     info!(adapter = %adapter, "d3d11 device created");
     let mut reader = Reader::new(&device, sender_name, crop)?;
     let mut watch = SenderWatch::new(sender_name);
+    let (mut looks, qpc_hz) = (Looks::default(), crate::qpc::hz());
     // Last listed state of a readable sender, to log each change once (#29).
     let mut was_listed: Option<bool> = None;
     // Every present of 8 ms or more, read on /api/status (#22). Kept across re-acquires;
@@ -683,6 +687,7 @@ pub fn run(job: Job) -> Result<()> {
                         } else {
                             "open"
                         };
+                        looks.forget();
                         match reader.open(h) {
                             Ok(()) => {
                                 info!(
@@ -710,6 +715,7 @@ pub fn run(job: Job) -> Result<()> {
                     }
                     SenderAction::Refresh => {
                         reader.refresh();
+                        looks.forget();
                         info!(
                             handle = format_args!("0x{:x}", reader.open_handle().unwrap_or(0)),
                             "sender refreshed after no new picture (texture kept, #34)"
@@ -764,6 +770,15 @@ pub fn run(job: Job) -> Result<()> {
                     Ok(Probe::New) => {
                         if let Some(us) = arrived_off_us {
                             arrivals.push(us);
+                            // Never waits: a reader of the page costs at most one entry.
+                            if job.lead {
+                                let at = crate::qpc::at(reader.sampled());
+                                if let Some(a) = looks.new_picture(at, qpc_hz, guard_us) {
+                                    if let Ok(mut log) = job.arrivals.try_lock() {
+                                        log.push(sender_name, a);
+                                    }
+                                }
+                            }
                         }
                         let at = now_ms();
                         watch.picture(at);
@@ -780,6 +795,9 @@ pub fn run(job: Job) -> Result<()> {
                         break;
                     }
                     Ok(Probe::Same) => {
+                        if job.lead {
+                            looks.same(crate::qpc::at(reader.sampled()));
+                        }
                         std::thread::sleep(std::time::Duration::from_micros(PROBE_SLEEP_US))
                     }
                     Ok(Probe::LockTimeout) => lock_timeouts += 1,

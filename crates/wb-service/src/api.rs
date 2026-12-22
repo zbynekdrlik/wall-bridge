@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
+use wb_core::arrivals::{Arrival, ArrivalLog};
 use wb_core::numbers::Request;
 use wb_core::preset::{Preset, PresetFile};
 use wb_core::preset_save::{ACTIVE_CHANGED, STALE};
@@ -29,6 +30,9 @@ use wb_core::text_cache::TextCache;
 use wb_core::window_log::{WindowLog, WindowRecord};
 
 pub type Shared = Arc<RwLock<Status>>;
+/// When the lead output's last new pictures came, served on `/api/arrivals` (#33).
+pub type SharedArrivals = Arc<Mutex<ArrivalLog>>;
+
 /// The engine's last reporting windows, served on `/api/windows` (#36).
 pub type SharedWindows = Arc<RwLock<WindowLog>>;
 
@@ -53,6 +57,7 @@ struct Ui;
 struct ApiState {
     status: Shared,
     windows: SharedWindows,
+    arrivals: SharedArrivals,
     presets: Arc<PresetStore>,
     inventory: Arc<InventorySource>,
     numbers: Arc<Numbers>,
@@ -70,6 +75,7 @@ struct ApiState {
 pub fn router(
     status: Shared,
     windows: SharedWindows,
+    arrivals: SharedArrivals,
     presets: Arc<PresetStore>,
     inventory: Arc<InventorySource>,
     numbers: Arc<Numbers>,
@@ -79,6 +85,7 @@ pub fn router(
         .route("/api/status", get(status_json))
         .route("/api/ws", get(status_ws))
         .route("/api/windows", get(windows_json))
+        .route("/api/arrivals", get(arrivals_json))
         .route("/api/presets", get(presets_json).put(save_presets))
         .route("/api/presets/activate", post(activate_preset))
         .route("/api/inventory", get(inventory_json))
@@ -89,6 +96,7 @@ pub fn router(
         .with_state(ApiState {
             status,
             windows,
+            arrivals,
             presets,
             inventory,
             numbers,
@@ -140,6 +148,33 @@ async fn windows_json(
         [(header::CACHE_CONTROL, "no-store")],
         Json(WindowsBody { windows }),
     )
+}
+
+#[derive(serde::Serialize)]
+struct ArrivalsBody {
+    sender: String,
+    /// Ticks of `QueryPerformanceCounter` per second.
+    qpc_hz: i64,
+    /// The counter now, so a reader can tell how old the last picture is.
+    qpc_now: i64,
+    arrivals: Vec<Arrival>,
+}
+
+/// When the lead output's last new pictures came, oldest first, in the PC's own counter: for a
+/// sender on this PC that follows Arena's frames.
+async fn arrivals_json(State(s): State<ApiState>) -> impl IntoResponse {
+    let log = s
+        .arrivals
+        .lock()
+        .expect("arrival log lock poisoned")
+        .clone();
+    let body = ArrivalsBody {
+        sender: log.sender().to_string(),
+        qpc_hz: crate::qpc::hz(),
+        qpc_now: crate::qpc::now(),
+        arrivals: log.arrivals(),
+    };
+    ([(header::CACHE_CONTROL, "no-store")], Json(body))
 }
 
 /// Header a change of the presets must carry; see [`STOP_HEADER`] for why it keeps other web

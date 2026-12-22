@@ -2,7 +2,7 @@
 //! preset, and the way back when that one does not come up. `wb_core::switcher` decides, this
 //! module starts and stops.
 
-use crate::api::{Shared, SharedWindows};
+use crate::api::{Shared, SharedArrivals, SharedWindows};
 use crate::engine::{self, Halt, Job};
 use crate::numbers::Numbers;
 use crate::presets::{PresetStore, SaveError, SwitchRequest};
@@ -33,6 +33,7 @@ pub struct Engine {
     pub cfg: Config,
     pub status: Shared,
     pub windows: SharedWindows,
+    pub arrivals: SharedArrivals,
     pub reacquire: Arc<AtomicBool>,
     pub stop: Arc<AtomicBool>,
     pub keep: KeepSurround,
@@ -40,6 +41,9 @@ pub struct Engine {
     pub numbers: Arc<Numbers>,
     pub requests: Receiver<SwitchRequest>,
 }
+
+/// Reads of the displays before a failure counts as "none there" when a preset is given up.
+const TARGET_READS: u32 = 10;
 
 fn targets() -> Vec<String> {
     wb_scanout::list_targets().unwrap_or_else(|e| {
@@ -131,13 +135,14 @@ impl Engine {
                     let running = sw.running().clone();
                     error!(preset = %running.name, %why, "preset did not come up and the previous one cannot, waiting for its displays");
                     self.tell(Some(still_dark(&running.name, &why)));
-                    self.presets.hold(false);
                     if let Some(r) = waiting.take() {
+                        // Read before others may save again.
                         let mut saved = self.presets.get().presets.into_iter();
                         let before = saved.find(|p| p.name == r.preset.name);
                         late = Some((r.preset, before));
                         let _ = r.reply.send(Err(why));
                     }
+                    self.presets.hold(false);
                     let Some(w) = self.replace(workers, &running, false, started)? else {
                         return Ok(());
                     };
@@ -248,6 +253,14 @@ impl Engine {
         while !self.set_keep(false) && !self.stop.load(Ordering::SeqCst) {
             std::thread::sleep(TICK);
         }
+        // One failed read would look like displays that are gone.
+        for _ in 0..TARGET_READS {
+            match wb_scanout::list_targets() {
+                Ok(t) => return t,
+                Err(e) => warn!(err = ?e, "list display targets failed, reading again"),
+            }
+            std::thread::sleep(TICK);
+        }
         targets()
     }
 
@@ -323,6 +336,7 @@ impl Engine {
                 lead: index == plan.lead(),
                 status: self.status.clone(),
                 windows: self.windows.clone(),
+                arrivals: self.arrivals.clone(),
                 reacquire: self.reacquire.clone(),
                 numbers: self.numbers.clone(),
                 halt: workers.halt.clone(),

@@ -58,6 +58,7 @@ async fn get_windows(path: &str) -> (StatusCode, String, String) {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows_filled(),
+        Arc::default(),
         presets(),
         inventory(),
         Arc::default(),
@@ -156,6 +157,7 @@ async fn get(path: &str) -> (StatusCode, String) {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        Arc::default(),
         presets(),
         inventory(),
         Arc::default(),
@@ -185,6 +187,7 @@ async fn get_typed(path: &str) -> (StatusCode, String, Vec<u8>) {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        Arc::default(),
         presets(),
         inventory(),
         Arc::default(),
@@ -252,6 +255,7 @@ async fn ws_pushes_the_status() {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        Arc::default(),
         presets(),
         inventory(),
         Arc::default(),
@@ -298,6 +302,7 @@ async fn stop_with(peer: &str, header: bool) -> (StatusCode, bool) {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        Arc::default(),
         presets(),
         inventory(),
         Arc::default(),
@@ -360,6 +365,7 @@ async fn only_hashed_assets_are_cached_forever() {
         let app = router(
             Arc::new(RwLock::new(status())),
             windows(),
+            Arc::default(),
             presets(),
             inventory(),
             Arc::default(),
@@ -382,6 +388,7 @@ async fn ws_connections_are_capped() {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        Arc::default(),
         presets(),
         inventory(),
         Arc::default(),
@@ -422,6 +429,7 @@ async fn ws_answers_a_client_close() {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        Arc::default(),
         presets(),
         inventory(),
         Arc::default(),
@@ -502,6 +510,7 @@ async fn send(
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        Arc::default(),
         store.clone(),
         inventory(),
         Arc::default(),
@@ -556,6 +565,7 @@ async fn presets_are_saved_over_the_api_and_read_back() {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        Arc::default(),
         store.clone(),
         inventory(),
         Arc::default(),
@@ -645,6 +655,7 @@ async fn an_open_page_never_reads_the_card_and_a_new_display_reads_it_once() {
     let app = router(
         Arc::new(RwLock::new(st)),
         windows(),
+        Arc::default(),
         presets(),
         src.clone(),
         Arc::default(),
@@ -741,6 +752,7 @@ async fn the_inventory_lists_what_is_there() {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        Arc::default(),
         presets(),
         inventory(),
         Arc::default(),
@@ -849,6 +861,7 @@ async fn the_running_outputs_are_asked_to_show_the_numbers_of_their_cards() {
         let app = router(
             st.clone(),
             windows(),
+            Arc::default(),
             presets(),
             inventory(),
             numbers.clone(),
@@ -888,4 +901,69 @@ async fn the_running_outputs_are_asked_to_show_the_numbers_of_their_cards() {
     assert_eq!(numbers.newer(&mut seen, "LED1").map(|n| n.0), Some(2));
     assert_eq!(numbers.newer(&mut 0, "LED2").map(|n| n.0), Some(1));
     assert_eq!(numbers.newer(&mut 0, "LED3"), None);
+}
+
+#[tokio::test]
+async fn api_arrivals_gives_the_pictures_in_the_pcs_counter() {
+    let mut log = wb_core::arrivals::ArrivalLog::default();
+    let now = wb_service::qpc::now();
+    for (qpc, late_max_us, exact) in [(now - 2, 900, true), (now - 1, 4_000, false)] {
+        let a = wb_core::arrivals::Arrival {
+            qpc,
+            late_max_us,
+            exact,
+        };
+        log.push("Arena", a);
+    }
+    let app = router(
+        Arc::new(RwLock::new(status())),
+        windows(),
+        Arc::new(std::sync::Mutex::new(log)),
+        presets(),
+        inventory(),
+        Arc::default(),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let req = Request::get("/api/arrivals").body(Body::empty()).unwrap();
+    let res = app.oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["sender"], "Arena");
+    assert_eq!(v["qpc_hz"], wb_service::qpc::hz());
+    assert!(v["qpc_now"].as_i64().unwrap() >= now);
+    assert_eq!(
+        v["arrivals"],
+        serde_json::json!([
+            {"qpc": now - 2, "late_max_us": 900, "exact": true},
+            {"qpc": now - 1, "late_max_us": 4_000, "exact": false}
+        ])
+    );
+}
+
+/// A display that restarts just while the user has the displays read is found afterwards.
+#[test]
+fn a_display_missed_by_the_button_is_read_when_it_is_back() {
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let r = reads.clone();
+    let src = InventorySource::new(
+        Config::default(),
+        move |_| match r.fetch_add(1, Ordering::SeqCst) {
+            1 => Some(vec![led("LED1")]),
+            _ => Some(vec![led("LED1"), led("LED2")]),
+        },
+        Vec::new,
+    );
+    let two = ["LED1", "LED2"].map(|i| format!("{i} usage=2 connected=true"));
+    for _ in 0..3 {
+        src.look(&two);
+    }
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    std::thread::sleep(wb_service::inventory::KEEP + Duration::from_millis(50));
+    assert_eq!(src.read_again(&[]).displays.len(), 1);
+    for _ in 0..3 {
+        src.look(&two);
+    }
+    assert_eq!(src.get().displays.len(), 2);
+    assert_eq!(reads.load(Ordering::SeqCst), 3);
 }

@@ -96,6 +96,8 @@ pub struct Reader {
     epoch: std::time::Instant,
     /// What the last `poll` spent its time on (#38).
     steps: PollSteps,
+    /// When the texture was last sampled (its copy queued).
+    sampled: std::time::Instant,
 }
 
 impl Reader {
@@ -129,6 +131,7 @@ impl Reader {
             bypassed: 0,
             epoch: std::time::Instant::now(),
             steps: PollSteps::default(),
+            sampled: std::time::Instant::now(),
         })
     }
 
@@ -246,6 +249,12 @@ impl Reader {
         self.steps
     }
 
+    /// The instant whose picture the last `Same` or `New` of `poll` describes: it can lie before
+    /// that call, even before the last vblank, when the GPU answered late.
+    pub fn sampled(&self) -> std::time::Instant {
+        self.sampled
+    }
+
     fn poll_steps(
         &mut self,
         ctx: &ID3D11DeviceContext,
@@ -295,6 +304,7 @@ impl Reader {
                 return Ok(Probe::LockTimeout);
             };
             let t = Instant::now();
+            self.sampled = t;
             for (k, (x, y)) in spout_wire::sample_boxes_in(region).into_iter().enumerate() {
                 let b = D3D11_BOX {
                     left: x,
