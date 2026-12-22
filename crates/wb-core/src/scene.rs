@@ -58,8 +58,7 @@ pub struct Seen {
 fn is_crash_code(code: u32) -> bool {
     /// Ctrl+C, or the console was closed.
     const CONTROL_C_EXIT: u32 = 0xC000_013A;
-    let _ = (code, CONTROL_C_EXIT);
-    false
+    code >= 0xC000_0000 && code != CONTROL_C_EXIT
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
