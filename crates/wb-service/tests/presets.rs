@@ -235,3 +235,16 @@ fn a_preset_that_comes_up_late_does_not_overwrite_its_newer_form() {
         assert_eq!(d.open().get().active, "SNV");
     }
 }
+
+#[test]
+fn a_preset_saved_in_the_form_that_came_up_late_becomes_the_active_one() {
+    let d = Dir::new("late-same");
+    let s = d.open();
+    let list = s.save(&s.get().presets, with_event(&s)).unwrap().presets;
+    // Tried in an edited form; while its displays were awaited the user saved that form.
+    let mut tried = list.clone();
+    tried[1].surround = true;
+    s.save(&list, tried.clone()).unwrap();
+    let f = s.confirm_late(&tried[1], Some(&list[1])).unwrap();
+    assert_eq!((f.active.as_str(), &f.presets), ("Akcia", &tried));
+}

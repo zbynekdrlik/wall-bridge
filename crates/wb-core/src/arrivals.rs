@@ -16,6 +16,33 @@ pub struct Arrival {
     pub exact: bool,
 }
 
+/// Tells the instant of each new picture from the instants at which the sender's texture was
+/// sampled (in ticks).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Looks {
+    last: Option<i64>,
+}
+
+impl Looks {
+    /// The texture was sampled at `at` and held the same picture as before.
+    pub fn same(&mut self, at: i64) {
+        self.last = Some(at);
+    }
+
+    /// The sample of `at` holds another picture.
+    pub fn new_picture(&mut self, at: i64, _hz: i64) -> Option<Arrival> {
+        Some(Arrival {
+            qpc: at,
+            exact: self.last.is_some(),
+        })
+    }
+
+    /// The next sample has nothing to be compared with (the texture was opened or refreshed).
+    pub fn forget(&mut self) {
+        self.last = None;
+    }
+}
+
 /// The newest [`KEPT`] arrivals of one sender, oldest first.
 #[derive(Debug, Clone, Default)]
 pub struct ArrivalLog {

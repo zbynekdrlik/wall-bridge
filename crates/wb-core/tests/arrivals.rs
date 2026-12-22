@@ -1,6 +1,6 @@
 //! The instants of Arena's last pictures (#33).
 
-use wb_core::arrivals::{Arrival, ArrivalLog, KEPT};
+use wb_core::arrivals::{Arrival, ArrivalLog, Looks, KEPT};
 
 fn at(qpc: i64) -> Arrival {
     Arrival { qpc, exact: true }
@@ -27,4 +27,32 @@ fn another_sender_starts_anew() {
     l.push("Arena", at(1));
     l.push("Other", at(2));
     assert_eq!((l.sender(), l.arrivals()), ("Other", vec![at(2)]));
+}
+
+/// Ticks per second: one tick is a µs.
+const HZ: i64 = 1_000_000;
+
+#[test]
+fn a_picture_is_exact_only_right_after_a_look_at_the_old_one() {
+    let mut l = Looks::default();
+    l.same(10_000);
+    let a = l.new_picture(12_000, HZ).unwrap();
+    assert_eq!((a.qpc, a.exact), (12_000, true));
+    // One tick more than the longest polling step: a pause before the vblank, or waits for the
+    // sender's lock, lie between the two looks.
+    l.same(20_000);
+    assert!(!l.new_picture(22_001, HZ).unwrap().exact);
+    // The look that found a picture is a look at the old one for the next.
+    assert!(l.new_picture(23_000, HZ).unwrap().exact);
+    assert!(!l.new_picture(40_000, HZ).unwrap().exact);
+}
+
+#[test]
+fn the_first_look_at_a_texture_is_no_new_picture() {
+    let mut l = Looks::default();
+    assert_eq!(l.new_picture(1_000, HZ), None);
+    assert!(l.new_picture(2_000, HZ).unwrap().exact);
+    // Opened again while the picture stands still.
+    l.forget();
+    assert_eq!(l.new_picture(3_000, HZ), None);
 }

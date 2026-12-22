@@ -932,3 +932,30 @@ async fn api_arrivals_gives_the_pictures_in_the_pcs_counter() {
         serde_json::json!([{"qpc": now - 2, "exact": true}, {"qpc": now - 1, "exact": false}])
     );
 }
+
+/// A display that restarts just while the user has the displays read is found afterwards.
+#[test]
+fn a_display_missed_by_the_button_is_read_when_it_is_back() {
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let r = reads.clone();
+    let src = InventorySource::new(
+        Config::default(),
+        move |_| match r.fetch_add(1, Ordering::SeqCst) {
+            1 => Some(vec![led("LED1")]),
+            _ => Some(vec![led("LED1"), led("LED2")]),
+        },
+        Vec::new,
+    );
+    let two = ["LED1", "LED2"].map(|i| format!("{i} usage=2 connected=true"));
+    for _ in 0..3 {
+        src.look(&two);
+    }
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    std::thread::sleep(wb_service::inventory::KEEP + Duration::from_millis(50));
+    assert_eq!(src.read_again(&[]).displays.len(), 1);
+    for _ in 0..3 {
+        src.look(&two);
+    }
+    assert_eq!(src.get().displays.len(), 2);
+    assert_eq!(reads.load(Ordering::SeqCst), 3);
+}
