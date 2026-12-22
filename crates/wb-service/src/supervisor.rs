@@ -4,6 +4,7 @@
 
 use crate::api::{Shared, SharedWindows};
 use crate::engine::{self, Halt, Job};
+use crate::numbers::Numbers;
 use crate::presets::{PresetStore, SwitchRequest};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -35,6 +36,7 @@ pub struct Engine {
     pub stop: Arc<AtomicBool>,
     pub keep: KeepSurround,
     pub presets: Arc<PresetStore>,
+    pub numbers: Arc<Numbers>,
     pub requests: Receiver<SwitchRequest>,
 }
 
@@ -262,6 +264,7 @@ impl Engine {
                 status: self.status.clone(),
                 windows: self.windows.clone(),
                 reacquire: self.reacquire.clone(),
+                numbers: self.numbers.clone(),
                 halt: workers.halt.clone(),
                 started,
             };

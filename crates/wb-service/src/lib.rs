@@ -6,6 +6,7 @@ pub mod atomic;
 pub mod crash_keep;
 pub mod inventory;
 pub mod logging;
+pub mod numbers;
 pub mod presets;
 pub mod scene;
 

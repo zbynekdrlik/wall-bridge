@@ -4,6 +4,7 @@
 use gloo_net::http::{Request, Response};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use wb_core::numbers::SHOW_MS;
 use wb_core::preset::{Mode, Preset, PresetFile, Source};
 use wb_core::preset_edit::{error_text, rate_text, Draft, Inventory, SenderInfo, Side};
 
@@ -29,15 +30,20 @@ async fn read<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
 }
 
 async fn body<T: serde::de::DeserializeOwned>(r: Response) -> Result<T, String> {
+    accepted(r).await?.json().await.map_err(|e| e.to_string())
+}
+
+/// The answer, or in words why the engine refused.
+async fn accepted(r: Response) -> Result<Response, String> {
     if !r.ok() {
         let text = r.text().await.unwrap_or_default();
-        // 409 is the engine's own sentence: why the preset is not on the outputs.
+        // 409 is the engine's own sentence: why it did not do it.
         return Err(match r.status() {
             409 => text,
             code => format!("{code} {text}"),
         });
     }
-    r.json().await.map_err(|e| e.to_string())
+    Ok(r)
 }
 
 /// The list of presets with the draft in its place.
@@ -176,6 +182,29 @@ impl Page {
         });
     }
 
+    /// Every running output shows the number of its card; the engine ends it by itself.
+    fn show_numbers(self) {
+        let cards: Vec<String> = self.draft.with_untracked(|d| {
+            let outputs = d.iter().flat_map(|d| &d.outputs);
+            outputs.map(|o| o.monitor.clone()).collect()
+        });
+        spawn_local(async move {
+            let asked = Request::post("/api/outputs/numbers")
+                .header(EDIT_HEADER, "1")
+                .json(&serde_json::json!({ "monitors": cards }));
+            match send(asked).await {
+                Ok(_) => self.say(
+                    true,
+                    format!(
+                        "Čísla sa na {} sekúnd ukážu na zapnutých výstupoch.",
+                        SHOW_MS / 1000
+                    ),
+                ),
+                Err(e) => self.say(false, format!("Čísla sa neukázali: {e}")),
+            }
+        });
+    }
+
     async fn put(&self, presets: Vec<Preset>) -> bool {
         let sent = Request::put("/api/presets")
             .header(EDIT_HEADER, "1")
@@ -213,12 +242,16 @@ impl Page {
 }
 
 async fn call(sent: Result<Request, gloo_net::Error>) -> Result<PresetFile, String> {
+    body(send(sent).await?).await
+}
+
+async fn send(sent: Result<Request, gloo_net::Error>) -> Result<Response, String> {
     let r = sent
         .map_err(|e| e.to_string())?
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    body(r).await
+    accepted(r).await
 }
 
 /// The sender's picture with its slices; `only` draws one of them.
@@ -509,16 +542,19 @@ pub fn Presets() -> impl IntoView {
             <div class="grid" id="senders">{senders}</div>
             <h2>"2. Výstupy karty NVIDIA"</h2>
             <p class="hint">"Ku každému výstupu vyber obraz, rozlíšenie a frekvenciu. V ponuke je len to, čo pripojený displej podporuje."</p>
-            <label class="chk"><input type="checkbox" id="join"
-                prop:checked=move || page.draft.with(|d| d.as_ref().is_some_and(|d| d.surround))
-                disabled=move || page.inv.with(|i| i.surround.is_none())
-                on:change=move |e| {
-                    let on = event_target_checked(&e);
-                    let inv = page.inv.get_untracked();
-                    page.edit(|d| d.set_surround(on, &inv));
-                }/>
-                " Spojiť výstupy do jedného širokého obrazu (Surround)"
-            </label>
+            <div class="row">
+                <button id="ident" on:click=move |_| page.show_numbers()>"Ukázať čísla na výstupoch"</button>
+                <label class="chk"><input type="checkbox" id="join"
+                    prop:checked=move || page.draft.with(|d| d.as_ref().is_some_and(|d| d.surround))
+                    disabled=move || page.inv.with(|i| i.surround.is_none())
+                    on:change=move |e| {
+                        let on = event_target_checked(&e);
+                        let inv = page.inv.get_untracked();
+                        page.edit(|d| d.set_surround(on, &inv));
+                    }/>
+                    " Spojiť výstupy do jedného širokého obrazu (Surround)"
+                </label>
+            </div>
             <div class="grid" id="outputs">{outputs}</div>
             {move || no_outputs().then(|| view! { <p class="warn">"Karta teraz nevidí žiadny displej."</p> })}
             <div class="bar">

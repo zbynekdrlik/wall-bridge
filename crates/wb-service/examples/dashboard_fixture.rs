@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 use wb_core::health::{Reason, State};
 use wb_core::pacing::PacingWindow;
 use wb_core::sender::SenderState;
-use wb_core::status::{DisplayState, Status, TopologyState};
+use wb_core::status::{DisplayState, OutputStatus, Status, TopologyState};
 
 #[tokio::main]
 async fn main() {
@@ -16,17 +16,16 @@ async fn main() {
         Some("failed") => State::Failed(vec![Reason::DisplayNotAcquired]),
         _ => State::Ok,
     };
+    let display = DisplayState {
+        specialized: true,
+        target_acquired: true,
+        width: 7680,
+        height: 1080,
+        hz: 59.978,
+    };
     let status = Status {
         version: env!("CARGO_PKG_VERSION").into(),
-        state,
         uptime_s: 42,
-        display: DisplayState {
-            specialized: true,
-            target_acquired: true,
-            width: 7680,
-            height: 1080,
-            hz: 59.978,
-        },
         topology: TopologyState {
             matches: true,
             last_restore_ms: None,
@@ -51,7 +50,18 @@ async fn main() {
         slow_shows: vec![],
         slow_shows_total: 0,
         preset: Default::default(),
-        outputs: vec![],
+        // The wall of the preset "SNV", the only one that runs here.
+        outputs: vec![OutputStatus {
+            monitor: wb_core::config::Config::default().wall.monitor,
+            lead: true,
+            state: state.clone(),
+            error: None,
+            display: display.clone(),
+            sender: None,
+            pacing: Default::default(),
+        }],
+        state,
+        display,
     };
     let app = wb_service::api::router(
         Arc::new(RwLock::new(status)),
@@ -63,6 +73,7 @@ async fn main() {
             &wb_core::config::Config::default(),
         )),
         Arc::new(wb_service::inventory::InventorySource::new(inventory)),
+        Arc::default(),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))

@@ -177,6 +177,8 @@ fn main() {
         wb_service::inventory::read(&icfg)
     }));
     let api_presets = presets.clone();
+    let numbers = Arc::new(wb_service::numbers::Numbers::default());
+    let api_numbers = numbers.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let api_stop = stop.clone();
     let port = cfg.api.port;
@@ -192,6 +194,7 @@ fn main() {
                         api_windows,
                         api_presets,
                         inventory,
+                        api_numbers,
                         api_stop,
                     )
                     .into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -215,6 +218,7 @@ fn main() {
         stop,
         keep,
         presets,
+        numbers,
         requests,
     };
     match engine.run(boot) {

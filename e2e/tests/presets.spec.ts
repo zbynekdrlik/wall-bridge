@@ -88,3 +88,38 @@ test("a preset with a used name is refused in words and nothing is saved", async
   expect(file.presets).toHaveLength(1);
   expect(seen).toEqual([]);
 });
+
+test("the button shows the numbers of the cards on the running outputs", async ({ page }) => {
+  const seen = watch(page);
+  await page.goto("/");
+  await expect(page.locator("#outputs .output")).toHaveCount(1);
+  const press = async () => {
+    const [answer] = await Promise.all([
+      page.waitForResponse("**/api/outputs/numbers"),
+      page.getByRole("button", { name: "Ukázať čísla na výstupoch" }).click(),
+    ]);
+    return answer;
+  };
+  const answer = await press();
+  expect(answer.status()).toBe(204);
+  expect(answer.request().postDataJSON().monitors).toHaveLength(1);
+  await expect(page.locator("#preset-msg")).toHaveText("Čísla sa na 5 sekúnd ukážu na zapnutých výstupoch.");
+  await expect(page.locator("#preset-msg")).not.toHaveClass(/warn/);
+  expect(seen).toEqual([]);
+
+  // Four separate displays while the joined wall runs: none of them can show its number.
+  await page.getByRole("button", { name: "+ Nový" }).click();
+  await expect(page.locator("#outputs .output")).toHaveCount(4);
+  const refused = await press();
+  expect(refused.status()).toBe(409);
+  expect(refused.request().postDataJSON().monitors).toEqual(
+    [1, 2, 3, 4].map((i) => `LED000${i}_1C_07E8_${i}`),
+  );
+  await expect(page.locator("#preset-msg")).toHaveText(
+    "Čísla sa neukázali: Žiadny z týchto výstupov teraz nie je zapnutý.",
+  );
+  await expect(page.locator("#preset-msg")).toHaveClass(/warn/);
+  // Chromium itself logs the 409; nothing else may be there.
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).toContain("409");
+});

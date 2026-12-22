@@ -12,10 +12,11 @@ use wb_core::health::State;
 use wb_core::pacing::PacingWindow;
 use wb_core::preset_edit::{Inventory, SenderInfo};
 use wb_core::sender::SenderState;
-use wb_core::status::{DisplayState, Status, TopologyState};
+use wb_core::status::{DisplayState, OutputStatus, Status, TopologyState};
 use wb_core::window_log::{WindowLog, WindowRecord, WINDOW_LOG_LEN};
 use wb_service::api::{router, SharedWindows};
 use wb_service::inventory::InventorySource;
+use wb_service::numbers::Numbers;
 use wb_service::presets::PresetStore;
 
 /// An empty window log, as at engine start.
@@ -59,6 +60,7 @@ async fn get_windows(path: &str) -> (StatusCode, String, String) {
         windows_filled(),
         presets(),
         inventory(),
+        Arc::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -156,6 +158,7 @@ async fn get(path: &str) -> (StatusCode, String) {
         windows(),
         presets(),
         inventory(),
+        Arc::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -184,6 +187,7 @@ async fn get_typed(path: &str) -> (StatusCode, String, Vec<u8>) {
         windows(),
         presets(),
         inventory(),
+        Arc::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -250,6 +254,7 @@ async fn ws_pushes_the_status() {
         windows(),
         presets(),
         inventory(),
+        Arc::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -295,6 +300,7 @@ async fn stop_with(peer: &str, header: bool) -> (StatusCode, bool) {
         windows(),
         presets(),
         inventory(),
+        Arc::default(),
         stop.clone(),
     );
     let mut b = Request::post("/api/stop");
@@ -356,6 +362,7 @@ async fn only_hashed_assets_are_cached_forever() {
             windows(),
             presets(),
             inventory(),
+            Arc::default(),
             Arc::new(AtomicBool::new(false)),
         );
         let res = app
@@ -377,6 +384,7 @@ async fn ws_connections_are_capped() {
         windows(),
         presets(),
         inventory(),
+        Arc::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -416,6 +424,7 @@ async fn ws_answers_a_client_close() {
         windows(),
         presets(),
         inventory(),
+        Arc::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -477,6 +486,7 @@ async fn send(
         windows(),
         store.clone(),
         inventory(),
+        Arc::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let mut b = b.header("content-type", "application/json");
@@ -518,6 +528,7 @@ async fn presets_are_saved_over_the_api_and_read_back() {
         windows(),
         store.clone(),
         inventory(),
+        Arc::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -586,6 +597,7 @@ async fn the_inventory_lists_what_is_there() {
         windows(),
         presets(),
         inventory(),
+        Arc::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -660,4 +672,69 @@ async fn an_activation_waits_for_the_engine_and_tells_why_it_was_refused() {
     assert_eq!(post("SNV").await.unwrap().0, StatusCode::CONFLICT);
     assert_eq!(store.get().active, "Akcia");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The page sends the displays in the order of its cards; a worker finds its number once for
+/// each request (#40).
+#[tokio::test]
+async fn the_running_outputs_are_asked_to_show_the_numbers_of_their_cards() {
+    let numbers = Arc::new(Numbers::default());
+    let output = |monitor: &str, target_acquired| OutputStatus {
+        monitor: monitor.into(),
+        lead: false,
+        state: State::Ok,
+        error: None,
+        display: DisplayState {
+            target_acquired,
+            ..status().display
+        },
+        sender: None,
+        pacing: PacingWindow::default(),
+    };
+    let mut st = status();
+    st.outputs = vec![output("LED1", true), output("LED2", false)];
+    let st = Arc::new(RwLock::new(st));
+    let post = |header: bool, body: &str| {
+        let app = router(
+            st.clone(),
+            windows(),
+            presets(),
+            inventory(),
+            numbers.clone(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let mut req =
+            Request::post("/api/outputs/numbers").header("content-type", "application/json");
+        if header {
+            req = req.header("X-WallBridge-Edit", "1");
+        }
+        let mut req = req.body(Body::from(body.to_string())).unwrap();
+        let peer: SocketAddr = "10.77.9.5:50000".parse().unwrap();
+        req.extensions_mut().insert(ConnectInfo(peer));
+        async move {
+            let res = app.oneshot(req).await.unwrap();
+            let code = res.status();
+            let text = res.into_body().collect().await.unwrap().to_bytes();
+            (code, String::from_utf8(text.to_vec()).unwrap())
+        }
+    };
+    let cards = r#"{"monitors":["LED2","LED1"]}"#;
+    let mut seen = 0;
+
+    // Without the header, and for displays that do not run, nothing reaches the outputs.
+    assert_eq!(post(false, cards).await.0, StatusCode::FORBIDDEN);
+    let (code, why) = post(true, r#"{"monitors":["LED2"]}"#).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert_eq!(why, "Žiadny z týchto výstupov teraz nie je zapnutý.");
+    assert_eq!(numbers.newer(&mut seen, "LED2"), None);
+    assert_eq!(seen, 0);
+
+    assert_eq!(post(true, cards).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(numbers.newer(&mut seen, "LED1").map(|n| n.0), Some(2));
+    assert_eq!(numbers.newer(&mut seen, "LED1"), None);
+    // A second press counts again; another worker has its own `seen`.
+    assert_eq!(post(true, cards).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(numbers.newer(&mut seen, "LED1").map(|n| n.0), Some(2));
+    assert_eq!(numbers.newer(&mut 0, "LED2").map(|n| n.0), Some(1));
+    assert_eq!(numbers.newer(&mut 0, "LED3"), None);
 }

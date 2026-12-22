@@ -129,3 +129,17 @@ fn a_picture_of_the_outputs_size_needs_no_pass() {
     assert!(!s.fit(&dev, None));
     assert!(s.input().is_none());
 }
+
+/// The picture of an output's number (#40), made without the context.
+#[test]
+fn a_number_becomes_a_texture_of_the_outputs_size() {
+    use wb_core::numbers::{BACKGROUND, DIGIT};
+    let (dev, ctx) = device();
+    let t = wb_service::numbers::texture(&dev, 1, 70, 90).unwrap();
+    let at = |x, y| pixel(&dev, &ctx, &t, (70, 90), (x, y));
+    assert_eq!(at(0, 0), BACKGROUND);
+    assert_eq!(at(35, 45), DIGIT);
+    assert_eq!(at(25, 25), DIGIT);
+    assert_eq!(at(45, 25), BACKGROUND);
+    assert_eq!(at(69, 89), BACKGROUND);
+}

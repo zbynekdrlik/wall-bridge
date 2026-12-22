@@ -1,9 +1,11 @@
 //! `GET /api/status` (JSON), `GET /api/ws` (the same JSON, pushed every second),
 //! `GET /api/windows?since_ms=` (the last hour of 10 s pacing windows, #36), the dashboard
 //! (the Leptos app from `crates/wb-ui`, embedded at build time, #31), `GET`/`PUT /api/presets`
-//! with `POST /api/presets/activate` and `GET /api/inventory` (the output presets, #40) and `POST /api/stop` (loopback only).
+//! with `POST /api/presets/activate` and `GET /api/inventory` (the output presets, #40), `POST /api/outputs/numbers` (each output shows its
+//! number for a while, #40) and `POST /api/stop` (loopback only).
 
 use crate::inventory::InventorySource;
+use crate::numbers::Numbers;
 use crate::presets::{PresetStore, SaveError};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Query, State};
@@ -18,6 +20,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
+use wb_core::numbers::Request;
 use wb_core::preset::{Preset, PresetFile};
 use wb_core::status::Status;
 use wb_core::text_cache::TextCache;
@@ -50,6 +53,7 @@ struct ApiState {
     windows: SharedWindows,
     presets: Arc<PresetStore>,
     inventory: Arc<InventorySource>,
+    numbers: Arc<Numbers>,
     /// Set by `POST /api/stop`; the engine leaves its loop between probes and exits (#20).
     stop: Arc<AtomicBool>,
     /// The status JSON for the sockets, built at most once per [`WS_PUSH`] for all of them,
@@ -66,6 +70,7 @@ pub fn router(
     windows: SharedWindows,
     presets: Arc<PresetStore>,
     inventory: Arc<InventorySource>,
+    numbers: Arc<Numbers>,
     stop: Arc<AtomicBool>,
 ) -> Router {
     Router::new()
@@ -75,6 +80,7 @@ pub fn router(
         .route("/api/presets", get(presets_json).put(save_presets))
         .route("/api/presets/activate", post(activate_preset))
         .route("/api/inventory", get(inventory_json))
+        .route("/api/outputs/numbers", post(show_numbers))
         .route("/api/stop", post(stop_engine))
         .fallback(ui_file)
         .with_state(ApiState {
@@ -82,6 +88,7 @@ pub fn router(
             windows,
             presets,
             inventory,
+            numbers,
             stop,
             text: Arc::new(Mutex::new(TextCache::new(WS_PUSH.as_millis() as u64))),
             sockets: Arc::new(Semaphore::new(MAX_SOCKETS)),
@@ -189,8 +196,7 @@ async fn change(
     what: &str,
     run: impl Future<Output = Result<PresetFile, SaveError>>,
 ) -> Response {
-    if headers.get(EDIT_HEADER).and_then(|v| v.to_str().ok()) != Some("1") {
-        warn!(%peer, what, "preset change refused: no {EDIT_HEADER} header");
+    if !may_edit(peer, headers, what) {
         return StatusCode::FORBIDDEN.into_response();
     }
     match run.await {
@@ -210,6 +216,54 @@ async fn change(
             (code, format!("{e:?}")).into_response()
         }
     }
+}
+
+fn may_edit(peer: SocketAddr, headers: &HeaderMap, what: &str) -> bool {
+    let ok = headers.get(EDIT_HEADER).and_then(|v| v.to_str().ok()) == Some("1");
+    if !ok {
+        warn!(%peer, what, "preset change refused: no {EDIT_HEADER} header");
+    }
+    ok
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cards {
+    /// The displays in the order of their cards on the page: the first one shows 1.
+    monitors: Vec<String>,
+}
+
+/// Each running output shows the number of its card, then its picture again by itself. 409 with
+/// the reason when none of them runs.
+async fn show_numbers(
+    State(s): State<ApiState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Cards>,
+) -> Response {
+    if !may_edit(peer, &headers, "numbers") {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let now_ms = s.numbers.now_ms();
+    let request = Request {
+        cards: body.monitors,
+        asked_ms: now_ms,
+    };
+    let shown: Vec<usize> = {
+        let st = s.status.read().expect("status lock poisoned");
+        st.outputs
+            .iter()
+            .filter(|o| o.display.target_acquired)
+            .filter_map(|o| request.number_for(&o.monitor, now_ms))
+            .collect()
+    };
+    info!(%peer, cards = ?request.cards, ?shown, "numbers on the outputs asked for");
+    if shown.is_empty() {
+        let why = "Žiadny z týchto výstupov teraz nie je zapnutý.";
+        return (StatusCode::CONFLICT, why).into_response();
+    }
+    s.numbers.ask(request);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn status_ws(

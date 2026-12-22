@@ -8,6 +8,7 @@
 //! - the sender disappears → hold the last picture, status `degraded`.
 
 use crate::api::{Shared, SharedWindows};
+use crate::numbers::{Numbers, OnOutput};
 use crate::scaler::Scaler;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
@@ -15,6 +16,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tracing::{debug, error, info, warn};
 use wb_core::config::Config;
 use wb_core::miss_diag::{join_labels, Miss, ReportTime, SlowPoll, SLOW_POLL_US};
+use wb_core::numbers::Step;
 use wb_core::pacing::{Pacer, Show};
 use wb_core::plan::OutputPlan;
 use wb_core::region_watch::{
@@ -318,6 +320,8 @@ pub struct Job {
     pub windows: SharedWindows,
     /// The keeper re-specialized the wall; drop the target and acquire it again.
     pub reacquire: Arc<AtomicBool>,
+    /// The page wants the outputs to show their numbers (#40).
+    pub numbers: Arc<Numbers>,
     pub halt: Halt,
     /// The engine's start.
     pub started: Instant,
@@ -545,6 +549,11 @@ pub fn run(job: Job) -> Result<()> {
             }
         });
 
+        // The output's number, from a press of the button on the page until the picture is back
+        // (#40). A request that is still young is taken up again after a re-acquire.
+        let mut number: Option<OnOutput> = None;
+        let mut numbers_seen = 0u64;
+
         // 2) Run on the wall's vblanks until the target is lost.
         loop {
             // Between probes: Arena's mutex is not held here.
@@ -589,11 +598,31 @@ pub fn run(job: Job) -> Result<()> {
             }
 
             let on_wall_before = on_wall;
+            let mut present = None;
             if let Show::New(slot) = pacer.on_vblank() {
                 on_wall = Some(slot);
+                present = Some(&slots[slot]);
+            }
+            // `None` but for the seconds after a press of the button: the pacer goes on, only
+            // what is presented changes.
+            if let Some(step) = number.as_mut().map(|n| n.on_vblank(job.numbers.now_ms())) {
+                match step {
+                    Step::Normal => {}
+                    Step::Show => present = number.as_ref().and_then(OnOutput::texture),
+                    Step::Hold => present = None,
+                    Step::Restore => {
+                        // The pacer never hands out the slot on the wall, so it still holds its
+                        // picture. Without one yet slot 0 is black or about to be shown.
+                        present = Some(&slots[on_wall.unwrap_or(0)]);
+                        number = None;
+                    }
+                    Step::Drop => number = None,
+                }
+            }
+            if let Some(picture) = present {
                 let t = Instant::now();
                 let t_ms = now_ms();
-                if let Err(e) = scanout.show(&ctx, &slots[slot]) {
+                if let Err(e) = scanout.show(&ctx, picture) {
                     error!(err = ?e, "scanout show failed, re-acquiring the display");
                     break;
                 }
@@ -627,6 +656,12 @@ pub fn run(job: Job) -> Result<()> {
                 if let Err(e) = unsafe { device.GetDeviceRemovedReason() } {
                     error!(err = ?e, "graphics device lost, starting over with a new one");
                     break;
+                }
+                if let Some((n, asked_ms)) =
+                    job.numbers.newer(&mut numbers_seen, &job.output.monitor)
+                {
+                    let size = (scanout.width, scanout.height);
+                    number = Some(OnOutput::start(number.take(), &device, n, size, asked_ms));
                 }
                 let seen = if black { None } else { reader.seen() };
                 let listed_now = seen.map(|s| s.listed);
