@@ -287,6 +287,38 @@ fn target_modes(
     Ok(out)
 }
 
+fn mode_text(m: Mode) -> String {
+    format!("{} × {}, {}", m.width, m.height, rate_text(m.hz_milli))
+}
+
+/// Which of the wanted (display, mode) pairs the connected displays do not offer, in words. A
+/// display that is not there is left out. Takes about 1 s for a display.
+pub fn modes_not_offered(want: &[(&str, Mode)]) -> windows::core::Result<Vec<String>> {
+    if want.is_empty() {
+        return Ok(vec![]);
+    }
+    let m = DisplayManager::Create(DisplayManagerOptions::None)?;
+    let state = mode_query(&m)?;
+    let mut out = vec![];
+    for (monitor, mode) in want {
+        for t in connected(&m, |id| id.contains(monitor))?.iter().take(1) {
+            let offered: Vec<Mode> = target_modes(&state, t)?
+                .into_iter()
+                .map(|(width, height, hz_milli)| Mode {
+                    width,
+                    height,
+                    hz_milli,
+                })
+                .collect();
+            if pick_mode(&offered, *mode).is_none() {
+                let mode = mode_text(*mode);
+                out.push(format!("Displej {monitor} neponúka {mode}."));
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn step<T>(name: &str, r: windows::core::Result<T>) -> windows::core::Result<T> {
     r.map_err(|e| windows::core::Error::new(e.code(), format!("{name}: {}", e.message())))
 }
@@ -348,10 +380,9 @@ fn exact_mode(path: &DisplayPath, want: Mode) -> windows::core::Result<(DisplayM
     let offered: Vec<Mode> = modes.iter().map(|(_, m)| *m).collect();
     let i = pick_mode(&offered, want).ok_or_else(|| {
         // Shown on the page as the reason a preset did not come up.
-        let rate = rate_text(want.hz_milli);
         windows::core::Error::new(
             NO_SUCH_MODE,
-            format!("displej neponúka {} × {}, {rate}", want.width, want.height),
+            format!("displej neponúka {}", mode_text(want)),
         )
     })?;
     let (info, m) = modes.swap_remove(i);

@@ -14,7 +14,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tracing::{error, info, info_span, warn};
 use wb_core::config::Config;
-use wb_core::plan::{plan, Plan};
+use wb_core::plan::{plan, OutputPlan, Plan};
 use wb_core::preset::{Preset, PresetFile};
 use wb_core::status::{same_make, wall_target_present};
 use wb_core::switcher::{not_on, Action, Answer, OutputFact, Switcher};
@@ -50,6 +50,31 @@ fn targets() -> Vec<String> {
         warn!(err = ?e, "list display targets failed");
         Vec::new()
     })
+}
+
+/// Refuses `next` while the outputs still run when a display that is there does not offer the
+/// wanted mode. What `now` runs is not asked again; the panels of a joined wall are not there
+/// yet, so their worker finds out.
+fn modes_offered(now: &Plan, next: Plan) -> Result<Plan, String> {
+    let runs = |o: &OutputPlan| {
+        let same = |r: &OutputPlan| r.monitor == o.monitor && r.mode == o.mode;
+        now.outputs.iter().any(same)
+    };
+    let want: Vec<_> = next
+        .outputs
+        .iter()
+        .filter(|o| !runs(o))
+        .filter_map(|o| Some((o.monitor.as_str(), o.mode?)))
+        .collect();
+    match wb_scanout::modes_not_offered(&want) {
+        Ok(faults) if !faults.is_empty() => Err(faults.join(" ")),
+        Ok(_) => Ok(next),
+        Err(e) => {
+            // The worker asks again when it opens the display.
+            warn!(err = ?e, "modes of the wanted displays not readable");
+            Ok(next)
+        }
+    }
 }
 
 struct Workers {
@@ -153,7 +178,11 @@ impl Engine {
             let name = request.preset.name.clone();
             let targets = targets();
             let before = sw.running().name.clone();
-            match sw.request(plan(&request.preset, &self.cfg), &targets) {
+            let mut want = plan(&request.preset, &self.cfg);
+            if !sw.on_trial() {
+                want = want.and_then(|p| modes_offered(sw.running(), p));
+            }
+            match sw.request(want, &targets) {
                 Answer::Refuse(why) => {
                     warn!(preset = %name, %why, ?targets, "preset refused, the outputs stay");
                     self.tell(Some(not_on(&name, &before, &why)));

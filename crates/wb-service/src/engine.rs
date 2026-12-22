@@ -472,7 +472,12 @@ pub fn run(job: Job) -> Result<()> {
                 }
                 // The keeper has just joined the wall: it is there now.
                 sleep_until(wait, || {
-                    halt.now() || job.reacquire[job.index].swap(false, Ordering::SeqCst)
+                    let joined = job.reacquire[job.index].swap(false, Ordering::SeqCst);
+                    if joined {
+                        // Windows may still need a moment (22.12.2026: 1.4 s after it, not yet).
+                        attempt = 0;
+                    }
+                    joined || halt.now()
                 });
                 continue;
             }
@@ -1020,7 +1025,7 @@ fn sleep_unless_stopped(halt: &Halt, secs: u64) {
     sleep_until(secs, || halt.now());
 }
 
-fn sleep_until(secs: u64, woken: impl Fn() -> bool) {
+fn sleep_until(secs: u64, mut woken: impl FnMut() -> bool) {
     let end = Instant::now() + std::time::Duration::from_secs(secs);
     while Instant::now() < end && !woken() {
         std::thread::sleep(std::time::Duration::from_millis(100));
