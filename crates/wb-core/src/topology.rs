@@ -282,7 +282,7 @@ pub fn decide(
 /// next read lists them, and one that finds them all separate is enough to join them.
 pub fn list_panels(h: &mut KeeperHistory, now_ms: u64) -> KeeperAction {
     let action = change(&[Step::Desktop], h, now_ms);
-    h.mismatches = CONFIRM_READS - 1;
+    h.mismatches = CONFIRM_READS;
     action
 }
 
