@@ -1,7 +1,5 @@
 //! What the preset page saves, and when the edited preset was changed by someone else (#40).
 
-use crate::preset::Preset;
-
 /// The list was saved from another browser since the page read it.
 pub const STALE: &str = "Presety medzitým zmenil niekto iný. Načítali sa znova, tvoja úprava \
                          ostala. Skontroluj ju a ulož ešte raz.";

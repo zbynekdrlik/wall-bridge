@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 use tracing::{error, info, info_span, warn};
 use wb_core::config::Config;
 use wb_core::plan::{plan, Plan};
-use wb_core::switcher::{not_on, Action, Answer, OutputFact, Switcher};
+use wb_core::preset::Preset;
+use wb_core::switcher::{not_on, still_dark, Action, Answer, OutputFact, Switcher};
 
 /// How soon a stop, an ended worker or a request of the page is noticed.
 const TICK: Duration = Duration::from_millis(20);
@@ -38,6 +39,13 @@ pub struct Engine {
     pub presets: Arc<PresetStore>,
     pub numbers: Arc<Numbers>,
     pub requests: Receiver<SwitchRequest>,
+}
+
+fn targets() -> Vec<String> {
+    wb_scanout::list_targets().unwrap_or_else(|e| {
+        warn!(err = ?e, "list display targets failed");
+        Vec::new()
+    })
 }
 
 struct Workers {
@@ -76,6 +84,8 @@ impl Engine {
         let mut sw = Switcher::new(boot);
         let mut workers = self.start(sw.running(), started)?;
         let mut waiting: Option<SwitchRequest> = None;
+        // The preset of `Action::Stay`: its asker has been answered, it may still come up.
+        let mut late: Option<Preset> = None;
         let mut looked = Instant::now();
         loop {
             // Before `stop` is read: a worker that ended because of it is not a fault.
@@ -84,10 +94,10 @@ impl Engine {
                 return self.end(workers);
             }
             let now_ms = started.elapsed().as_millis() as u64;
-            let action = if sw.on_trial() {
+            let action = if sw.watched() {
                 if looked.elapsed() >= TRIAL_LOOK || ended.contains(&true) {
                     looked = Instant::now();
-                    sw.tick(now_ms, &self.facts(&ended))
+                    sw.tick(now_ms, &self.facts(&ended), || self.targets_at_rest())
                 } else {
                     Action::None
                 }
@@ -96,16 +106,39 @@ impl Engine {
                     ended,
                     ..Default::default()
                 };
-                sw.tick(now_ms, &ended.into_iter().map(fact).collect::<Vec<_>>())
+                sw.tick(
+                    now_ms,
+                    &ended.into_iter().map(fact).collect::<Vec<_>>(),
+                    targets,
+                )
             };
             match action {
                 Action::None => {}
                 Action::Confirm => {
                     self.status.write().expect("status lock").preset.switching = false;
                     info!(preset = %sw.running().name, "preset is up");
+                    let late = late.take();
                     if let Some(r) = waiting.take() {
                         self.save(r);
+                    } else if let Some(p) = late {
+                        self.tell(None);
+                        // The page shows a failure as the preset's error.
+                        let _ = self.confirm(&p);
                     }
+                }
+                Action::Stay(why) => {
+                    let running = sw.running().clone();
+                    error!(preset = %running.name, %why, "preset did not come up and the previous one cannot, waiting for its displays");
+                    self.tell(Some(still_dark(&running.name, &why)));
+                    self.presets.hold(false);
+                    if let Some(r) = waiting.take() {
+                        late = Some(r.preset);
+                        let _ = r.reply.send(Err(why));
+                    }
+                    let Some(w) = self.replace(workers, &running, false, started)? else {
+                        return Ok(());
+                    };
+                    workers = w;
                 }
                 Action::RollBack(why) => {
                     let running = sw.running().clone();
@@ -113,6 +146,7 @@ impl Engine {
                     let text = not_on(wanted, &running.name, &why);
                     error!(wanted, running = %running.name, %why, "preset did not come up, going back");
                     self.tell(Some(text));
+                    self.presets.hold(false);
                     if let Some(r) = waiting.take() {
                         let _ = r.reply.send(Err(why));
                     }
@@ -132,15 +166,16 @@ impl Engine {
                 continue;
             };
             let name = request.preset.name.clone();
-            let targets = wb_scanout::list_targets().unwrap_or_else(|e| {
-                warn!(err = ?e, "list display targets failed");
-                Vec::new()
-            });
+            let targets = targets();
             let before = sw.running().name.clone();
             match sw.request(plan(&request.preset, &self.cfg), &targets) {
                 Answer::Refuse(why) => {
                     warn!(preset = %name, %why, ?targets, "preset refused, the outputs stay");
                     self.tell(Some(not_on(&name, &before, &why)));
+                    let _ = request.reply.send(Err(why));
+                }
+                Answer::Busy(why) => {
+                    info!(preset = %name, %why, "preset refused, another switch runs");
                     let _ = request.reply.send(Err(why));
                 }
                 Answer::AlreadyOn => {
@@ -151,6 +186,7 @@ impl Engine {
                 Answer::Switch => {
                     info!(from = %before, to = %name, "switching presets");
                     self.tell(None);
+                    self.presets.hold(true);
                     waiting = Some(request);
                     let next = sw.running().clone();
                     let Some(w) = self.replace(workers, &next, true, started)? else {
@@ -175,20 +211,32 @@ impl Engine {
         self.status.write().expect("status lock").preset.error = error;
     }
 
+    fn save(&self, r: SwitchRequest) {
+        let _ = r.reply.send(self.confirm(&r.preset));
+    }
+
     /// The preset runs: only now is it the active one on disk, so a crash while it was tried
     /// starts the previous one.
-    fn save(&self, r: SwitchRequest) {
-        let saved = self.presets.confirm(&r.preset);
-        let answer = saved.map(|_| ()).map_err(|e| {
-            error!(preset = %r.preset.name, err = ?e, "running preset not saved as the active one");
+    fn confirm(&self, preset: &Preset) -> Result<(), String> {
+        let saved = self.presets.confirm(preset);
+        saved.map(|_| ()).map_err(|e| {
+            error!(preset = %preset.name, err = ?e, "running preset not saved as the active one");
             let text = format!(
                 "Preset „{}“ beží, ale neuložil sa ako zapnutý: po reštarte pobeží predošlý. ({e:?})",
-                r.preset.name
+                preset.name
             );
             self.tell(Some(text.clone()));
             text
-        });
-        let _ = r.reply.send(answer);
+        })
+    }
+
+    /// The displays there now, read when the keeper is not in the middle of a restore, and it
+    /// starts none after it: until [`Engine::replace`] it keeps nothing.
+    fn targets_at_rest(&self) -> Vec<String> {
+        while !self.set_keep(false) && !self.stop.load(Ordering::SeqCst) {
+            std::thread::sleep(TICK);
+        }
+        targets()
     }
 
     fn facts(&self, ended: &[bool]) -> Vec<OutputFact> {

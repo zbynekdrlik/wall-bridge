@@ -34,6 +34,8 @@ pub enum Answer {
     Switch,
     /// The running preset stays.
     Refuse(String),
+    /// Another switch has not ended yet. Only the asker is told: the page shows that one.
+    Busy(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +46,10 @@ pub enum Action {
     /// The new preset did not come up. [`Switcher::running`] is the previous one again: replace
     /// the workers and call [`Switcher::started`].
     RollBack(String),
+    /// The new preset did not come up and the previous one cannot: its displays are joined by
+    /// now. The new one stays, without a deadline: replace its workers. [`Action::Confirm`]
+    /// follows if it comes up.
+    Stay(String),
     /// A worker of a settled preset is gone: leave the process, the task starts it again.
     Quit,
 }
@@ -51,15 +57,19 @@ pub enum Action {
 #[derive(Debug, Clone)]
 struct Trial {
     previous: Plan,
+    previous_waits: bool,
     started_ms: u64,
     limit_ms: u64,
-    up_since_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Switcher {
     running: Plan,
     trial: Option<Trial>,
+    /// `running` never came up after [`Action::Stay`].
+    waits: bool,
+    /// Every output holds its display since then.
+    up_since_ms: Option<u64>,
 }
 
 impl Switcher {
@@ -68,6 +78,8 @@ impl Switcher {
         Switcher {
             running: boot,
             trial: None,
+            waits: false,
+            up_since_ms: None,
         }
     }
 
@@ -76,21 +88,29 @@ impl Switcher {
         &self.running
     }
 
-    /// A new preset is being tried; the supervisor reads the workers' state only then.
+    /// A new preset is being tried.
     pub fn on_trial(&self) -> bool {
         self.trial.is_some()
+    }
+
+    /// The running preset is not confirmed; the supervisor reads the workers' state only then.
+    pub fn watched(&self) -> bool {
+        self.on_trial() || self.waits
     }
 
     /// The page asks for a preset; `targets` are the displays there now.
     pub fn request(&mut self, want: Result<Plan, String>, targets: &[String]) -> Answer {
         if self.on_trial() {
-            return Answer::Refuse("Práve sa zapína iný preset.".into());
+            return Answer::Busy("Práve sa zapína iný preset.".into());
         }
         let want = match want {
             Ok(w) => w,
             Err(why) => return Answer::Refuse(why),
         };
         if want.same_outputs(&self.running) {
+            if self.waits {
+                return Answer::Busy("Tento preset sa už zapína, jeho výstupy čakajú.".into());
+            }
             self.running = want;
             return Answer::AlreadyOn;
         }
@@ -104,10 +124,11 @@ impl Switcher {
         };
         self.trial = Some(Trial {
             previous: std::mem::replace(&mut self.running, want),
+            previous_waits: std::mem::take(&mut self.waits),
             started_ms: 0,
             limit_ms,
-            up_since_ms: None,
         });
+        self.up_since_ms = None;
         Answer::Switch
     }
 
@@ -118,29 +139,47 @@ impl Switcher {
         }
     }
 
-    /// One look at the workers. Outside a trial only `ended` counts.
-    pub fn tick(&mut self, now_ms: u64, outputs: &[OutputFact]) -> Action {
+    /// One look at the workers. Of a confirmed preset only `ended` counts. `targets` reads the
+    /// displays there now; it is asked only when the new preset is given up.
+    pub fn tick(
+        &mut self,
+        now_ms: u64,
+        outputs: &[OutputFact],
+        targets: impl FnOnce() -> Vec<String>,
+    ) -> Action {
         let ended = outputs.iter().any(|o| o.ended);
-        let Some(t) = &mut self.trial else {
-            return if ended { Action::Quit } else { Action::None };
-        };
-        let up = !ended && outputs.iter().all(|o| o.acquired && o.error.is_none());
-        if up {
-            let since = *t.up_since_ms.get_or_insert(now_ms);
+        if ended && self.trial.is_none() {
+            return Action::Quit;
+        }
+        if !self.watched() {
+            return Action::None;
+        }
+        if !ended && outputs.iter().all(|o| o.acquired && o.error.is_none()) {
+            let since = *self.up_since_ms.get_or_insert(now_ms);
             if now_ms.saturating_sub(since) < SETTLE_MS {
                 return Action::None;
             }
             self.trial = None;
+            self.waits = false;
             return Action::Confirm;
         }
-        t.up_since_ms = None;
-        if !ended && now_ms.saturating_sub(t.started_ms) < t.limit_ms {
+        self.up_since_ms = None;
+        let over = |t: &mut Trial| ended || now_ms.saturating_sub(t.started_ms) >= t.limit_ms;
+        let Some(t) = self.trial.take_if(over) else {
             return Action::None;
+        };
+        let why = why(&self.running, outputs);
+        let back = preflight(&self.running, &t.previous, &targets());
+        if let (Err(e), true) = (&back, joins(&t.previous, &self.running)) {
+            self.waits = true;
+            return Action::Stay(format!("{why} Predošlý preset sa vrátiť nedá: {e}"));
         }
-        let previous = t.previous.clone();
-        let failed = std::mem::replace(&mut self.running, previous);
-        self.trial = None;
-        Action::RollBack(why(&failed, outputs))
+        self.running = t.previous;
+        self.waits = t.previous_waits;
+        Action::RollBack(match back {
+            Ok(()) => why,
+            Err(e) => format!("{why} Predošlý preset teraz tiež nesvieti: {e}"),
+        })
     }
 }
 
@@ -170,7 +209,12 @@ fn why(plan: &Plan, outputs: &[OutputFact]) -> String {
 /// Shown on the page after a preset was refused or rolled back.
 pub fn not_on(wanted: &str, running: &str, why: &str) -> String {
     if wanted == running {
-        return format!("Zmenený preset „{wanted}“ sa nezapol, beží jeho predošlá podoba. {why}");
+        return format!("Zmenený preset „{wanted}“ sa nezapol, ostáva jeho predošlá podoba. {why}");
     }
-    format!("Preset „{wanted}“ sa nezapol, beží „{running}“. {why}")
+    format!("Preset „{wanted}“ sa nezapol, zapnutý ostáva „{running}“. {why}")
+}
+
+/// Shown while a preset that did not come up stays on the outputs ([`Action::Stay`]).
+pub fn still_dark(wanted: &str, why: &str) -> String {
+    format!("Preset „{wanted}“ zatiaľ nesvieti, skúša sa ďalej. {why}")
 }
