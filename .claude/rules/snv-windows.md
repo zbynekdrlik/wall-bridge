@@ -20,6 +20,7 @@ paths:
   - The probe uses `D3D11_MAP_FLAG_DO_NOT_WAIT`, and the mutex wait is bounded by the time left.
   - No console logging and no `list_targets` on that path.
   - State shared with the API thread (BELOW_NORMAL, so SongPlayer/OBS at High preempt it while it holds a read lock): take the lock with `try_write` and carry the value to the next window when it is busy (the `/api/windows` log, #36). Build the value before locking: in `lock.write().push(Rec { ms: t.elapsed() })` the lock is taken first.
+- **Reading the displays with their modes disturbs the running wall (#40, 22.12.):** 3 of 4 reads (100-130 ms, `TryReadCurrentStateForModeQuery` and the mode query behind it) cost 1-2 missed refreshes. `list_targets` every 10 s costs none. So never poll `list_displays`: the engine reads at its start, for a newly connected display and on the page's button (`wb_core::display_watch`).
 - **Missed vblanks:** count them from the time between `WaitForVBlank` returns. The MVP's swapchain counter is always 0 in Display.Core mode.
 - **Quitting Arena:** a graceful quit raises "Do you really want to quit? All unsaved progress will be lost" (Quit / Cancel / Save & Quit).
   - Never answer it for the operator. Cancel with Escape on the dialog.
