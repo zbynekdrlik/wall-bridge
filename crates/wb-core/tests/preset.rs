@@ -1,7 +1,9 @@
 //! Output presets (#40): what a saved layout may contain and how it is read.
 
 use wb_core::config::Config;
-use wb_core::preset::{pick_mode, Crop, Mode, Output, Preset, PresetError, PresetFile, Source};
+use wb_core::preset::{
+    pick_mode, Crop, Mode, Output, Preset, PresetError, PresetFile, Source, StoredPresets,
+};
 
 fn mode(width: u32, height: u32, hz_milli: u32) -> Mode {
     Mode {
@@ -232,4 +234,45 @@ fn a_rate_or_size_the_display_does_not_offer_is_not_replaced() {
     assert_eq!(pick_mode(&offered, mode(1280, 720, 60_000)), None);
     assert_eq!(pick_mode(&offered, mode(1920, 1080, 60_500)), Some(0));
     assert_eq!(pick_mode(&offered, mode(1920, 1080, 60_501)), None);
+}
+
+fn written(f: &PresetFile, cfg: &Config) -> String {
+    serde_json::to_string(&f.to_stored(cfg)).unwrap()
+}
+
+fn read(text: &str, cfg: &Config) -> PresetFile {
+    let stored: StoredPresets = serde_json::from_str(text).unwrap();
+    stored.open(cfg)
+}
+
+#[test]
+fn an_unedited_snv_follows_the_config_and_an_edited_one_does_not() {
+    let old = Config::default();
+    let mut new = Config::default();
+    new.sender.name = "Arena - Screen 3".into();
+
+    let mut f = PresetFile::from_config(&old);
+    f.presets.push(event());
+    let back = read(&written(&f, &old), &new);
+    assert_eq!(back.presets[0], PresetFile::from_config(&new).presets[0]);
+    assert_eq!(back.presets[1], event());
+    assert_eq!(back.active, "SNV");
+
+    f.presets[0].outputs[0].source = None;
+    assert_eq!(read(&written(&f, &old), &new), f);
+
+    // The same wall under another name is a preset of its own.
+    let mut copy = PresetFile::from_config(&old);
+    copy.presets[0].name = "Kópia".into();
+    copy.active = "Kópia".into();
+    assert_eq!(read(&written(&copy, &old), &new), copy);
+}
+
+#[test]
+fn a_file_from_before_the_mark_is_read_as_it_is() {
+    let f = file(vec![event()], "Akcia");
+    let text = serde_json::to_string(&f).unwrap();
+    assert_eq!(read(&text, &Config::default()), f);
+    // And without an unedited "SNV" it is still written like that.
+    assert_eq!(written(&f, &Config::default()), text);
 }

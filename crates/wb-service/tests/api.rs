@@ -526,14 +526,26 @@ async fn presets_are_saved_over_the_api_and_read_back() {
     let mut list = store.get().presets;
     list.push(list[0].clone());
     list[1].name = "Akcia".into();
-    let body = serde_json::json!({ "presets": list }).to_string();
+    let base = store.get().presets;
+    let body = serde_json::json!({ "base": base, "presets": list }).to_string();
 
     let (code, _) = put_presets(&store, false, body.clone()).await;
     assert_eq!(code, StatusCode::FORBIDDEN);
     assert_eq!(store.get().presets.len(), 1);
 
-    let (code, text) = put_presets(&store, true, body).await;
+    let (code, text) = put_presets(&store, true, body.clone()).await;
     assert_eq!(code, StatusCode::OK, "{text}");
+    // The same again comes from a list that is no longer there.
+    let (code, text) = put_presets(&store, true, body).await;
+    assert_eq!(code, StatusCode::PRECONDITION_FAILED);
+    assert!(text.contains("zmenil niekto iný"), "{text}");
+    // An edit of the running preset is not saved, only tried.
+    let mut edited = store.get().presets;
+    edited[0].outputs[0].source = None;
+    let body = serde_json::json!({ "base": store.get().presets, "presets": edited }).to_string();
+    let (code, text) = put_presets(&store, true, body).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(text.contains("Uložiť a zapnúť"), "{text}");
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
@@ -566,7 +578,8 @@ async fn presets_are_saved_over_the_api_and_read_back() {
     assert_eq!(store.get().active, "Akcia");
 
     // An invalid list names its fault and changes nothing.
-    let (code, text) = put_presets(&store, true, r#"{"presets":[]}"#.into()).await;
+    let body = serde_json::json!({ "base": store.get().presets, "presets": [] }).to_string();
+    let (code, text) = put_presets(&store, true, body).await;
     assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text.contains("NoActive"), "{text}");
     assert_eq!(store.get().presets.len(), 2);
@@ -578,7 +591,8 @@ async fn a_damaged_presets_file_answers_409() {
     let path = std::env::temp_dir().join(format!("wb-api-damaged-{}.json", std::process::id()));
     std::fs::write(&path, "{").unwrap();
     let store = Arc::new(PresetStore::open(path.clone(), &Config::default()));
-    let body = serde_json::json!({ "presets": store.get().presets }).to_string();
+    let body = serde_json::json!({ "base": store.get().presets, "presets": store.get().presets })
+        .to_string();
     let (code, _) = put_presets(&store, true, body).await;
     assert_eq!(code, StatusCode::CONFLICT);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
@@ -640,7 +654,7 @@ async fn an_activation_waits_for_the_engine_and_tells_why_it_was_refused() {
     let mut list = store.get().presets;
     list.push(list[0].clone());
     list[1].name = "Akcia".into();
-    store.save(list).unwrap();
+    store.save(&store.get().presets, list).unwrap();
     let requests = store.connect_engine();
     let post = |name: &str| {
         let store = store.clone();
@@ -672,7 +686,7 @@ async fn an_activation_waits_for_the_engine_and_tells_why_it_was_refused() {
 
     let answer = post("Akcia");
     let r = next().await;
-    store.activate(&r.preset.name).unwrap();
+    store.confirm(&r.preset).unwrap();
     r.reply.send(Ok(())).unwrap();
     let (code, text) = answer.await.unwrap();
     assert_eq!(code, StatusCode::OK);
