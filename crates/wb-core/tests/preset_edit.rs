@@ -168,7 +168,7 @@ fn a_new_preset_uses_at_most_four_displays_and_shows_the_others() {
 }
 
 #[test]
-fn a_display_on_the_desktop_is_left_out_and_cannot_be_put_in() {
+fn a_display_on_the_desktop_is_left_out_until_it_is_put_in() {
     let mut inv = inventory(3);
     inv.displays[0].on_desktop = true;
     let mut d = Draft::open(&empty(), &inv);
@@ -180,24 +180,24 @@ fn a_display_on_the_desktop_is_left_out_and_cannot_be_put_in() {
     ];
     assert_eq!(cards(&d), want);
     assert!(d.outputs[2].on_desktop);
-    d.set_used(2, true);
-    assert_eq!(cards(&d), want);
     assert_eq!(d.fit_note(&inv), None);
-    // Taken off the desktop it can be used; nothing is used by itself.
-    inv.displays[0].on_desktop = false;
     d.refresh(&inv);
     assert_eq!(cards(&d), want);
+    // The engine takes it off the desktop when the preset is switched on.
     d.set_used(2, true);
     assert!(d.outputs[2].used);
+    inv.displays[0].on_desktop = false;
+    d.refresh(&inv);
+    assert!(d.outputs[2].used && !d.outputs[2].on_desktop);
 
     // A saved preset with a display that got onto the desktop keeps it, and it can go.
     let p = d.preset();
     inv.displays[1].on_desktop = true;
     let mut d = Draft::open(&p, &inv);
     assert!(d.outputs[0].used && d.outputs[0].on_desktop);
-    assert!(d.can_use(0));
     d.set_used(0, false);
-    assert!(!d.can_use(0));
+    assert!(!d.outputs[0].used);
+    assert!(d.can_use(0));
 }
 
 #[test]
@@ -263,17 +263,17 @@ fn a_preset_of_another_venue_moves_to_the_displays_here() {
         let free = d.free_displays(inv);
         free.into_iter().map(|i| i.monitor.clone()).collect()
     };
-    assert_eq!(free(&d, &inv), ["LED0_X", "LED1_X"]);
+    assert_eq!(free(&d, &inv), ["LED0_X", "LED1_X", "LED2_X"]);
     assert_eq!(
         d.fit_note(&inv).unwrap(),
-        "Výstupy bez pripojeného displeja: 4, voľné pripojené displeje: 2. Vyber im displej na \
+        "Výstupy bez pripojeného displeja: 4, voľné pripojené displeje: 3. Vyber im displej na \
          ich kartách. Na všetky displeje nestačia: ostatné výstupy vynechaj, alebo pripoj ďalšie."
     );
 
     d.give(0, "LED0_X", &inv);
     d.give(1, "LED1_X", &inv);
-    // On the desktop, used by another output, not there: nothing changes.
-    for m in ["LED2_X", "LED0_X", "LED9_X"] {
+    // Used by another output, not there: nothing changes.
+    for m in ["LED0_X", "LED9_X"] {
         d.give(2, m, &inv);
     }
     let want = [
@@ -291,9 +291,13 @@ fn a_preset_of_another_venue_moves_to_the_displays_here() {
     assert_eq!(d.outputs[1].mode, Some(small));
     assert_eq!(
         d.fit_note(&inv).unwrap(),
-        "Výstupy bez pripojeného displeja: 2, voľné pripojené displeje: 0. Tieto výstupy \
-         vynechaj, alebo pripoj ďalšie displeje."
+        "Výstupy bez pripojeného displeja: 2, voľné pripojené displeje: 1. Vyber im displej na \
+         ich kartách. Na všetky displeje nestačia: ostatné výstupy vynechaj, alebo pripoj ďalšie."
     );
+    // A display on the desktop is given too, and the card says so.
+    let mut moved = d.clone();
+    moved.give(2, "LED2_X", &inv);
+    assert!(moved.outputs[2].on_desktop && moved.outputs[2].connected);
     d.set_used(2, false);
     d.set_used(3, false);
     assert_eq!(d.fit_note(&inv), None);

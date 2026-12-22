@@ -3,7 +3,7 @@
 use wb_core::plan::{OutputPlan, Plan};
 use wb_core::preset::Source;
 use wb_core::switcher::{
-    not_on, still_dark, Action, Answer, OutputFact, Switcher, COME_UP_MS, JOIN_MS, SETTLE_MS,
+    not_on, Action, Answer, OutputFact, Switcher, COME_UP_MS, JOIN_MS, SETTLE_MS,
 };
 
 fn preset(name: &str, surround: bool, monitors: &[&str]) -> Plan {
@@ -20,6 +20,7 @@ fn preset(name: &str, surround: bool, monitors: &[&str]) -> Plan {
                     crop: None,
                 }),
                 scale: true,
+                take: !surround,
             })
             .collect(),
     }
@@ -31,6 +32,10 @@ fn wall() -> Plan {
 
 fn event() -> Plan {
     preset("Akcia", false, &["LED1", "LED2"])
+}
+
+fn other() -> Plan {
+    preset("Iný", false, &["WALL"])
 }
 
 fn there() -> Vec<String> {
@@ -63,9 +68,9 @@ fn gone() -> OutputFact {
     }
 }
 
-/// The wall runs and "Akcia" was started at 1000 ms.
+/// "Iný" runs and "Akcia" was started at 1000 ms.
 fn trying() -> Switcher {
-    let mut s = Switcher::new(wall());
+    let mut s = Switcher::new(other());
     assert_eq!(s.request(Ok(event()), &there()), Answer::Switch);
     s.started(1_000);
     s
@@ -128,7 +133,7 @@ fn the_previous_preset_returns_when_an_output_stays_dark() {
         Action::RollBack("Výstup 2 (LED2): displej neponúka 1920 × 1080, 50 Hz.".into())
     );
     assert!(!s.on_trial());
-    assert_eq!(s.running(), &wall());
+    assert_eq!(s.running(), &other());
     // It is not tried in turn: it waits for its display as before.
     s.started(40_000);
     assert_eq!(tick(&mut s, 40_000 + 10 * JOIN_MS, &[dark()]), Action::None);
@@ -167,11 +172,11 @@ fn a_worker_that_ends_brings_the_previous_preset_back_at_once() {
                 .into()
         )
     );
-    assert_eq!(s.running(), &wall());
+    assert_eq!(s.running(), &other());
 }
 
 #[test]
-fn joining_the_displays_first_gets_more_time() {
+fn joining_or_parting_the_wall_first_gets_more_time() {
     let mut s = Switcher::new(event());
     // Its display is not there before the keeper joins it.
     assert_eq!(s.request(Ok(wall()), &[]), Answer::Switch);
@@ -182,6 +187,30 @@ fn joining_the_displays_first_gets_more_time() {
         Action::RollBack(_)
     ));
     assert_eq!(s.running(), &event());
+
+    let mut s = Switcher::new(wall());
+    assert_eq!(s.request(Ok(event()), &there()), Answer::Switch);
+    s.started(0);
+    let now = [dark(), dark()];
+    assert_eq!(tick(&mut s, JOIN_MS - 1, &now), Action::None);
+    assert!(matches!(tick(&mut s, JOIN_MS, &now), Action::RollBack(_)));
+    assert_eq!(s.running(), &wall());
+}
+
+#[test]
+fn an_error_that_no_retry_mends_ends_the_trial_at_once() {
+    let mut s = trying();
+    let mut second = dark();
+    second.error = Some("displej neponúka 1280 × 720, 50 Hz".into());
+    assert_eq!(tick(&mut s, 1_100, &[up(), second.clone()]), Action::None);
+    second.hopeless = true;
+    assert_eq!(
+        tick(&mut s, 1_200, &[up(), second.clone()]),
+        Action::RollBack("Výstup 2 (LED2): displej neponúka 1280 × 720, 50 Hz.".into())
+    );
+    assert_eq!(s.running(), &other());
+    // A running preset is not given up: the display may be changed for another one.
+    assert_eq!(tick(&mut s, 1_300, &[second]), Action::None);
 }
 
 #[test]
@@ -203,7 +232,7 @@ fn a_refused_preset_leaves_the_running_one_alone() {
 fn one_switch_at_a_time() {
     let mut s = trying();
     // The page of the first one must not read that its preset was refused.
-    assert!(matches!(s.request(Ok(wall()), &there()), Answer::Busy(_)));
+    assert!(matches!(s.request(Ok(other()), &there()), Answer::Busy(_)));
     assert!(matches!(s.request(Err("zle".into()), &[]), Answer::Busy(_)));
     assert_eq!(s.running(), &event());
     assert!(s.on_trial());
@@ -223,72 +252,10 @@ fn the_same_outputs_under_another_name_are_not_restarted() {
     assert_eq!(s.request(Ok(edited), &there()), Answer::Switch);
 }
 
-/// "Akcia" ran, the wall was wanted and its displays are joined by now.
-fn joined_and_dark() -> Switcher {
-    let mut s = Switcher::new(event());
-    assert_eq!(s.request(Ok(wall()), &there()), Answer::Switch);
-    s.started(0);
-    let joined = || vec!["WALL usage=1 connected=true".to_string()];
-    match s.tick(JOIN_MS, &[dark()], joined) {
-        Action::Stay(why) => {
-            assert!(why.starts_with("Výstup 1 (WALL): displej sa nepodarilo získať."));
-            assert!(why.contains("sa vrátiť nedá: Displej LED1 nie je"), "{why}");
-        }
-        a => panic!("{a:?}"),
-    }
-    s
-}
-
-#[test]
-fn a_joined_wall_that_stays_dark_does_not_go_back_to_displays_that_are_gone() {
-    let mut s = joined_and_dark();
-    assert_eq!(s.running(), &wall());
-    assert!(!s.on_trial());
-    assert!(s.watched());
-    // It has no deadline any more and is confirmed when it comes up at last.
-    let late = 10 * JOIN_MS;
-    assert_eq!(tick(&mut s, late, &[dark()]), Action::None);
-    assert_eq!(tick(&mut s, late, &[up()]), Action::None);
-    assert_eq!(tick(&mut s, late + 1, &[dark()]), Action::None);
-    assert_eq!(tick(&mut s, late + 2, &[up()]), Action::None);
-    assert_eq!(tick(&mut s, late + SETTLE_MS, &[up()]), Action::None);
-    let at = late + 2 + SETTLE_MS;
-    assert_eq!(tick(&mut s, at, &[up()]), Action::Confirm);
-    assert!(!s.watched());
-    assert_eq!(tick(&mut s, at, &[up()]), Action::None);
-}
-
-#[test]
-fn a_dark_wall_is_not_taken_for_a_running_one() {
-    let mut s = joined_and_dark();
-    // Wanted again: it is being tried already, and must not be saved as the active one.
-    let mut again = wall();
-    again.name = "SNV 2".into();
-    assert!(matches!(s.request(Ok(again), &there()), Answer::Busy(_)));
-    // Another preset may take over; when it fails, the wall is still unconfirmed.
-    assert_eq!(s.request(Ok(event()), &there()), Answer::Switch);
-    s.started(0);
-    assert!(matches!(
-        tick(&mut s, COME_UP_MS, &[dark(), up()]),
-        Action::RollBack(_)
-    ));
-    assert_eq!(s.running(), &wall());
-    assert!(s.watched());
-    assert_eq!(tick(&mut s, COME_UP_MS, &[up()]), Action::None);
-    assert_eq!(
-        tick(&mut s, COME_UP_MS + SETTLE_MS, &[up()]),
-        Action::Confirm
-    );
-    // A worker that is gone ends the process.
-    let mut s = joined_and_dark();
-    assert_eq!(tick(&mut s, 2 * JOIN_MS, &[gone()]), Action::Quit);
-}
-
 #[test]
 fn a_previous_preset_without_its_displays_is_named_as_dark() {
     let mut s = Switcher::new(event());
-    let other = preset("Iný", false, &["WALL"]);
-    assert_eq!(s.request(Ok(other), &there()), Answer::Switch);
+    assert_eq!(s.request(Ok(other()), &there()), Answer::Switch);
     s.started(0);
     match s.tick(COME_UP_MS, &[dark()], Vec::new) {
         Action::RollBack(why) => {
@@ -300,7 +267,7 @@ fn a_previous_preset_without_its_displays_is_named_as_dark() {
         a => panic!("{a:?}"),
     }
     assert_eq!(s.running(), &event());
-    assert!(!s.watched());
+    assert!(!s.on_trial());
 }
 
 #[test]
@@ -314,35 +281,4 @@ fn the_page_reads_what_is_on_and_why() {
         not_on("SNV", "SNV", "Dôvod."),
         "Zmenený preset „SNV“ sa nezapol, ostáva jeho predošlá podoba. Dôvod."
     );
-    assert_eq!(
-        still_dark("SNV", "Dôvod."),
-        "Preset „SNV“ zatiaľ nesvieti, skúša sa ďalej. Dôvod."
-    );
-}
-
-/// The wall's TVs were off, so nothing was joined, and one LED restarts at the deadline.
-#[test]
-fn without_a_joined_wall_the_previous_preset_returns_also_with_a_display_missing() {
-    for now in [vec!["LED1 usage=2 connected=true".to_string()], vec![]] {
-        let mut s = Switcher::new(event());
-        assert_eq!(s.request(Ok(wall()), &there()), Answer::Switch);
-        s.started(0);
-        assert!(matches!(
-            s.tick(JOIN_MS, &[dark()], || now),
-            Action::RollBack(_)
-        ));
-        assert_eq!(s.running(), &event());
-    }
-}
-
-#[test]
-fn displays_joined_under_another_name_are_joined_too() {
-    let mut s = Switcher::new(event());
-    assert_eq!(s.request(Ok(wall()), &there()), Answer::Switch);
-    s.started(0);
-    let foreign = || vec!["NVS1234 usage=1 connected=true".to_string()];
-    assert!(matches!(
-        s.tick(JOIN_MS, &[dark()], foreign),
-        Action::Stay(_)
-    ));
 }

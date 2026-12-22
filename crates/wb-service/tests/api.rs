@@ -644,6 +644,7 @@ async fn an_open_page_never_reads_the_card_and_a_new_display_reads_it_once() {
     assert_eq!(count(), 1);
     let mut st = status();
     st.outputs = vec![OutputStatus {
+        hopeless: false,
         monitor: "LED1".into(),
         lead: true,
         state: State::Ok,
@@ -843,6 +844,7 @@ async fn an_activation_waits_for_the_engine_and_tells_why_it_was_refused() {
 async fn the_running_outputs_are_asked_to_show_the_numbers_of_their_cards() {
     let numbers = Arc::new(Numbers::default());
     let output = |monitor: &str, target_acquired| OutputStatus {
+        hopeless: false,
         monitor: monitor.into(),
         lead: false,
         state: State::Ok,

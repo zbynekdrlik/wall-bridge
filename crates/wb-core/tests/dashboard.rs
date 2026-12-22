@@ -167,6 +167,7 @@ fn several_outputs_get_a_row_with_a_line_each() {
     use wb_core::status::OutputStatus;
     let mut s = status(State::Ok);
     let output = |monitor: &str, on: bool, sender: Option<SenderState>| OutputStatus {
+        hopeless: false,
         monitor: monitor.into(),
         lead: false,
         state: State::Ok,
