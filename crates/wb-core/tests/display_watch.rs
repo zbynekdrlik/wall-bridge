@@ -18,7 +18,8 @@ fn ids(ids: &[&str]) -> Vec<String> {
 fn started() -> DisplayWatch {
     let mut w = DisplayWatch::new(Some(WALL.into()));
     w.displays_read(ids(&["LED1", "LED2"]));
-    settle(&mut w, &there(&["LED1", "LED2"]));
+    let first = settle(&mut w, &there(&["LED1", "LED2"]));
+    assert!(matches!(first, Look::Changed { read: false, .. }));
     w
 }
 

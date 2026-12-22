@@ -153,7 +153,11 @@ fn a_new_preset_uses_at_most_four_displays_and_shows_the_others() {
         d.fit_note(&inv).unwrap(),
         "Preset môže použiť najviac 4 displeje. Nepoužité pripojené displeje: 2."
     );
+    // Four of four, and a free display while there is room: nothing to say.
+    let four = inventory(4);
+    assert_eq!(Draft::open(&empty(), &four).fit_note(&four), None);
     d.set_used(0, false);
+    assert_eq!(d.fit_note(&inv), None);
     assert!(d.can_use(4));
     d.set_used(4, true);
     assert!(d.outputs[4].used);
