@@ -15,6 +15,8 @@ pub fn lan_ip() -> Option<IpAddr> {
 
 /// The URL for other machines, or the local one when this PC has no network.
 pub fn dashboard_url(ip: Option<IpAddr>) -> String {
-    let _ = ip;
-    "http://10.77.9.201:8930/".into()
+    match ip {
+        Some(ip) if !ip.is_unspecified() => format!("http://{ip}:8930/"),
+        _ => LOCAL_URL.into(),
+    }
 }

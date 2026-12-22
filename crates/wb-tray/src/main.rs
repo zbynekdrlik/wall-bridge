@@ -23,6 +23,7 @@ mod shell {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
     use wb_tray::promote::{to_promote, IconEntry};
+    use wb_tray::url::{dashboard_url, lan_ip, LOCAL_URL};
     use wb_tray::view::{icon_rgba, view, Light, Status, View};
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
@@ -41,11 +42,6 @@ mod shell {
     /// can hide it again: check this often.
     const PROMOTE_EVERY: Duration = Duration::from_secs(10);
     const ICON_SETTINGS: &str = r"Control Panel\NotifyIconSettings";
-
-    /// The LAN URL people open from other machines (the dashboard).
-    fn lan_url() -> String {
-        std::env::var("WALLBRIDGE_URL").unwrap_or_else(|_| "http://10.77.9.201:8930/".into())
-    }
 
     fn icon(light: Light) -> Icon {
         Icon::from_rgba(icon_rgba(light), 16, 16).expect("16x16 rgba icon")
@@ -153,10 +149,9 @@ mod shell {
             return;
         }
 
-        let url = lan_url();
         let status_item = MenuItem::new("wall-bridge: …", false, None);
         let open_item = MenuItem::new("Otvoriť wall-bridge", true, None);
-        let copy_item = MenuItem::new(format!("Kopírovať URL ({url})"), true, None);
+        let copy_item = MenuItem::new("Kopírovať URL", true, None);
         let exit_item = MenuItem::new("Koniec (iba ikona)", true, None);
         let menu = Menu::new();
         let built = menu.append_items(&[
@@ -215,9 +210,9 @@ mod shell {
             }
             while let Ok(ev) = MenuEvent::receiver().try_recv() {
                 if ev.id == open_item.id() {
-                    open_in_browser(&url);
+                    open_in_browser(LOCAL_URL);
                 } else if ev.id == copy_item.id() {
-                    copy(&url);
+                    copy(&dashboard_url(lan_ip()));
                 } else if ev.id == exit_item.id() {
                     info!("exit from the menu (tray only, the engine keeps running)");
                     return;
