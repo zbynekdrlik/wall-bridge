@@ -192,7 +192,7 @@ fn register_service_worker() {
 pub fn start() {
     console_error_panic_hook::set_once();
     let (status, set_status) = signal(None::<StatusView>);
-    mount_to_body(move || view! { <Dashboard status=status/> <presets::Presets/> });
+    mount_to_body(move || view! { <Dashboard status=status/> <presets::Presets status=status/> });
     connect(set_status, 0);
     register_service_worker();
 }

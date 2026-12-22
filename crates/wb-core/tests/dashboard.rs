@@ -235,7 +235,7 @@ fn the_list_marks_a_dark_preset_as_dark() {
     let mut s = status(State::Ok);
     let mark = |s: &Status| preset_mark(&view(s)).map(|(n, c, t)| (n, c, t.to_string()));
     assert_eq!(mark(&s), None);
-    s.begin(&config_wall(&Default::default()), true);
+    s.begin(&wb_core::plan::config_wall(&Default::default()), true);
     let of = |class, text: &str| Some(("SNV".to_string(), class, text.to_string()));
     assert_eq!(mark(&s), of("warn", "zapína sa"));
     s.preset.switching = false;

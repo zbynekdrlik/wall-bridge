@@ -132,6 +132,17 @@ pub fn preset_line(s: &StatusView) -> Option<(&'static str, String, Option<Strin
     Some((class, text, p.error.clone()))
 }
 
+/// The mark in the list of presets: (the running preset, CSS class, text).
+pub fn preset_mark(s: &StatusView) -> Option<(String, &'static str, &'static str)> {
+    let (class, _, _) = preset_line(s)?;
+    let (class, text) = match class {
+        _ if s.preset.switching => ("warn", "zapína sa"),
+        "failed" => ("warn", "nesvieti"),
+        _ => ("on", "beží"),
+    };
+    Some((s.preset.running.clone(), class, text))
+}
+
 /// "LED0001: 1920×1080 @ 60.000 Hz, Arena - 4K".
 fn output_line(o: &OutputView) -> String {
     let d = &o.display;

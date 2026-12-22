@@ -5,11 +5,13 @@ use gloo_net::http::{Request, Response};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use std::time::Duration;
+use wb_core::dashboard::{preset_mark, StatusView};
 use wb_core::numbers::SHOW_MS;
 use wb_core::preset::{Mode, Preset, PresetFile, Source};
 use wb_core::preset_edit::{
     error_text, rate_text, DisplayInfo, Draft, Inventory, SenderInfo, Side,
 };
+use wb_core::preset_save::{moved, with_draft, Moved, ACTIVE_CHANGED};
 
 const COLORS: [&str; 6] = [
     "#0969da", "#bf3989", "#1a7f37", "#bc4c00", "#8250df", "#57606a",
@@ -18,6 +20,9 @@ const EDIT_HEADER: &str = "X-WallBridge-Edit";
 
 /// How long the page shows that something was done.
 const DONE_FOR: Duration = Duration::from_secs(4);
+
+/// How often a visible page reads the displays, senders and presets again.
+pub const REFRESH: Duration = Duration::from_secs(5);
 
 /// The line in the bottom bar.
 #[derive(Clone, PartialEq)]
@@ -35,65 +40,66 @@ enum Message {
 struct Page {
     file: RwSignal<Option<PresetFile>>,
     inv: RwSignal<Inventory>,
-    /// Index of the edited preset; the length of the list = a new one, not saved yet.
-    current: RwSignal<usize>,
     draft: RwSignal<Option<Draft>>,
+    /// The saved form of the preset that `draft` was opened from; `None` = a new one.
+    origin: RwSignal<Option<Preset>>,
+    /// The draft has something that is not saved.
+    edited: RwSignal<bool>,
+    /// Counts the opened drafts, so a finished save knows whether its draft is still there.
+    opened: RwSignal<u64>,
+    /// A refresh is on its way.
+    reading: RwSignal<bool>,
+    /// A change of the presets is on its way.
+    writing: RwSignal<bool>,
+    /// Counts the answered changes: a list read before one is old.
+    written: RwSignal<u64>,
     msg: RwSignal<Message>,
     /// Counts the messages, so the timer of an old one leaves a newer one alone.
     msg_no: RwSignal<u64>,
     asking: RwSignal<bool>,
 }
 
-async fn read<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
-    let r = Request::get(url).send().await.map_err(|e| e.to_string())?;
-    body(r).await
+/// Why the engine did not do it.
+struct Refused {
+    /// The page's list of presets is old.
+    stale: bool,
+    text: String,
 }
 
-async fn body<T: serde::de::DeserializeOwned>(r: Response) -> Result<T, String> {
-    accepted(r).await?.json().await.map_err(|e| e.to_string())
-}
-
-/// The answer, or in words why the engine refused.
-async fn accepted(r: Response) -> Result<Response, String> {
-    if !r.ok() {
-        let text = r.text().await.unwrap_or_default();
-        // 409 is the engine's own sentence: why it did not do it.
-        return Err(match r.status() {
-            409 => text,
-            code => format!("{code} {text}"),
-        });
-    }
-    Ok(r)
-}
-
-/// The list of presets with the draft in its place.
-pub fn with_draft(file: &PresetFile, current: usize, draft: &Preset) -> PresetFile {
-    let mut f = file.clone();
-    match f.presets.get_mut(current) {
-        Some(p) => {
-            // The active preset keeps being the active one under its new name.
-            if p.name == f.active {
-                f.active = draft.name.clone();
-            }
-            *p = draft.clone();
+impl From<gloo_net::Error> for Refused {
+    fn from(e: gloo_net::Error) -> Refused {
+        Refused {
+            stale: false,
+            text: e.to_string(),
         }
-        None => f.presets.push(draft.clone()),
     }
-    f
 }
 
-/// The size of a sender's picture: as it is now, else as far as its slices reach.
-pub fn sender_size(name: &str, inv: &Inventory, pictures: &[Source]) -> (u32, u32) {
-    if let Some(s) = inv.senders.iter().find(|s| s.name == name) {
-        return (s.width, s.height);
+async fn read<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, Refused> {
+    body(Request::get(url).send().await?).await
+}
+
+async fn body<T: serde::de::DeserializeOwned>(r: Response) -> Result<T, Refused> {
+    Ok(accepted(r).await?.json().await?)
+}
+
+async fn accepted(r: Response) -> Result<Response, Refused> {
+    if r.ok() {
+        return Ok(r);
     }
-    pictures
-        .iter()
-        .filter(|p| p.sender == name)
-        .filter_map(|p| p.crop)
-        .fold((0, 0), |(w, h), c| {
-            (w.max(c.x + c.width), h.max(c.y + c.height))
-        })
+    let text = r.text().await.unwrap_or_default();
+    Err(Refused {
+        stale: r.status() == 412,
+        // These two are the engine's own sentence.
+        text: match r.status() {
+            409 | 412 => text,
+            code => format!("{code} {text}"),
+        },
+    })
+}
+
+fn visible() -> bool {
+    document().visibility_state() == web_sys::VisibilityState::Visible
 }
 
 /// The offered mode of this size with the rate nearest to `hz_milli`.
@@ -140,53 +146,112 @@ impl Page {
         }
     }
 
-    fn open(&self, i: usize) {
-        self.current.set(i);
-        let draft = self
-            .file
-            .with_untracked(|f| f.as_ref().and_then(|f| f.presets.get(i).cloned()))
-            .map(|p| self.inv.with_untracked(|inv| Draft::open(&p, inv)));
+    fn show(&self, origin: Option<Preset>, draft: Option<Draft>) {
+        self.opened.update(|n| *n += 1);
+        self.edited.set(false);
+        self.origin.set(origin);
         self.draft.set(draft);
     }
 
-    fn open_active(&self) {
-        let i = self.file.with_untracked(|f| {
-            f.as_ref()
-                .and_then(|f| f.presets.iter().position(|p| p.name == f.active))
-        });
-        self.open(i.unwrap_or(0));
+    /// Opens the saved preset `name`.
+    fn open(&self, name: &str) {
+        let p = self.saved(name);
+        let draft = p
+            .as_ref()
+            .map(|p| self.inv.with_untracked(|inv| Draft::open(p, inv)));
+        self.show(p, draft);
     }
 
-    fn load(self) {
+    fn saved(&self, name: &str) -> Option<Preset> {
+        self.file.with_untracked(|f| {
+            let presets = f.iter().flat_map(|f| &f.presets);
+            presets.into_iter().find(|p| p.name == name).cloned()
+        })
+    }
+
+    fn open_active(&self) {
+        let active = self
+            .file
+            .with_untracked(|f| f.as_ref().map(|f| f.active.clone()));
+        self.open(&active.unwrap_or_default());
+    }
+
+    /// Reads what is there now. What the user edits stays.
+    fn refresh(self) {
+        if self.reading.get_untracked() {
+            return;
+        }
+        self.reading.set(true);
+        let written = self.written.get_untracked();
         spawn_local(async move {
-            let got = match read::<Inventory>("/api/inventory").await {
-                Ok(inv) => read::<PresetFile>("/api/presets").await.map(|f| (inv, f)),
-                Err(e) => Err(e),
-            };
-            match got {
-                Ok((inv, file)) => {
-                    self.inv.set(inv);
-                    self.file.set(Some(file));
-                    self.open_active();
+            let inv = read::<Inventory>("/api/inventory").await;
+            let file = read::<PresetFile>("/api/presets").await;
+            self.reading.set(false);
+            let first = self.file.with_untracked(Option::is_none);
+            match (inv, file) {
+                (Ok(inv), Ok(file)) => {
+                    self.take_inventory(inv);
+                    if !self.writing.get_untracked() && self.written.get_untracked() == written {
+                        self.take_file(file);
+                    }
+                    if first {
+                        self.say(Message::Nothing);
+                        self.open_active();
+                    }
                 }
-                Err(e) => self.error(format!("Presety sa nenačítali: {e}")),
+                // Later the headline says that the engine does not answer.
+                (Err(e), _) | (_, Err(e)) if first => {
+                    self.error(format!("Presety sa nenačítali: {}", e.text));
+                }
+                _ => {}
             }
         });
+    }
+
+    /// Nothing is drawn again when nothing changed: that would close a list the user has open.
+    fn take_inventory(&self, inv: Inventory) {
+        if self.inv.with_untracked(|i| *i == inv) {
+            return;
+        }
+        let mut draft = self.draft.get_untracked();
+        if let Some(d) = &mut draft {
+            d.refresh(&inv);
+        }
+        self.inv.set(inv);
+        self.draft.set(draft);
+    }
+
+    fn take_file(&self, file: PresetFile) {
+        if self
+            .file
+            .with_untracked(|f| f.as_ref().is_some_and(|f| *f == file))
+        {
+            return;
+        }
+        let origin = self.origin.get_untracked();
+        let now = origin.as_ref().and_then(|o| moved(&file.presets, o));
+        self.file.set(Some(file));
+        if self.edited.get_untracked() {
+            return;
+        }
+        match (now, origin) {
+            (Some(Moved::Changed), Some(o)) => self.open(&o.name),
+            (Some(Moved::Gone), _) => self.open_active(),
+            _ => {}
+        }
     }
 
     /// A new preset from `p`, not saved yet.
     fn add(&self, p: Preset) {
         self.acted();
-        let end = self
-            .file
-            .with_untracked(|f| f.as_ref().map_or(0, |f| f.presets.len()));
-        self.current.set(end);
-        self.draft
-            .set(Some(self.inv.with_untracked(|inv| Draft::open(&p, inv))));
+        let draft = self.inv.with_untracked(|inv| Draft::open(&p, inv));
+        self.show(None, Some(draft));
+        self.edited.set(true);
     }
 
     fn edit(&self, f: impl FnOnce(&mut Draft)) {
         self.acted();
+        self.edited.set(true);
         self.draft.update(|d| {
             if let Some(d) = d {
                 f(d)
@@ -194,45 +259,102 @@ impl Page {
         });
     }
 
-    /// Saves the draft; with `activate` it also goes to the outputs.
+    /// The edited preset is not what the page opened. Says so once; then it counts as seen.
+    fn conflict(&self, m: Moved) {
+        let name = self
+            .origin
+            .with_untracked(|o| o.as_ref().map(|o| o.name.clone()));
+        self.origin.set(name.and_then(|n| self.saved(&n)));
+        self.error(m.text());
+    }
+
+    /// Saves the draft; with `activate` it also goes to the outputs. An edit of the active
+    /// preset is saved by the engine, once it runs.
     fn save(self, activate: bool) {
         self.acted();
         let (Some(file), Some(draft)) = (self.file.get_untracked(), self.draft.get_untracked())
         else {
             return;
         };
-        let (current, preset) = (self.current.get_untracked(), draft.preset());
-        let next = with_draft(&file, current, &preset);
+        let (origin, preset) = (self.origin.get_untracked(), draft.preset());
+        let next = match with_draft(&file.presets, origin.as_ref(), &preset) {
+            Ok(presets) => PresetFile {
+                active: file.active.clone(),
+                presets,
+            },
+            Err(m) => return self.conflict(m),
+        };
+        let active = origin.as_ref().is_some_and(|o| o.name == file.active);
+        if active && preset.name != file.active {
+            self.error("Zapnutý preset sa nedá premenovať. Duplikuj ho.");
+            return;
+        }
         if let Err(e) = next.validate() {
             self.error(error_text(&e));
             return;
         }
-        if next.active != file.active {
-            self.error("Zapnutý preset sa nedá premenovať. Duplikuj ho.");
+        if active && !activate && origin.as_ref() != Some(&preset) {
+            self.error(ACTIVE_CHANGED);
             return;
         }
-        spawn_local(async move {
-            if !self.put(next.presets).await {
-                return;
-            }
-            self.current.set(current);
-            if !activate {
-                self.done("Uložené. Výstupy sa nezmenili.");
-                return;
-            }
-            // Answered once the outputs run, or the previous preset is back.
+        let opened = self.opened.get_untracked();
+        self.writing.set(true);
+        if activate {
             self.say(Message::Busy("Preset sa zapína…".into()));
-            let sent = Request::post("/api/presets/activate")
-                .header(EDIT_HEADER, "1")
-                .json(&serde_json::json!({ "name": preset.name }));
-            match call(sent).await {
-                Ok(f) => {
-                    self.file.set(Some(f));
-                    self.done("Preset je zapnutý.");
+        }
+        spawn_local(async move {
+            let base = file.presets;
+            let done = if !activate {
+                self.put(&base, &next.presets).await
+            } else if active {
+                let edit = serde_json::json!({ "preset": preset, "base": base });
+                self.activate(serde_json::json!({ "name": preset.name, "edit": edit }))
+                    .await
+            } else {
+                match self.put(&base, &next.presets).await {
+                    Ok(()) => {
+                        self.settle(opened, &preset);
+                        // Answered once the outputs run, or the previous preset is back.
+                        self.activate(serde_json::json!({ "name": preset.name }))
+                            .await
+                    }
+                    e => e,
                 }
-                Err(e) => self.error(format!("Preset sa nezapol: {e}")),
+            };
+            self.writing.set(false);
+            match done {
+                Ok(()) => {
+                    self.settle(opened, &preset);
+                    self.done(if activate {
+                        "Preset je zapnutý."
+                    } else {
+                        "Uložené. Výstupy sa nezmenili."
+                    });
+                }
+                Err(e) if e.stale => {
+                    self.error(e.text);
+                    self.refresh();
+                }
+                Err(e) if !activate => self.error(format!("Neuložené: {}", e.text)),
+                Err(e) if active => self.error(format!(
+                    "Preset sa nezapol: {} Tvoja úprava ostala na stránke, nie je uložená.",
+                    e.text
+                )),
+                Err(e) => self.error(format!("Preset sa nezapol: {}", e.text)),
             }
         });
+    }
+
+    /// `preset` is saved. Its draft may have been edited further, or another one opened.
+    fn settle(&self, opened: u64, preset: &Preset) {
+        if self.opened.get_untracked() != opened {
+            return;
+        }
+        self.origin.set(Some(preset.clone()));
+        let same = self
+            .draft
+            .with_untracked(|d| d.as_ref().is_some_and(|d| d.preset() == *preset));
+        self.edited.set(!same);
     }
 
     /// Every running output shows the number of its card; the engine ends it by itself.
@@ -251,64 +373,76 @@ impl Page {
                     "Čísla sa na {} sekúnd ukážu na zapnutých výstupoch.",
                     SHOW_MS / 1000
                 )),
-                Err(e) => self.error(format!("Čísla sa neukázali: {e}")),
+                Err(e) => self.error(format!("Čísla sa neukázali: {}", e.text)),
             }
         });
     }
 
-    async fn put(&self, presets: Vec<Preset>) -> bool {
+    async fn put(&self, base: &[Preset], presets: &[Preset]) -> Result<(), Refused> {
         let sent = Request::put("/api/presets")
             .header(EDIT_HEADER, "1")
-            .json(&serde_json::json!({ "presets": presets }));
-        match call(sent).await {
-            Ok(f) => {
-                self.file.set(Some(f));
-                true
-            }
-            Err(e) => {
-                self.error(format!("Neuložené: {e}"));
-                false
-            }
-        }
+            .json(&serde_json::json!({ "base": base, "presets": presets }));
+        self.change(sent).await
+    }
+
+    async fn activate(&self, what: serde_json::Value) -> Result<(), Refused> {
+        let sent = Request::post("/api/presets/activate")
+            .header(EDIT_HEADER, "1")
+            .json(&what);
+        self.change(sent).await
+    }
+
+    async fn change(&self, sent: Result<Request, gloo_net::Error>) -> Result<(), Refused> {
+        let file: PresetFile = body(send(sent).await?).await?;
+        self.written.update(|n| *n += 1);
+        self.file.set(Some(file));
+        Ok(())
     }
 
     /// Deletes the edited preset (a new one is only forgotten).
     fn delete(self) {
         self.acted();
-        let Some(mut file) = self.file.get_untracked() else {
+        let Some(file) = self.file.get_untracked() else {
             return;
         };
-        let i = self.current.get_untracked();
-        if i >= file.presets.len() {
+        let Some(origin) = self.origin.get_untracked() else {
             self.open_active();
             return;
+        };
+        if let Some(m) = moved(&file.presets, &origin) {
+            return self.conflict(m);
         }
-        file.presets.remove(i);
+        let mut rest = file.presets.clone();
+        rest.retain(|p| p.name != origin.name);
+        let opened = self.opened.get_untracked();
+        self.writing.set(true);
         spawn_local(async move {
-            if self.put(file.presets).await {
-                self.open_active();
-                self.done("Preset je zmazaný.");
+            let done = self.put(&file.presets, &rest).await;
+            self.writing.set(false);
+            match done {
+                Ok(()) => {
+                    if self.opened.get_untracked() == opened {
+                        self.open_active();
+                    }
+                    self.done("Preset je zmazaný.");
+                }
+                Err(e) if e.stale => {
+                    self.error(e.text);
+                    self.refresh();
+                }
+                Err(e) => self.error(format!("Nezmazané: {}", e.text)),
             }
         });
     }
 }
 
-async fn call(sent: Result<Request, gloo_net::Error>) -> Result<PresetFile, String> {
-    body(send(sent).await?).await
-}
-
-async fn send(sent: Result<Request, gloo_net::Error>) -> Result<Response, String> {
-    let r = sent
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    accepted(r).await
+async fn send(sent: Result<Request, gloo_net::Error>) -> Result<Response, Refused> {
+    accepted(sent?.send().await?).await
 }
 
 /// The sender's picture with its slices; `only` draws one of them.
 fn picture(d: &Draft, inv: &Inventory, sender: &str, only: Option<usize>) -> AnyView {
-    let (w, h) = sender_size(sender, inv, &d.pictures);
+    let (w, h) = d.drawn_size(sender, inv);
     let mine: Vec<(usize, &Source)> = d
         .pictures
         .iter()
@@ -332,7 +466,7 @@ fn picture(d: &Draft, inv: &Inventory, sender: &str, only: Option<usize>) -> Any
             view! {
                 <rect x=x y=y width=cw height=ch fill=COLORS[i % COLORS.len()] fill-opacity=".8"
                     stroke="Canvas" stroke-width=w / 200/>
-                <text x=x + cw / 2 y=y + ch / 2 font-size=(ch / 4).min(cw / 7)>{text}</text>
+                <text x=x.saturating_add(cw / 2) y=y.saturating_add(ch / 2) font-size=(ch / 4).min(cw / 7)>{text}</text>
             }
         })
         .collect_view();
@@ -343,17 +477,28 @@ fn picture(d: &Draft, inv: &Inventory, sender: &str, only: Option<usize>) -> Any
     .into_any()
 }
 
-fn sender_card(page: Page, d: &Draft, inv: &Inventory, s: SenderInfo, live: bool) -> AnyView {
+/// `live` = the sender as it is sent now.
+fn sender_card(
+    page: Page,
+    d: &Draft,
+    inv: &Inventory,
+    sender: String,
+    live: Option<SenderInfo>,
+) -> AnyView {
+    let size = inv.sender_size(&sender);
     let mine: Vec<usize> = (0..d.pictures.len())
-        .filter(|&i| d.pictures[i].sender == s.name)
+        .filter(|&i| d.pictures[i].sender == sender)
         .collect();
     let used = !mine.is_empty();
+    // Only a picture of a known size can be cut.
     let button = |text: &'static str, cols: u32, rows: u32| {
-        let s = s.clone();
-        view! { <button on:click=move |_| page.edit(|d| d.cut(&s, cols, rows))>{text}</button> }
+        let s = live.clone().filter(|_| size.is_some())?;
+        Some(
+            view! { <button on:click=move |_| page.edit(|d| d.cut(&s, cols, rows))>{text}</button> },
+        )
     };
     let buttons = if used {
-        let name = s.name.clone();
+        let name = sender.clone();
         view! {
             {button("Celý", 1, 1)} {button("2 × 2", 2, 2)} {button("4 vedľa seba", 4, 1)}
             <button on:click=move |_| page.edit(|d| d.remove(&name))>"Nepoužiť"</button>
@@ -367,14 +512,13 @@ fn sender_card(page: Page, d: &Draft, inv: &Inventory, s: SenderInfo, live: bool
         .enumerate()
         .filter_map(|(n, &i)| d.pictures[i].crop.map(|c| (n, i, c)))
         .map(|(n, i, c)| {
-            let (w, h) = (s.width, s.height);
             let field = move |side: Side, label: &'static str, value: u32| {
                 view! {
                     <input type="number" min="0" aria-label=format!("Výrez {}: {label}", n + 1)
                         prop:value=value.to_string()
                         on:change=move |e| {
                             let v = event_target_value(&e).parse().unwrap_or(0);
-                            page.edit(|d| d.set_side(i, side, v, w, h));
+                            page.edit(|d| d.set_side(i, side, v, size));
                         }/>
                 }
             };
@@ -390,10 +534,10 @@ fn sender_card(page: Page, d: &Draft, inv: &Inventory, s: SenderInfo, live: bool
     let cut = mine.iter().any(|&i| d.pictures[i].crop.is_some());
     view! {
         <div class="card sender" class:off=!used class:wide=cut>
-            <strong>{s.name.clone()}</strong>
-            <div class="hint">{format!("{} × {}", s.width, s.height)}</div>
-            {(!live).then(|| view! { <div class="warn">"Resolume tento Spout teraz neposiela."</div> })}
-            {used.then(|| picture(d, inv, &s.name, None))}
+            <strong>{sender.clone()}</strong>
+            <div class="hint">{size.map_or("veľkosť nie je známa".into(), |(w, h)| format!("{w} × {h}"))}</div>
+            {live.is_none().then(|| view! { <div class="warn">"Resolume tento Spout teraz neposiela."</div> })}
+            {used.then(|| picture(d, inv, &sender, None))}
             <div class="row">{buttons}</div>
             {cut.then(|| view! {
                 <div class="nums head"><span></span><b>"X"</b><b>"Y"</b><b>"Šírka"</b><b>"Výška"</b></div>
@@ -406,10 +550,7 @@ fn sender_card(page: Page, d: &Draft, inv: &Inventory, s: SenderInfo, live: bool
 
 fn output_card(page: Page, d: &Draft, inv: &Inventory, i: usize) -> AnyView {
     let o = &d.outputs[i];
-    let display = inv
-        .displays
-        .iter()
-        .find(|x| x.monitor.contains(&o.monitor) || o.monitor.contains(&x.monitor));
+    let display = inv.display(&o.monitor);
     let (title, name) = match display.map(DisplayInfo::title) {
         Some((title, name)) => (format!("{} · {title}", i + 1), name),
         None if d.surround => ("Spojený široký obraz (Surround)".into(), None),
@@ -449,21 +590,61 @@ fn output_card(page: Page, d: &Draft, inv: &Inventory, i: usize) -> AnyView {
             view! { <option value=m.hz_milli.to_string() selected=on>{rate_text(m.hz_milli)}</option> }
         })
         .collect_view();
+    let free = (o.used && !o.connected && !d.surround).then(|| d.free_displays(inv));
+    let give = free.filter(|f| !f.is_empty()).map(|free| {
+        let options = free
+            .into_iter()
+            .map(|x| {
+                let (title, name) = x.title();
+                let label = name.map_or(title.clone(), |n| format!("{title}, {n}"));
+                view! { <option value=x.monitor.clone()>{label}</option> }
+            })
+            .collect_view();
+        view! {
+            <label>"Displej"
+                <select aria-label="Displej" on:change=move |e| {
+                    let to = event_target_value(&e);
+                    let inv = page.inv.get_untracked();
+                    page.edit(|d| d.give(i, &to, &inv));
+                }>
+                    <option value="" selected=true>"vyber pripojený displej"</option>
+                    {options}
+                </select>
+            </label>
+        }
+    });
+    let use_it = (!d.surround).then(|| {
+        view! {
+            <label class="chk"><input type="checkbox" prop:checked=o.used disabled=!d.can_use(i)
+                on:change=move |e| {
+                    let on = event_target_checked(&e);
+                    page.edit(|d| d.set_used(i, on));
+                }/>
+                " Použiť v presete"
+            </label>
+        }
+    });
     let modes_of_size = modes.clone();
     let shown = o
         .picture
         .map(|p| picture(d, inv, &d.pictures[p].sender, Some(p)));
     view! {
-        <div class="card output" class:off=o.picture.is_none()>
+        <div class="card output" class:off=o.picture.is_none() || !o.used>
             <strong>{title}</strong>
             {name.map(|n| view! { <div class="hint">{n}</div> })}
             {joined.map(|j| view! { <div class="hint">{j.text()}</div> })}
             {(!o.connected).then(|| view! { <div class="warn">"Displej nie je pripojený."</div> })}
+            {o.on_desktop.then(|| view! {
+                <div class="warn">"Displej je na pracovnej ploche Windows, preto ho preset nemôže použiť. Odober ho z nej: Nastavenia, Systém, Obrazovka, Rozšírené zobrazenie, Odstrániť displej z pracovnej plochy."</div>
+            })}
+            {use_it}
+            {give}
             {shown}
             {d.surround.then(|| view! {
                 <div class="hint">"Obraz prechádza plynulo cez všetky displeje. Displeje musia mať rovnaké rozlíšenie a frekvenciu."</div>
             })}
             {(d.surround && o.picture.is_none()).then(|| view! { <div class="warn">"Vyber obraz z Resolume."</div> })}
+            {o.used.then(|| view! {
             <label>"Obraz"
                 <select on:change=move |e| {
                     let v = event_target_value(&e).parse().ok();
@@ -489,33 +670,38 @@ fn output_card(page: Page, d: &Draft, inv: &Inventory, i: usize) -> AnyView {
                     page.edit(|d| if let Some(m) = &mut d.outputs[i].mode { m.hz_milli = hz_milli });
                 }>{rate_options}</select>
             </label>
-            {d.size_note(i, inv).map(|t| view! { <div class="warn">{t}</div> })}
+            })}
+            {d.size_note(i, inv).filter(|_| o.used).map(|t| view! { <div class="warn">{t}</div> })}
         </div>
     }
     .into_any()
 }
 
-fn preset_buttons(page: Page) -> impl IntoView {
+type Mark = Memo<Option<(String, &'static str, &'static str)>>;
+
+fn preset_buttons(page: Page, mark: Mark, busy: Memo<bool>) -> impl IntoView {
     move || {
         let file = page.file.get()?;
-        let current = page.current.get();
-        let mut names: Vec<(usize, String, bool)> = file
-            .presets
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (i, p.name.clone(), p.name == file.active))
-            .collect();
-        if current >= names.len() {
-            names.push((current, "neuložený preset".into(), false));
-        }
-        let live = names.get(current).is_some_and(|n| n.2);
+        let (origin, mark) = (page.origin.get(), mark.get());
+        let is_new = origin.is_none();
+        let current = origin.map(|o| o.name);
+        let live = current.as_ref() == Some(&file.active);
+        let names = file.presets.into_iter().map(|p| p.name);
         Some(view! {
-            {names.into_iter().map(|(i, name, on)| view! {
-                <button class="preset" aria-pressed=(i == current).to_string()
-                    on:click=move |_| if i != page.current.get_untracked() { { page.acted(); page.open(i) } }>
-                    {name} {on.then(|| view! { <span class="on">" ● beží"</span> })}
-                </button>
+            {names.map(|name| {
+                let pressed = current.as_ref() == Some(&name);
+                let on = mark.clone().filter(|m| m.0 == name);
+                let open = name.clone();
+                view! {
+                    <button class="preset" aria-pressed=pressed.to_string()
+                        on:click=move |_| if !pressed { page.acted(); page.open(&open) }>
+                        {name} {on.map(|(_, class, text)| view! { <span class=class>{format!(" ● {text}")}</span> })}
+                    </button>
+                }
             }).collect_view()}
+            {is_new.then(|| view! {
+                <button class="preset" aria-pressed="true">"neuložený preset"</button>
+            })}
             <button on:click=move |_| page.add(Preset {
                 name: "Nový preset".into(), surround: false, outputs: vec![],
             })>"+ Nový"</button>
@@ -526,24 +712,51 @@ fn preset_buttons(page: Page) -> impl IntoView {
                     page.add(p);
                 }
             }>"Duplikovať"</button>
-            <button disabled=live on:click=move |_| page.delete()>"Zmazať"</button>
+            <button disabled=move || live || busy.get() on:click=move |_| page.delete()>"Zmazať"</button>
         })
     }
 }
 
 /// The preset section of the dashboard.
 #[component]
-pub fn Presets() -> impl IntoView {
+pub fn Presets(status: ReadSignal<Option<StatusView>>) -> impl IntoView {
     let page = Page {
         file: RwSignal::new(None),
         inv: RwSignal::new(Inventory::default()),
-        current: RwSignal::new(0),
         draft: RwSignal::new(None),
+        origin: RwSignal::new(None),
+        edited: RwSignal::new(false),
+        opened: RwSignal::new(0),
+        reading: RwSignal::new(false),
+        writing: RwSignal::new(false),
+        written: RwSignal::new(0),
         msg: RwSignal::new(Message::Nothing),
         msg_no: RwSignal::new(0),
         asking: RwSignal::new(false),
     };
-    page.load();
+    // Memos, so the status that comes every second draws nothing again.
+    let mark: Mark = Memo::new(move |_| status.with(|s| s.as_ref().and_then(preset_mark)));
+    let busy = Memo::new(move |_| {
+        let switching = status.with(|s| s.as_ref().is_some_and(|s| s.preset.switching));
+        switching || page.writing.get()
+    });
+    page.refresh();
+    let answers = Memo::new(move |_| status.with(Option::is_some));
+    Effect::new(move |before: Option<bool>| {
+        let now = answers.get();
+        if now && before == Some(false) {
+            page.refresh();
+        }
+        now
+    });
+    set_interval(
+        move || {
+            if visible() {
+                page.refresh();
+            }
+        },
+        REFRESH,
+    );
     let name = move || {
         page.draft
             .with(|d| d.as_ref().map(|d| d.name.clone()).unwrap_or_default())
@@ -552,26 +765,20 @@ pub fn Presets() -> impl IntoView {
         let (d, inv) = (page.draft.get()?, page.inv.get());
         // Senders that are there, used ones first, then used ones that are gone.
         let used = |n: &str| d.pictures.iter().any(|p| p.sender == n);
-        let mut all: Vec<(SenderInfo, bool)> =
-            inv.senders.iter().map(|s| (s.clone(), true)).collect();
+        let mut all: Vec<(String, Option<SenderInfo>)> = inv
+            .senders
+            .iter()
+            .map(|s| (s.name.clone(), Some(s.clone())))
+            .collect();
         for p in &d.pictures {
-            if !all.iter().any(|(s, _)| s.name == p.sender) {
-                let (width, height) = sender_size(&p.sender, &inv, &d.pictures);
-                let name = p.sender.clone();
-                all.push((
-                    SenderInfo {
-                        name,
-                        width,
-                        height,
-                    },
-                    false,
-                ));
+            if !all.iter().any(|(name, _)| *name == p.sender) {
+                all.push((p.sender.clone(), None));
             }
         }
-        all.sort_by_key(|(s, _)| !used(&s.name));
+        all.sort_by_key(|(name, _)| !used(name));
         Some(
             all.into_iter()
-                .map(|(s, live)| sender_card(page, &d, &inv, s, live))
+                .map(|(name, live)| sender_card(page, &d, &inv, name, live))
                 .collect_view(),
         )
     };
@@ -583,6 +790,13 @@ pub fn Presets() -> impl IntoView {
                 .collect_view(),
         )
     };
+    let fit = move || {
+        let note = page.draft.with(|d| {
+            let d = d.as_ref()?;
+            page.inv.with(|inv| d.fit_note(inv))
+        });
+        note.map(|t| view! { <p class="warn" id="fit">{t}</p> })
+    };
     let no_outputs = move || {
         page.draft
             .with(|d| d.as_ref().is_some_and(|d| d.outputs.is_empty()))
@@ -590,7 +804,7 @@ pub fn Presets() -> impl IntoView {
     view! {
         <section id="presets">
             <h2>"Presety"</h2>
-            <div class="row" id="preset-list">{preset_buttons(page)}</div>
+            <div class="row" id="preset-list">{preset_buttons(page, mark, busy)}</div>
             <label class="name">"Názov presetu"
                 <input id="preset-name" prop:value=name on:change=move |e| {
                     let v = event_target_value(&e);
@@ -615,6 +829,7 @@ pub fn Presets() -> impl IntoView {
                     " Spojiť výstupy do jedného širokého obrazu (Surround)"
                 </label>
             </div>
+            {fit}
             <div class="grid" id="outputs">{outputs}</div>
             {move || no_outputs().then(|| view! { <p class="warn">"Karta teraz nevidí žiadny displej."</p> })}
             <div class="bar">
@@ -624,18 +839,18 @@ pub fn Presets() -> impl IntoView {
                         Message::Done(t) | Message::Busy(t) | Message::Error(t) => t,
                     }}
                 </span>
-                <button id="preset-save" on:click=move |_| page.save(false)>"Uložiť"</button>
+                <button id="preset-save" disabled=move || busy.get() on:click=move |_| page.save(false)>"Uložiť"</button>
                 {move || if page.asking.get() {
                     view! {
                         <span id="preset-question">{move || format!("Zapnúť „{}“? Výstupy na pár sekúnd zhasnú.", name().trim())}</span>
                         <button on:click=move |_| page.asking.set(false)>"Zrušiť"</button>
-                        <button class="main" id="preset-confirm" on:click=move |_| {
+                        <button class="main" id="preset-confirm" disabled=move || busy.get() on:click=move |_| {
                             page.save(true);
                         }>"Naozaj zapnúť"</button>
                     }.into_any()
                 } else {
                     view! {
-                        <button class="main" id="preset-activate" on:click=move |_| { page.acted(); page.asking.set(true) }>"Uložiť a zapnúť"</button>
+                        <button class="main" id="preset-activate" disabled=move || busy.get() on:click=move |_| { page.acted(); page.asking.set(true) }>"Uložiť a zapnúť"</button>
                     }.into_any()
                 }}
             </div>

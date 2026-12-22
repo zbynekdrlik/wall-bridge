@@ -4,8 +4,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use wb_core::preset_edit::Inventory;
 
-/// Requests within this long share one read, so any number of open pages costs one.
-pub const KEEP: Duration = Duration::from_secs(2);
+/// Requests within this long share one read, so any number of open pages costs one. An open page
+/// asks every 5 s (`wb_ui::presets::REFRESH`).
+pub const KEEP: Duration = Duration::from_secs(4);
 
 pub struct InventorySource {
     read: Box<dyn Fn() -> Inventory + Send + Sync>,
@@ -29,15 +30,25 @@ impl InventorySource {
             }
         }
         let inv = (self.read)();
+        // A page that stays open asks all the time; the log gets what changed.
+        if last.as_ref().is_none_or(|(_, l)| *l != inv) {
+            let on_desktop = inv.displays.iter().filter(|d| d.on_desktop).count();
+            tracing::info!(
+                displays = inv.displays.len(),
+                on_desktop,
+                senders = ?inv.senders,
+                "displays or senders changed"
+            );
+        }
         *last = Some((Instant::now(), inv.clone()));
         inv
     }
 }
 
-/// Reads the card's displays and Spout's sender list. Neither takes anything from the engine.
+/// Reads the card's displays and the Spout senders, listed or named in `file`. Neither takes anything from the engine.
 #[cfg(windows)]
-pub fn read(cfg: &wb_core::config::Config) -> Inventory {
-    use wb_core::preset_edit::{SeenDisplay, SenderInfo};
+pub fn read(cfg: &wb_core::config::Config, file: &wb_core::preset::PresetFile) -> Inventory {
+    use wb_core::preset_edit::{sender_names, SeenDisplay, SenderInfo};
     let started = Instant::now();
     let displays = wb_scanout::list_displays().unwrap_or_else(|e| {
         tracing::warn!(err = ?e, "displays not readable for the preset page");
@@ -51,9 +62,10 @@ pub fn read(cfg: &wb_core::config::Config) -> Inventory {
             vendor: d.vendor,
             modes: d.modes,
             connector: d.connector,
+            on_desktop: !d.specialized,
         })
         .collect();
-    let senders = wb_spout::list_senders()
+    let senders = sender_names(wb_spout::list_senders(), file, cfg)
         .into_iter()
         .filter_map(|name| {
             let i = wb_spout::read_info(&name)?;
@@ -65,7 +77,7 @@ pub fn read(cfg: &wb_core::config::Config) -> Inventory {
         })
         .collect();
     let inv = Inventory::from_seen(seen, senders, cfg);
-    tracing::info!(
+    tracing::debug!(
         displays = inv.displays.len(),
         senders = inv.senders.len(),
         took_ms = started.elapsed().as_millis() as u64,

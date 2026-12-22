@@ -471,6 +471,7 @@ fn inventory() -> Arc<InventorySource> {
                 kind: ConnectorKind::Hdmi,
                 number: Some(1),
             }),
+            on_desktop: false,
         }],
         senders: vec![SenderInfo {
             name: "Arena - 4K".into(),

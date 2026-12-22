@@ -97,7 +97,8 @@ async fn main() {
 }
 
 /// Stands for the engine: a preset is up after the shortest time a real one
-/// takes, long enough for the pushed status to show the switch; one with "nejde" in its name never is.
+/// takes, long enough for the pushed status to show the switch. One with "nejde" in its name
+/// never is, nor the joined wall with "Arena - LED 1".
 fn switch(
     status: &RwLock<Status>,
     presets: &wb_service::presets::PresetStore,
@@ -112,10 +113,17 @@ fn switch(
             switching: true,
             error: None,
         });
+        presets.hold(true);
         std::thread::sleep(std::time::Duration::from_millis(
             wb_core::switcher::SETTLE_MS,
         ));
-        if name.contains("nejde") {
+        presets.hold(false);
+        let led = |o: &wb_core::preset::Output| {
+            let source = o.source.as_ref();
+            source.is_some_and(|s| s.sender == "Arena - LED 1")
+        };
+        let wrong = r.preset.surround && r.preset.outputs.iter().any(led);
+        if name.contains("nejde") || wrong {
             let why = "Výstup 1 (LED0001): displej sa nepodarilo získať.";
             let error = Some(wb_core::switcher::not_on(&name, &before, why));
             set(PresetState {
@@ -170,23 +178,33 @@ fn inventory() -> wb_core::preset_edit::Inventory {
         2 | 3 => Some((ConnectorKind::DisplayPort, i - 1)),
         _ => None,
     };
+    let mut displays: Vec<DisplayInfo> = (1..=4)
+        .map(|i| DisplayInfo {
+            monitor: format!("LED000{i}_1C_07E8_{i}"),
+            name: format!("LED procesor {i}"),
+            connector: connector(i).map(|(kind, n)| Connector {
+                kind,
+                number: Some(n),
+            }),
+            on_desktop: false,
+            modes: vec![
+                mode(1920, 1080, 60_000),
+                mode(1920, 1080, 59_940),
+                mode(1920, 1080, 50_000),
+                mode(3840, 2160, 60_000),
+            ],
+        })
+        .collect();
+    // The operator's own monitor stays on the Windows desktop.
+    displays.push(DisplayInfo {
+        monitor: "OPERATOR_1C_07E8_5".into(),
+        name: "Monitor operátora".into(),
+        connector: None,
+        modes: vec![mode(1920, 1080, 60_000)],
+        on_desktop: true,
+    });
     Inventory {
-        displays: (1..=4)
-            .map(|i| DisplayInfo {
-                monitor: format!("LED000{i}_1C_07E8_{i}"),
-                name: format!("LED procesor {i}"),
-                connector: connector(i).map(|(kind, n)| Connector {
-                    kind,
-                    number: Some(n),
-                }),
-                modes: vec![
-                    mode(1920, 1080, 60_000),
-                    mode(1920, 1080, 59_940),
-                    mode(1920, 1080, 50_000),
-                    mode(3840, 2160, 60_000),
-                ],
-            })
-            .collect(),
+        displays,
         senders,
         ..wall
     }

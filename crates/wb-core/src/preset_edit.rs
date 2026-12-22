@@ -3,7 +3,9 @@
 
 use crate::config::Config;
 use crate::connector::Connector;
-use crate::preset::{Crop, Mode, Output, Preset, PresetError, Source, MAX_OUTPUTS};
+use crate::preset::{
+    pick_mode, Crop, Mode, Output, Preset, PresetError, PresetFile, Source, MAX_OUTPUTS,
+};
 use serde::{Deserialize, Serialize};
 
 /// A display the card sees now.
@@ -17,6 +19,9 @@ pub struct DisplayInfo {
     /// The socket it hangs on; `None` = unknown.
     #[serde(default)]
     pub connector: Option<Connector>,
+    /// It is on the Windows desktop, so the engine cannot open it.
+    #[serde(default)]
+    pub on_desktop: bool,
 }
 
 impl DisplayInfo {
@@ -90,6 +95,7 @@ pub struct SeenDisplay {
     /// (width, height, mHz), the preferred size first; may repeat.
     pub modes: Vec<(u32, u32, u32)>,
     pub connector: Option<Connector>,
+    pub on_desktop: bool,
 }
 
 impl Inventory {
@@ -107,6 +113,7 @@ impl Inventory {
                     name: d.name,
                     modes: order_modes(&d.modes),
                     connector: d.connector,
+                    on_desktop: d.on_desktop,
                 })
                 .collect(),
             senders,
@@ -131,6 +138,33 @@ impl Inventory {
             }),
         }
     }
+
+    /// The display that this id, or a part of it, means.
+    pub fn display(&self, monitor: &str) -> Option<&DisplayInfo> {
+        self.displays
+            .iter()
+            .find(|i| same_display(&i.monitor, monitor))
+    }
+
+    /// The size of a sender's picture; `None` = it is not sent now, so nobody knows.
+    pub fn sender_size(&self, name: &str) -> Option<(u32, u32)> {
+        let s = self.senders.iter().find(|s| s.name == name)?;
+        (s.width > 0 && s.height > 0).then_some((s.width, s.height))
+    }
+}
+
+/// The senders to look up: Spout's own list, then those a preset or the config names. Another
+/// program's clean-up can take a live sender off the list.
+pub fn sender_names(listed: Vec<String>, file: &PresetFile, cfg: &Config) -> Vec<String> {
+    let outputs = file.presets.iter().flat_map(|p| &p.outputs);
+    let named = outputs.filter_map(|o| o.source.as_ref()).map(|s| &s.sender);
+    let mut names = listed;
+    for n in named.chain([&cfg.sender.name]) {
+        if !names.contains(n) {
+            names.push(n.clone());
+        }
+    }
+    names
 }
 
 /// The preferred size nearest 60 Hz (what an output without a mode gets), then the biggest and
@@ -164,6 +198,9 @@ pub struct DraftOutput {
     pub picture: Option<usize>,
     /// The display is there now.
     pub connected: bool,
+    pub on_desktop: bool,
+    /// It is a part of the preset; else its card only offers the display.
+    pub used: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,7 +226,8 @@ pub(crate) fn same_display(a: &str, b: &str) -> bool {
 }
 
 impl Draft {
-    /// The preset's outputs, then the connected displays it does not use yet.
+    /// The preset's outputs, then the connected displays it does not use. A new preset gets the
+    /// displays the engine can open.
     pub fn open(p: &Preset, inv: &Inventory) -> Draft {
         let mut d = Draft {
             name: p.name.clone(),
@@ -199,26 +237,142 @@ impl Draft {
         };
         for o in &p.outputs {
             let picture = o.source.as_ref().map(|s| d.picture_index(s));
-            let connected = if p.surround {
-                inv.surround
-                    .as_ref()
-                    .is_some_and(|s| same_display(&s.monitor, &o.monitor))
-            } else {
-                inv.displays
-                    .iter()
-                    .any(|i| same_display(&i.monitor, &o.monitor))
-            };
             d.outputs.push(DraftOutput {
                 monitor: o.monitor.clone(),
                 mode: o.mode,
                 picture,
-                connected,
+                connected: false,
+                on_desktop: false,
+                used: true,
             });
         }
-        if !p.surround {
-            d.add_displays(inv);
+        d.refresh(inv);
+        if p.outputs.is_empty() {
+            d.use_all();
         }
         d
+    }
+
+    /// Other displays may be there now. What was edited stays, and a new display is only
+    /// offered.
+    pub fn refresh(&mut self, inv: &Inventory) {
+        if self.surround {
+            for o in &mut self.outputs {
+                let wide = inv.surround.as_ref();
+                o.connected = wide.is_some_and(|s| same_display(&s.monitor, &o.monitor));
+            }
+            return;
+        }
+        for o in &mut self.outputs {
+            let display = inv.display(&o.monitor);
+            o.connected = display.is_some();
+            o.on_desktop = display.is_some_and(|i| i.on_desktop);
+        }
+        self.outputs.retain(|o| o.used || o.connected);
+        let (desktop, free): (Vec<_>, Vec<_>) = inv.displays.iter().partition(|i| i.on_desktop);
+        for i in free.into_iter().chain(desktop) {
+            let same = |o: &DraftOutput| same_display(&o.monitor, &i.monitor);
+            if !self.outputs.iter().any(same) {
+                self.outputs.push(DraftOutput {
+                    monitor: i.monitor.clone(),
+                    mode: i.modes.first().copied(),
+                    picture: None,
+                    connected: true,
+                    on_desktop: i.on_desktop,
+                    used: false,
+                });
+            }
+        }
+    }
+
+    fn use_all(&mut self) {
+        for i in 0..self.outputs.len() {
+            self.set_used(i, true);
+        }
+    }
+
+    fn used(&self) -> usize {
+        self.outputs.iter().filter(|o| o.used).count()
+    }
+
+    /// Whether the card's switch "use in the preset" works.
+    pub fn can_use(&self, output: usize) -> bool {
+        self.outputs
+            .get(output)
+            .is_some_and(|o| o.used || (!o.on_desktop && self.used() < MAX_OUTPUTS))
+    }
+
+    /// Puts the display into the preset, or leaves it out: the engine then does not touch it.
+    pub fn set_used(&mut self, output: usize, on: bool) {
+        if self.can_use(output) {
+            self.outputs[output].used = on;
+        }
+    }
+
+    /// The connected displays that an output of the preset can be given.
+    pub fn free_displays<'a>(&self, inv: &'a Inventory) -> Vec<&'a DisplayInfo> {
+        let taken = |i: &DisplayInfo| {
+            let mut used = self.outputs.iter().filter(|o| o.used);
+            used.any(|o| same_display(&o.monitor, &i.monitor))
+        };
+        inv.displays
+            .iter()
+            .filter(|i| !i.on_desktop && !taken(i))
+            .collect()
+    }
+
+    /// The output moves to another display with its picture, and with its mode when the display
+    /// offers it.
+    pub fn give(&mut self, output: usize, monitor: &str, inv: &Inventory) {
+        let free = self.free_displays(inv);
+        let Some(to) = free.into_iter().find(|i| i.monitor == monitor) else {
+            return;
+        };
+        let Some(o) = self.outputs.get_mut(output).filter(|o| o.used) else {
+            return;
+        };
+        o.monitor = to.monitor.clone();
+        o.connected = true;
+        o.on_desktop = false;
+        if !to.modes.is_empty() {
+            let kept = o.mode.and_then(|m| pick_mode(&to.modes, m));
+            o.mode = Some(to.modes[kept.unwrap_or(0)]);
+        }
+        // The display's own card.
+        self.outputs
+            .retain(|o| o.used || !same_display(&o.monitor, monitor));
+    }
+
+    /// Said above the cards when the preset's displays and the connected ones do not match.
+    pub fn fit_note(&self, inv: &Inventory) -> Option<String> {
+        if self.surround {
+            return None;
+        }
+        let missing = self
+            .outputs
+            .iter()
+            .filter(|o| o.used && !o.connected)
+            .count();
+        let free = self.free_displays(inv).len();
+        if missing == 0 {
+            return (free > 0 && self.used() == MAX_OUTPUTS).then(|| {
+                format!(
+                    "Preset môže použiť najviac {MAX_OUTPUTS} displeje. \
+                     Nepoužité pripojené displeje: {free}."
+                )
+            });
+        }
+        let what = match free {
+            0 => "Tieto výstupy vynechaj, alebo pripoj ďalšie displeje.",
+            n if n < missing => {
+                "Vyber im displej na ich kartách. Na všetky displeje nestačia: \
+                 ostatné výstupy vynechaj, alebo pripoj ďalšie."
+            }
+            _ => "Vyber im displej na ich kartách.",
+        };
+        Some(format!(
+            "Výstupy bez pripojeného displeja: {missing}, voľné pripojené displeje: {free}. {what}"
+        ))
     }
 
     fn picture_index(&mut self, s: &Source) -> usize {
@@ -227,26 +381,6 @@ impl Draft {
         }
         self.pictures.push(s.clone());
         self.pictures.len() - 1
-    }
-
-    fn add_displays(&mut self, inv: &Inventory) {
-        for i in &inv.displays {
-            if self.outputs.len() >= MAX_OUTPUTS {
-                return;
-            }
-            if !self
-                .outputs
-                .iter()
-                .any(|o| same_display(&o.monitor, &i.monitor))
-            {
-                self.outputs.push(DraftOutput {
-                    monitor: i.monitor.clone(),
-                    mode: i.modes.first().copied(),
-                    picture: None,
-                    connected: true,
-                });
-            }
-        }
     }
 
     /// Joins the displays into the configured wide output, or parts them. The first picture
@@ -262,12 +396,16 @@ impl Draft {
                 mode: wide.mode,
                 picture: (!self.pictures.is_empty()).then_some(0),
                 connected: true,
+                on_desktop: false,
+                used: true,
             }];
+            self.surround = true;
         } else {
+            self.surround = false;
             self.outputs.clear();
-            self.add_displays(inv);
+            self.refresh(inv);
+            self.use_all();
         }
-        self.surround = on;
     }
 
     /// The sender's picture in `cols` × `rows` equal slices (1 × 1 = whole). Its slices until
@@ -306,8 +444,9 @@ impl Draft {
         }
     }
 
-    /// Sets one number of a slice, kept inside a picture of `width` × `height`.
-    pub fn set_side(&mut self, picture: usize, side: Side, value: u32, width: u32, height: u32) {
+    /// Sets one number of a slice, kept inside a picture of `size` (`None` = not known).
+    pub fn set_side(&mut self, picture: usize, side: Side, value: u32, size: Option<(u32, u32)>) {
+        let (width, height) = size.unwrap_or((u32::MAX, u32::MAX));
         let Some(c) = self.pictures.get_mut(picture).and_then(|p| p.crop.as_mut()) else {
             return;
         };
@@ -321,7 +460,20 @@ impl Draft {
         c.height = c.height.min(height - c.y.min(height));
     }
 
-    /// The preset to save. A display that is neither connected nor used is left out.
+    /// How large the sender's picture is drawn: as it is now, else as far as its slices reach.
+    pub fn drawn_size(&self, sender: &str, inv: &Inventory) -> (u32, u32) {
+        inv.sender_size(sender).unwrap_or_else(|| {
+            self.pictures
+                .iter()
+                .filter(|p| p.sender == sender)
+                .filter_map(|p| p.crop)
+                .map(|c| (c.x.saturating_add(c.width), c.y.saturating_add(c.height)))
+                .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
+                .unwrap_or((1920, 1080))
+        })
+    }
+
+    /// The preset to save.
     pub fn preset(&self) -> Preset {
         Preset {
             name: self.name.trim().to_string(),
@@ -329,7 +481,7 @@ impl Draft {
             outputs: self
                 .outputs
                 .iter()
-                .filter(|o| o.connected || o.picture.is_some())
+                .filter(|o| o.used)
                 .map(|o| Output {
                     monitor: o.monitor.clone(),
                     mode: o.mode,
@@ -361,10 +513,7 @@ impl Draft {
         let p = self.pictures.get(o.picture?)?;
         let (w, h) = match p.crop {
             Some(c) => (c.width, c.height),
-            None => {
-                let s = inv.senders.iter().find(|s| s.name == p.sender)?;
-                (s.width, s.height)
-            }
+            None => inv.sender_size(&p.sender)?,
         };
         ((w, h) != (m.width, m.height)).then(|| {
             format!(

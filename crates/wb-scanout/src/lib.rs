@@ -3,6 +3,8 @@
 
 #![cfg(windows)]
 
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 use wb_core::connector::{Connector, TargetName};
 use wb_core::preset::{pick_mode, Mode};
 use wb_core::preset_edit::rate_text;
@@ -118,8 +120,15 @@ fn connector(t: &DisplayTarget, m: &DisplayMonitor, monitor: &str) -> Option<Con
         )
         .ok();
     let c = Connector::from_windows(physical, name);
-    // All that Windows says, to compare with the print on the card (#40).
-    tracing::info!(monitor, physical, target = ?t.AdapterRelativeId(), ?name, connector = ?c, "connector of a display");
+    // All that Windows says, to compare with the print on the card (#40). An open page asks
+    // every few seconds, so only what is new.
+    static LOGGED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    let said = format!("{physical} {:?} {name:?} {c:?}", t.AdapterRelativeId());
+    let mut logged = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+    if logged.get(monitor) != Some(&said) {
+        tracing::info!(monitor, physical, target = ?t.AdapterRelativeId(), ?name, connector = ?c, "connector of a display");
+        logged.insert(monitor.to_string(), said);
+    }
     c
 }
 

@@ -37,7 +37,9 @@ fn main() {
             // The displays and senders as the preset page gets them (#40).
             "--inventory" => {
                 let cfg = Config::load(&config_path).unwrap_or_default();
-                let inv = wb_service::inventory::read(&cfg);
+                let file = PathBuf::from(ROOT).join("presets.json");
+                let presets = wb_service::presets::PresetStore::open(file, &cfg).get();
+                let inv = wb_service::inventory::read(&cfg, &presets);
                 println!("{}", serde_json::to_string_pretty(&inv).expect("json"));
                 return;
             }
@@ -172,9 +174,9 @@ fn main() {
     )));
     let api_windows = windows.clone();
     let api_status = status.clone();
-    let icfg = cfg.clone();
+    let (icfg, ipresets) = (cfg.clone(), presets.clone());
     let inventory = Arc::new(wb_service::inventory::InventorySource::new(move || {
-        wb_service::inventory::read(&icfg)
+        wb_service::inventory::read(&icfg, &ipresets.get())
     }));
     let api_presets = presets.clone();
     let numbers = Arc::new(wb_service::numbers::Numbers::default());
