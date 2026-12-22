@@ -773,7 +773,7 @@ pub fn run(job: Job) -> Result<()> {
                             // Never waits: a reader of the page costs at most one entry.
                             if job.lead {
                                 let at = crate::qpc::at(reader.sampled());
-                                if let Some(a) = looks.new_picture(at, qpc_hz) {
+                                if let Some(a) = looks.new_picture(at, qpc_hz, guard_us) {
                                     if let Ok(mut log) = job.arrivals.try_lock() {
                                         log.push(sender_name, a);
                                     }

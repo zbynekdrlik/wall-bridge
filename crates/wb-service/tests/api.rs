@@ -907,8 +907,13 @@ async fn the_running_outputs_are_asked_to_show_the_numbers_of_their_cards() {
 async fn api_arrivals_gives_the_pictures_in_the_pcs_counter() {
     let mut log = wb_core::arrivals::ArrivalLog::default();
     let now = wb_service::qpc::now();
-    for (qpc, exact) in [(now - 2, true), (now - 1, false)] {
-        log.push("Arena", wb_core::arrivals::Arrival { qpc, exact });
+    for (qpc, late_max_us, exact) in [(now - 2, 900, true), (now - 1, 4_000, false)] {
+        let a = wb_core::arrivals::Arrival {
+            qpc,
+            late_max_us,
+            exact,
+        };
+        log.push("Arena", a);
     }
     let app = router(
         Arc::new(RwLock::new(status())),
@@ -929,7 +934,10 @@ async fn api_arrivals_gives_the_pictures_in_the_pcs_counter() {
     assert!(v["qpc_now"].as_i64().unwrap() >= now);
     assert_eq!(
         v["arrivals"],
-        serde_json::json!([{"qpc": now - 2, "exact": true}, {"qpc": now - 1, "exact": false}])
+        serde_json::json!([
+            {"qpc": now - 2, "late_max_us": 900, "exact": true},
+            {"qpc": now - 1, "late_max_us": 4_000, "exact": false}
+        ])
     );
 }
 

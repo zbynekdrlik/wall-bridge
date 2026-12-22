@@ -3,7 +3,11 @@
 use wb_core::arrivals::{Arrival, ArrivalLog, Looks, KEPT};
 
 fn at(qpc: i64) -> Arrival {
-    Arrival { qpc, exact: true }
+    Arrival {
+        qpc,
+        late_max_us: 1,
+        exact: true,
+    }
 }
 
 #[test]
@@ -29,30 +33,35 @@ fn another_sender_starts_anew() {
     assert_eq!((l.sender(), l.arrivals()), ("Other", vec![at(2)]));
 }
 
-/// Ticks per second: one tick is a µs.
-const HZ: i64 = 1_000_000;
+/// Ticks per second, as on Windows: ten a µs.
+const HZ: i64 = 10_000_000;
+const PAUSE_US: u64 = 3_500;
+
+/// The next picture at `us`: how late it can be, and whether it counts as exact.
+fn next(l: &mut Looks, us: i64) -> Option<(u64, bool)> {
+    let a = l.new_picture(us * 10, HZ, PAUSE_US)?;
+    assert_eq!(a.qpc, us * 10);
+    Some((a.late_max_us, a.exact))
+}
 
 #[test]
-fn a_picture_is_exact_only_right_after_a_look_at_the_old_one() {
+fn a_picture_is_exact_when_no_pause_lay_before_the_look_that_found_it() {
     let mut l = Looks::default();
-    l.same(10_000);
-    let a = l.new_picture(12_000, HZ).unwrap();
-    assert_eq!((a.qpc, a.exact), (12_000, true));
-    // One tick more than the longest polling step: a pause before the vblank, or waits for the
-    // sender's lock, lie between the two looks.
-    l.same(20_000);
-    assert!(!l.new_picture(22_001, HZ).unwrap().exact);
+    l.same(10_000 * 10);
+    assert_eq!(next(&mut l, 13_499), Some((3_499, true)));
+    l.same(20_000 * 10);
+    assert_eq!(next(&mut l, 23_500), Some((3_500, false)));
     // The look that found a picture is a look at the old one for the next.
-    assert!(l.new_picture(23_000, HZ).unwrap().exact);
-    assert!(!l.new_picture(40_000, HZ).unwrap().exact);
+    assert_eq!(next(&mut l, 24_500), Some((1_000, true)));
+    assert_eq!(next(&mut l, 40_000), Some((15_500, false)));
 }
 
 #[test]
 fn the_first_look_at_a_texture_is_no_new_picture() {
     let mut l = Looks::default();
-    assert_eq!(l.new_picture(1_000, HZ), None);
-    assert!(l.new_picture(2_000, HZ).unwrap().exact);
+    assert_eq!(next(&mut l, 1_000), None);
+    assert_eq!(next(&mut l, 2_000), Some((1_000, true)));
     // Opened again while the picture stands still.
     l.forget();
-    assert_eq!(l.new_picture(3_000, HZ), None);
+    assert_eq!(next(&mut l, 3_000), None);
 }
