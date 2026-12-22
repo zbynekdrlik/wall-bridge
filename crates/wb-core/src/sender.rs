@@ -151,9 +151,11 @@ impl SenderWatch {
         self.connected = false;
     }
 
-    /// The engine made a new graphics device; nothing is open on it.
+    /// The engine made a new graphics device; nothing is open on it. The failures were the old
+    /// device's, so the handle is opened at the next check without a back-off.
     pub fn device_replaced(&mut self) {
         self.forget();
+        self.failures = 0;
     }
 
     /// One check. `seen` is `None` when the sender's mapping cannot be read. A readable
