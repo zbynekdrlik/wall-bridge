@@ -33,7 +33,7 @@ It started as an MVP inside songplayer (zbynekdrlik/songplayer#259, 29.10.2026).
   - It installs into `C:\ProgramData\WallBridge\app\<version>` and keeps one rollback version.
   - It registers the tasks `\WallBridge\` Engine (logon of `Resolume`, restart every minute), Tray, Watchdog (SYSTEM, every minute) and Update (SYSTEM, hourly).
 - Autoupgrade follows the stable release, installs only 03:00–05:00, and rolls back when unhealthy. `autoupdate.disabled` stops it; `channel.txt` = `dev` follows `dev-latest`.
-- Status: `http://10.77.9.21:8930/api/status`, the last hour of 10 s pacing windows `/api/windows?since_ms=<unix ms>` (#36, read by songplayer's wall gate), dashboard `http://10.77.9.21:8930/`. Logs: `C:\ProgramData\WallBridge\logs\` (engine, install, watchdog); tray log `%LOCALAPPDATA%\WallBridge\logs`.
+- Status: `http://10.77.9.21:8930/api/status`, the last hour of 10 s pacing windows `/api/windows?since_ms=<unix ms>` (#36, read by songplayer's wall gate), the instants of the last 128 pictures `/api/arrivals` (QPC ticks, #33, for songplayer's sender), dashboard `http://10.77.9.21:8930/`. Logs: `C:\ProgramData\WallBridge\logs\` (engine, install, watchdog); tray log `%LOCALAPPDATA%\WallBridge\logs`.
 - Diagnostics on the PC: `wall-bridge.exe --topology read` (and `separate` for a restore test, wall goes dark).
   - `wall-bridge.exe` is a GUI-subsystem exe (no console window at logon). From PowerShell, send its output to a file: `Start-Process -Wait -NoNewWindow -RedirectStandardOutput out.txt`. `& exe` loses the output (os error 232). The installer uses `Get-ExeVersion`.
 - The old MVP stays in `C:\ProgramData\SongPlayer\diag\wall-bridge\mvp\` for rollback.

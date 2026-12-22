@@ -1,4 +1,5 @@
 //! Pure wall-bridge logic: pacing, sender watch, health, status, config.
+pub mod arrivals;
 pub mod config;
 pub mod connector;
 pub mod crash_keep;

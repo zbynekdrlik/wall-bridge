@@ -8,6 +8,7 @@ pub mod inventory;
 pub mod logging;
 pub mod numbers;
 pub mod presets;
+pub mod qpc;
 pub mod scene;
 
 #[cfg(windows)]

@@ -79,6 +79,7 @@ async fn main() {
         Arc::new(RwLock::new(wb_core::window_log::WindowLog::new(
             wb_core::window_log::WINDOW_LOG_LEN,
         ))),
+        Arc::default(),
         presets,
         Arc::new(wb_service::inventory::InventorySource::new(
             wb_core::config::Config::default(),

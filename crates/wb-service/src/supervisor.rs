@@ -2,7 +2,7 @@
 //! preset, and the way back when that one does not come up. `wb_core::switcher` decides, this
 //! module starts and stops.
 
-use crate::api::{Shared, SharedWindows};
+use crate::api::{Shared, SharedArrivals, SharedWindows};
 use crate::engine::{self, Halt, Job};
 use crate::numbers::Numbers;
 use crate::presets::{PresetStore, SaveError, SwitchRequest};
@@ -33,6 +33,7 @@ pub struct Engine {
     pub cfg: Config,
     pub status: Shared,
     pub windows: SharedWindows,
+    pub arrivals: SharedArrivals,
     pub reacquire: Arc<AtomicBool>,
     pub stop: Arc<AtomicBool>,
     pub keep: KeepSurround,
@@ -323,6 +324,7 @@ impl Engine {
                 lead: index == plan.lead(),
                 status: self.status.clone(),
                 windows: self.windows.clone(),
+                arrivals: self.arrivals.clone(),
                 reacquire: self.reacquire.clone(),
                 numbers: self.numbers.clone(),
                 halt: workers.halt.clone(),

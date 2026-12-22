@@ -187,6 +187,8 @@ fn main() {
         wb_core::window_log::WINDOW_LOG_LEN,
     )));
     let api_windows = windows.clone();
+    let arrivals = wb_service::api::SharedArrivals::default();
+    let api_arrivals = arrivals.clone();
     let api_status = status.clone();
     let api_presets = presets.clone();
     let numbers = Arc::new(wb_service::numbers::Numbers::default());
@@ -204,6 +206,7 @@ fn main() {
                     let app = wb_service::api::router(
                         api_status,
                         api_windows,
+                        api_arrivals,
                         api_presets,
                         inventory,
                         api_numbers,
@@ -226,6 +229,7 @@ fn main() {
         cfg,
         status,
         windows,
+        arrivals,
         reacquire,
         stop,
         keep,

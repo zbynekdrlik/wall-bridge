@@ -7,13 +7,14 @@
 //! - the graphics driver resets → new D3D11 device, then the display and the sender again;
 //! - the sender disappears → hold the last picture, status `degraded`.
 
-use crate::api::{Shared, SharedWindows};
+use crate::api::{Shared, SharedArrivals, SharedWindows};
 use crate::numbers::{Numbers, OnOutput};
 use crate::scaler::Scaler;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tracing::{debug, error, info, warn};
+use wb_core::arrivals::Arrival;
 use wb_core::config::Config;
 use wb_core::miss_diag::{join_labels, Miss, ReportTime, SlowPoll, SLOW_POLL_US};
 use wb_core::numbers::Step;
@@ -318,6 +319,8 @@ pub struct Job {
     pub lead: bool,
     pub status: Shared,
     pub windows: SharedWindows,
+    /// The lead output writes `/api/arrivals` (#33).
+    pub arrivals: SharedArrivals,
     /// The keeper re-specialized the wall; drop the target and acquire it again.
     pub reacquire: Arc<AtomicBool>,
     /// The page wants the outputs to show their numbers (#40).
@@ -729,8 +732,10 @@ pub fn run(job: Job) -> Result<()> {
 
             // Watch the sender until shortly before the next vblank.
             let budget = std::time::Duration::from_micros(period_us.saturating_sub(guard_us));
+            let mut looked = false;
             while wake.elapsed() < budget {
                 let mut arrived_off_us = None;
+                let mut arrived_qpc = 0;
                 let mut arrived_slot = None;
                 let t = Instant::now();
                 // Never wait for Arena's mutex past the guard.
@@ -738,6 +743,7 @@ pub fn run(job: Job) -> Result<()> {
                 let probe = reader.poll(&ctx, left_ms.min(2), || {
                     let off_us = wake.elapsed().as_micros() as u64;
                     arrived_off_us = Some(off_us);
+                    arrived_qpc = crate::qpc::now();
                     let slot = pacer.arrive(off_us as f64 / period_us as f64);
                     arrived_slot = Some(slot);
                     match scaler.as_ref().and_then(Scaler::input) {
@@ -764,6 +770,13 @@ pub fn run(job: Job) -> Result<()> {
                     Ok(Probe::New) => {
                         if let Some(us) = arrived_off_us {
                             arrivals.push(us);
+                            // Never waits: a reader of the page costs at most one entry.
+                            if job.lead {
+                                if let Ok(mut log) = job.arrivals.try_lock() {
+                                    let (qpc, exact) = (arrived_qpc, looked);
+                                    log.push(sender_name, Arrival { qpc, exact });
+                                }
+                            }
                         }
                         let at = now_ms();
                         watch.picture(at);
@@ -780,6 +793,7 @@ pub fn run(job: Job) -> Result<()> {
                         break;
                     }
                     Ok(Probe::Same) => {
+                        looked = true;
                         std::thread::sleep(std::time::Duration::from_micros(PROBE_SLEEP_US))
                     }
                     Ok(Probe::LockTimeout) => lock_timeouts += 1,
