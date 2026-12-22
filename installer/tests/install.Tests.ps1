@@ -259,4 +259,19 @@ Describe 'Disable-GraphicsPerfMonitor' {
         { Disable-GraphicsPerfMonitor -Root $root } | Should -Not -Throw
         Get-Content (Join-Path $root 'logs\install.log') -Raw | Should -Match 'could not switch off GraphicsPerfSvc: .*Access is denied'
     }
+    It 'does not wait for a service that hangs while stopping' {
+        $root = Join-Path $TestDrive 'gps-hang'
+        Mock -ModuleName WallBridge.Install Get-Service { [pscustomobject]@{ Name = 'GraphicsPerfSvc'; Status = 'Running'; StartType = 'Manual' } }
+        Mock -ModuleName WallBridge.Install Set-Service {}
+        Mock -ModuleName WallBridge.Install Stop-Service {}
+        Disable-GraphicsPerfMonitor -Root $root
+        Should -Invoke -ModuleName WallBridge.Install Stop-Service -Times 1 -Exactly -ParameterFilter { $NoWait }
+    }
+    It 'lets the install go on when the log cannot be written' {
+        Mock -ModuleName WallBridge.Install Get-Service { [pscustomobject]@{ Name = 'GraphicsPerfSvc'; Status = 'Running'; StartType = 'Manual' } }
+        Mock -ModuleName WallBridge.Install Set-Service {}
+        Mock -ModuleName WallBridge.Install Stop-Service {}
+        Mock -ModuleName WallBridge.Install Write-InstallLog { throw 'install.log is in use' }
+        { Disable-GraphicsPerfMonitor -Root $TestDrive -WarningAction SilentlyContinue } | Should -Not -Throw
+    }
 }

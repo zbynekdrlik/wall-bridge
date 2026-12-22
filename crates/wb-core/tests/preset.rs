@@ -121,6 +121,13 @@ fn outputs_are_one_to_four_different_displays() {
         p.validate(),
         Err(PresetError::DuplicateMonitor("LED0".into()))
     );
+    // The id is matched as a substring, so a part of another output's id is the same display.
+    for (a, b) in [("GSM779", "GSM779465795"), ("GSM779465795", "GSM779")] {
+        let mut p = event();
+        p.outputs[0].monitor = a.into();
+        p.outputs[2].monitor = b.into();
+        assert_eq!(p.validate(), Err(PresetError::DuplicateMonitor(b.into())));
+    }
     let mut p = event();
     p.outputs[1].monitor = String::new();
     assert_eq!(p.validate(), Err(PresetError::EmptyMonitor));
