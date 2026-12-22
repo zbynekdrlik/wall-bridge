@@ -2,4 +2,5 @@
 //! Pure logic, tested on Linux; the Windows shell is `main.rs`.
 
 pub mod promote;
+pub mod url;
 pub mod view;
