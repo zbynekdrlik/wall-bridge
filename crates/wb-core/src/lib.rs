@@ -7,6 +7,7 @@ pub mod miss_diag;
 pub mod pacing;
 pub mod preset;
 pub mod region_watch;
+pub mod scene;
 pub mod sender;
 pub mod slow_show;
 pub mod spout_lock;
