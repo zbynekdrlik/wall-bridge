@@ -298,6 +298,12 @@ pub fn foreign_span(targets: &[String], monitor: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Whether the display is there and Windows has it on the desktop. A list without it says
+/// nothing about it.
+pub fn on_desktop(targets: &[String], monitor: &str) -> bool {
+    wall_target_present(targets, monitor) && !specialized_from_targets(targets, monitor)
+}
+
 /// Whether `id` is of the same make as the wall's own panels: a joined wall takes the EDID make
 /// (3 letters of the vendor, 4 digits of the product) of its first panel.
 pub fn same_make(id: &str, wall: &str) -> bool {

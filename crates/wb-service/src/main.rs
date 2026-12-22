@@ -38,7 +38,11 @@ fn main() {
             // keeper (e2e/snv/stall-test.ps1).
             "--wall-to-desktop" => {
                 let cfg = Config::load(&config_path).unwrap_or_default();
-                match wb_scanout::set_off_desktop(|id| id.contains(&cfg.wall.monitor), false) {
+                match wb_scanout::set_off_desktop(
+                    |id| id.contains(&cfg.wall.monitor),
+                    false,
+                    |_| {},
+                ) {
                     Ok(n) => println!("put on the desktop: {n:?}"),
                     Err(e) => {
                         eprintln!("{e:?}");

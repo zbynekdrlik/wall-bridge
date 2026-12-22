@@ -33,11 +33,10 @@ impl Taken {
         self.lock().iter().cloned().collect()
     }
 
-    /// The displays that a worker has just taken off the desktop.
-    pub fn add(&self, monitors: Vec<String>) {
-        if !monitors.is_empty() {
-            let mut ids = self.lock();
-            ids.extend(monitors);
+    /// A worker is about to take the display off the desktop.
+    pub fn add(&self, monitor: &str) {
+        let mut ids = self.lock();
+        if ids.insert(monitor.to_string()) {
             self.store(&ids);
         }
     }

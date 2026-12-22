@@ -334,9 +334,11 @@ pub struct Job {
 }
 
 /// One display is opened at a time: applying a mode fails when another output changed the
-/// display state in between. The keeper holds it while it parts the wall: a worker that takes a
+/// display state in between. The keeper holds it while it parts or joins the wall: a worker that takes a
 /// panel meanwhile makes the driver refuse the new layout (22.12.2026, #40).
 pub static OPENING: Mutex<()> = Mutex::new(());
+
+const OPENING_LOOK: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// For each output: drop the display and open it again, because Windows put it on the desktop.
 pub type Reacquire = [AtomicBool; MAX_OUTPUTS];
@@ -436,15 +438,23 @@ pub fn run(job: Job) -> Result<()> {
         }
         // 1) Acquire the wall.
         let opened = {
-            let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
-            // The outputs before this one may have taken long.
-            if halt.now() {
-                return Ok(());
-            }
+            // The outputs before this one, or the keeper, may take long.
+            let _one = loop {
+                if halt.now() {
+                    return Ok(());
+                }
+                match OPENING.try_lock() {
+                    Ok(l) => break l,
+                    Err(TryLockError::Poisoned(l)) => break l.into_inner(),
+                    Err(TryLockError::WouldBlock) => std::thread::sleep(OPENING_LOOK),
+                }
+            };
+            // Meant for the display as it was before this open.
+            job.reacquire[job.index].store(false, Ordering::SeqCst);
             let monitor = &job.output.monitor;
             let mine = |id: &str| id.contains(monitor.as_str());
             let free = if job.output.take {
-                wb_scanout::set_off_desktop(mine, true).map(|ids| job.taken.add(ids))
+                wb_scanout::set_off_desktop(mine, true, |id| job.taken.add(id)).map(|_| ())
             } else {
                 Ok(())
             };

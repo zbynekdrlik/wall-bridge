@@ -74,10 +74,12 @@ fn is_special(t: &DisplayTarget) -> windows::core::Result<bool> {
 /// "Remove display from desktop" of Windows Settings, on or off, for every connected display
 /// whose StableMonitorId `pick` takes (#40). Returns once Windows shows them so, with the ids of
 /// those changed. Windows remembers it for the display. The last display of the desktop is never
-/// taken.
+/// taken. `before` gets the id right before its display is switched, so a caller that keeps a
+/// list has it also when Windows then answers late.
 pub fn set_off_desktop(
     pick: impl Fn(&str) -> bool,
     off: bool,
+    mut before: impl FnMut(&str),
 ) -> windows::core::Result<Vec<String>> {
     let m = DisplayManager::Create(DisplayManagerOptions::None)?;
     let mut changed = vec![];
@@ -121,6 +123,7 @@ pub fn set_off_desktop(
         {
             *to = c;
         }
+        before(&monitor);
         let code = unsafe { DisplayConfigSetDeviceInfo(&set.header) };
         step("desktop switch", WIN32_ERROR(code as u32).ok())?;
         tracing::info!(%monitor, off, "display taken off the desktop or put back");
@@ -310,7 +313,8 @@ pub fn modes_not_offered(want: &[(&str, Mode)]) -> windows::core::Result<Vec<Str
                     hz_milli,
                 })
                 .collect();
-            if pick_mode(&offered, *mode).is_none() {
+            // An empty list is an unread one.
+            if !offered.is_empty() && pick_mode(&offered, *mode).is_none() {
                 let mode = mode_text(*mode);
                 out.push(format!("Displej {monitor} neponúka {mode}."));
             }

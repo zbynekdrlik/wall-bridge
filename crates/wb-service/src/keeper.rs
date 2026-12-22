@@ -12,7 +12,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::{error, info, warn};
 use wb_core::config::{drift_warnings, Config};
 use wb_core::status::{
-    foreign_span, panels_off_desktop, same_make, specialized_from_targets, wall_target_present,
+    foreign_span, on_desktop, panels_off_desktop, same_make, specialized_from_targets,
+    wall_target_present,
 };
 use wb_core::topology::{
     decide, list_panels, part, span_live, Grid, KeeperAction, KeeperHistory, Step, WallDef,
@@ -84,7 +85,7 @@ fn restore(nv: &Nvapi, def: &WallDef, steps: &[Step], cfg: &Config, pinned: &Raw
     for step in steps {
         if *step == Step::Desktop {
             info!(?step, "restore step");
-            if let Err(e) = wb_scanout::set_off_desktop(|id| same_make(id, wall), false) {
+            if let Err(e) = wb_scanout::set_off_desktop(|id| same_make(id, wall), false, |_| {}) {
                 error!(?step, err = ?e, "restore: the wall does not go back to the desktop");
                 return false;
             }
@@ -115,8 +116,10 @@ fn restore(nv: &Nvapi, def: &WallDef, steps: &[Step], cfg: &Config, pinned: &Raw
                 std::thread::sleep(SETTLE);
             }
             Step::VerifyApart => {
-                if wall_target_present(&targets(), wall) {
-                    error!("restore: the wall is still joined");
+                // An unread list is no proof.
+                let t = targets();
+                if t.is_empty() || wall_target_present(&t, wall) {
+                    error!(targets = ?t, "restore: the wall is still joined");
                     return false;
                 }
             }
@@ -137,7 +140,7 @@ fn restore(nv: &Nvapi, def: &WallDef, steps: &[Step], cfg: &Config, pinned: &Raw
                     return false;
                 }
                 warn!("wall is back on the desktop, removing it again");
-                if let Err(e) = wb_scanout::set_off_desktop(|id| id.contains(wall), true) {
+                if let Err(e) = wb_scanout::set_off_desktop(|id| id.contains(wall), true, |_| {}) {
                     error!(err = ?e, "restore: wall still on the desktop");
                     return false;
                 }
@@ -177,7 +180,12 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<Reacquire>, keep: KeepSur
             }
         }
         if !*kept {
-            if wall_target_present(&targets(), &cfg.wall.monitor) {
+            let before = targets();
+            if !before.is_empty() && !wall_target_present(&before, &cfg.wall.monitor) {
+                h.gave_up = false;
+                gave_up_logged = false;
+            }
+            if wall_target_present(&before, &cfg.wall.monitor) {
                 let _no_worker = OPENING.lock().unwrap_or_else(|e| e.into_inner());
                 let action = part(&mut h, now_ms());
                 act(&action, nv.as_ref(), &def, &cfg, &pinned, &mut h);
@@ -203,7 +211,7 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<Reacquire>, keep: KeepSur
                     .push("Surround: the joined wall cannot be parted".into());
             }
             for (i, o) in st.outputs.iter().enumerate() {
-                if held.get(i) == Some(&true) && !o.display.specialized {
+                if held.get(i) == Some(&true) && on_desktop(&live_targets, &o.monitor) {
                     warn!(monitor = %o.monitor, "display is back on the desktop, taking it again");
                     reacquire[i].store(true, Ordering::SeqCst);
                 }
@@ -254,6 +262,8 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<Reacquire>, keep: KeepSur
         if let KeeperAction::Restore(steps) = &action {
             warn!(?steps, grids = ?read, "surround layout differs from the definition, restoring");
         }
+        // An output that waits for the wall opens it when all is done, the flag below included.
+        let no_worker = OPENING.lock().unwrap_or_else(|e| e.into_inner());
         let ok = act(&action, nv.as_ref(), &def, &cfg, &pinned, &mut h);
         if let (true, KeeperAction::Restore(steps)) = (ok, &action) {
             if steps.contains(&Step::Specialize) {
@@ -266,6 +276,7 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<Reacquire>, keep: KeepSur
                 continue;
             }
         }
+        drop(no_worker);
 
         let mut warnings = drift_warnings(&cfg.topology, os, driver);
         if h.unknown {

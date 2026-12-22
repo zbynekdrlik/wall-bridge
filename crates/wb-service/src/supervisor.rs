@@ -221,7 +221,7 @@ impl Engine {
             same_make(id, wall) || next.outputs.iter().any(|o| id.contains(o.monitor.as_str()))
         };
         self.taken.give_back(stays, |monitor| {
-            match wb_scanout::set_off_desktop(|id| id == monitor, false) {
+            match wb_scanout::set_off_desktop(|id| id == monitor, false, |_| {}) {
                 Ok(_) => wall_target_present(&targets(), monitor),
                 Err(e) => {
                     warn!(%monitor, err = ?e, "display not given back to the desktop");

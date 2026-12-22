@@ -81,6 +81,9 @@ pub struct Inventory {
     /// What `surround` is joined from.
     #[serde(default)]
     pub joined: Option<JoinedDisplays>,
+    /// The joined wall is there now; `surround` says only how it would be.
+    #[serde(default)]
+    pub wall_there: bool,
 }
 
 /// PCI vendor of Windows' software adapter, where virtual displays hang.
@@ -113,6 +116,7 @@ impl Inventory {
     pub fn from_seen(seen: Vec<SeenDisplay>, senders: Vec<SenderInfo>, cfg: &Config) -> Inventory {
         let wall = cfg.topology.enabled.then_some(cfg.wall.monitor.as_str());
         Inventory {
+            wall_there: wall.is_some_and(|w| seen.iter().any(|d| same_display(&d.monitor, w))),
             displays: seen
                 .into_iter()
                 .filter(|d| SeenDisplay::is_output(d.vendor, &d.monitor, cfg))
@@ -357,11 +361,7 @@ impl Draft {
         let (Some(o), Some(wide)) = (self.outputs.get(output), &inv.surround) else {
             return false;
         };
-        let panel = |id: &str| same_make(id, &wide.monitor);
-        !self.surround
-            && !o.connected
-            && panel(&o.monitor)
-            && !inv.displays.iter().any(|i| panel(&i.monitor))
+        inv.wall_there && !self.surround && !o.connected && same_make(&o.monitor, &wide.monitor)
     }
 
     /// Said above the cards when the preset's displays and the connected ones do not match.
