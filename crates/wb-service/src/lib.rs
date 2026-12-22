@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod arena_api;
+pub mod atomic;
 pub mod crash_keep;
 pub mod logging;
 pub mod scene;
