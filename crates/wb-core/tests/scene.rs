@@ -370,10 +370,13 @@ fn a_crash_code_is_enough_without_a_crash_folder() {
         assert_eq!(with(Some(code), SHOW_LOG), Ok(()), "{code:#x}");
         assert_eq!(with(Some(code), QUIT_LOG), Err(Why::QuitCrash), "{code:#x}");
     }
-    // A quit, a process someone ended, a logoff, Ctrl+C, unknown.
+    // A quit, a process someone ended (taskkill; PowerShell and .NET with -1), a logoff, Ctrl+C,
+    // unknown.
     for code in [
         Some(0),
         Some(1),
+        Some(0xFFFF_FFFF),
+        Some(0xD000_0000),
         Some(0x4001_0004),
         Some(0xBFFF_FFFF),
         Some(0xC000_013A),
