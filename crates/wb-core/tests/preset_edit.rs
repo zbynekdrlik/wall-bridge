@@ -30,6 +30,7 @@ fn inventory(displays: usize) -> Inventory {
                 name: format!("LED {i}"),
                 modes: vec![FHD],
                 connector: None,
+                on_desktop: false,
             })
             .collect(),
         senders: vec![sender("4K", 3840, 2160), sender("A", 1920, 1080)],
@@ -63,7 +64,7 @@ fn a_4k_spout_cut_in_four_goes_to_four_outputs() {
     assert!(d
         .outputs
         .iter()
-        .all(|o| o.connected && o.mode == Some(FHD) && o.picture.is_none()));
+        .all(|o| o.used && o.connected && o.mode == Some(FHD) && o.picture.is_none()));
     d.cut(&inv.senders[0], 2, 2);
     for (i, o) in d.outputs.iter_mut().enumerate() {
         o.picture = Some(i);
@@ -101,42 +102,211 @@ fn the_snv_preset_opens_and_saves_unchanged() {
     assert_eq!(d.preset(), snv);
 }
 
-#[test]
-fn a_used_display_that_is_gone_stays_and_an_unused_one_is_left_out() {
-    let mut p = empty();
-    for (m, used) in [("GONE_USED", true), ("GONE", false), ("LED0", false)] {
-        p.outputs.push(Output {
-            monitor: m.into(),
-            mode: None,
-            source: used.then(|| Source {
-                sender: "A".into(),
-                crop: None,
-            }),
-        });
+fn black(monitor: &str) -> Output {
+    Output {
+        monitor: monitor.into(),
+        mode: Some(FHD),
+        source: None,
     }
-    let d = Draft::open(&p, &inventory(2));
-    let seen: Vec<_> = d
-        .outputs
+}
+
+/// (monitor, used, connected) of every card.
+fn cards(d: &Draft) -> Vec<(&str, bool, bool)> {
+    d.outputs
         .iter()
-        .map(|o| (o.monitor.as_str(), o.connected))
-        .collect();
-    // LED0 is a part of the id LED0_X: the same display, not listed twice.
-    assert_eq!(
-        seen,
-        [
-            ("GONE_USED", false),
-            ("GONE", false),
-            ("LED0", true),
-            ("LED1_X", true)
-        ]
-    );
-    let saved: Vec<_> = d.preset().outputs.into_iter().map(|o| o.monitor).collect();
-    assert_eq!(saved, ["GONE_USED", "LED0", "LED1_X"]);
+        .map(|o| (o.monitor.as_str(), o.used, o.connected))
+        .collect()
 }
 
 #[test]
-fn never_more_than_four_outputs_are_listed() {
-    assert_eq!(Draft::open(&empty(), &inventory(6)).outputs.len(), 4);
+fn a_saved_preset_opens_as_it_is_and_offers_the_other_displays() {
+    let mut p = empty();
+    p.outputs = vec![black("GONE"), black("LED0")];
+    let inv = inventory(2);
+    let mut d = Draft::open(&p, &inv);
+    // LED0 is a part of the id LED0_X: the same display, not listed twice.
+    let want = [
+        ("GONE", true, false),
+        ("LED0", true, true),
+        ("LED1_X", false, true),
+    ];
+    assert_eq!(cards(&d), want);
+    assert_eq!(d.preset(), p);
+    d.set_used(2, true);
+    d.set_used(0, false);
+    let saved: Vec<_> = d.preset().outputs.into_iter().map(|o| o.monitor).collect();
+    assert_eq!(saved, ["LED0", "LED1_X"]);
+}
+
+#[test]
+fn a_new_preset_uses_at_most_four_displays_and_shows_the_others() {
+    let inv = inventory(6);
+    let mut d = Draft::open(&empty(), &inv);
+    assert_eq!(d.outputs.len(), 6);
+    let used = |d: &Draft| d.outputs.iter().filter(|o| o.used).count();
+    assert_eq!(used(&d), 4);
+    assert!(!d.can_use(4));
+    d.set_used(4, true);
+    assert_eq!(used(&d), 4);
+    assert_eq!(
+        d.fit_note(&inv).unwrap(),
+        "Preset môže použiť najviac 4 displeje. Nepoužité pripojené displeje: 2."
+    );
+    d.set_used(0, false);
+    assert!(d.can_use(4));
+    d.set_used(4, true);
+    assert!(d.outputs[4].used);
+    assert_eq!(used(&d), 4);
+    // No such card.
+    assert!(!d.can_use(9));
+    d.set_used(9, true);
+}
+
+#[test]
+fn a_display_on_the_desktop_is_left_out_and_cannot_be_put_in() {
+    let mut inv = inventory(3);
+    inv.displays[0].on_desktop = true;
+    let mut d = Draft::open(&empty(), &inv);
+    // The usable ones come first.
+    let want = [
+        ("LED1_X", true, true),
+        ("LED2_X", true, true),
+        ("LED0_X", false, true),
+    ];
+    assert_eq!(cards(&d), want);
+    assert!(d.outputs[2].on_desktop);
+    d.set_used(2, true);
+    assert_eq!(cards(&d), want);
+    assert_eq!(d.fit_note(&inv), None);
+    // Taken off the desktop it can be used; nothing is used by itself.
+    inv.displays[0].on_desktop = false;
+    d.refresh(&inv);
+    assert_eq!(cards(&d), want);
+    d.set_used(2, true);
+    assert!(d.outputs[2].used);
+
+    // A saved preset with a display that got onto the desktop keeps it, and it can go.
+    let p = d.preset();
+    inv.displays[1].on_desktop = true;
+    let mut d = Draft::open(&p, &inv);
+    assert!(d.outputs[0].used && d.outputs[0].on_desktop);
+    assert!(d.can_use(0));
+    d.set_used(0, false);
+    assert!(!d.can_use(0));
+}
+
+#[test]
+fn a_refresh_shows_what_is_there_and_keeps_the_edit() {
+    let inv = inventory(2);
+    let mut d = Draft::open(&empty(), &inv);
+    d.cut(&inv.senders[0], 2, 1);
+    d.outputs[1].picture = Some(1);
+    d.outputs[1].mode = None;
+    d.set_used(0, false);
+    let before = d.clone();
+    d.refresh(&inv);
+    assert_eq!(d, before);
+
+    // Display 1 is pulled out, 2 comes; the unused 0 went away.
+    let mut now = inventory(3);
+    now.displays.drain(..2);
+    d.refresh(&now);
+    let want = [("LED1_X", true, false), ("LED2_X", false, true)];
+    assert_eq!(cards(&d), want);
+    assert_eq!((d.outputs[0].picture, d.outputs[0].mode), (Some(1), None));
+    d.refresh(&inventory(2));
+    let want = [("LED1_X", true, true), ("LED0_X", false, true)];
+    assert_eq!(cards(&d), want);
+
+    // The joined wall stays one output.
+    d.set_surround(true, &inv);
+    assert!(d.outputs[0].used);
+    d.refresh(&inv);
+    assert_eq!(d.outputs.len(), 1);
+    assert!(d.outputs[0].connected);
+    d.refresh(&Inventory::default());
+    assert!(!d.outputs[0].connected);
+}
+
+#[test]
+fn a_preset_of_another_venue_moves_to_the_displays_here() {
+    let inv = inventory(6);
+    let mut p = Draft::open(&empty(), &inv).preset();
+    for (i, o) in p.outputs.iter_mut().enumerate() {
+        o.monitor = format!("OLD{i}");
+        o.source = Some(Source {
+            sender: "4K".into(),
+            crop: crop(i as u32 * 100, 0, 100, 100),
+        });
+    }
+    let mut inv = inventory(3);
+    inv.displays[2].on_desktop = true;
+    let near = Mode {
+        hz_milli: 59_940,
+        ..FHD
+    };
+    let small = Mode {
+        width: 1280,
+        height: 720,
+        hz_milli: 60_000,
+    };
+    inv.displays[0].modes = vec![small, near];
+    inv.displays[1].modes = vec![small];
+    let mut d = Draft::open(&p, &inv);
+    assert_eq!(d.outputs.len(), 7);
+    let free = |d: &Draft, inv: &Inventory| -> Vec<String> {
+        let free = d.free_displays(inv);
+        free.into_iter().map(|i| i.monitor.clone()).collect()
+    };
+    assert_eq!(free(&d, &inv), ["LED0_X", "LED1_X"]);
+    assert_eq!(
+        d.fit_note(&inv).unwrap(),
+        "Výstupy bez pripojeného displeja: 4, voľné pripojené displeje: 2. Vyber im displej na \
+         ich kartách. Na všetky displeje nestačia: ostatné výstupy vynechaj, alebo pripoj ďalšie."
+    );
+
+    d.give(0, "LED0_X", &inv);
+    d.give(1, "LED1_X", &inv);
+    // On the desktop, used by another output, not there: nothing changes.
+    for m in ["LED2_X", "LED0_X", "LED9_X"] {
+        d.give(2, m, &inv);
+    }
+    let want = [
+        ("LED0_X", true, true),
+        ("LED1_X", true, true),
+        ("OLD2", true, false),
+        ("OLD3", true, false),
+        ("LED2_X", false, true),
+    ];
+    assert_eq!(cards(&d), want);
+    // The source stays; the mode as far as the new display offers it.
+    assert_eq!(d.outputs[0].picture, Some(0));
+    assert_eq!(d.outputs[1].picture, Some(1));
+    assert_eq!(d.outputs[0].mode, Some(near));
+    assert_eq!(d.outputs[1].mode, Some(small));
+    assert_eq!(
+        d.fit_note(&inv).unwrap(),
+        "Výstupy bez pripojeného displeja: 2, voľné pripojené displeje: 0. Tieto výstupy \
+         vynechaj, alebo pripoj ďalšie displeje."
+    );
+    d.set_used(2, false);
+    d.set_used(3, false);
+    assert_eq!(d.fit_note(&inv), None);
+
+    // Enough displays for everyone; a display whose modes are unknown keeps the wanted one.
+    let mut inv = inventory(4);
+    inv.displays[3].modes.clear();
+    let mut d = Draft::open(&p, &inv);
+    assert_eq!(
+        d.fit_note(&inv).unwrap(),
+        "Výstupy bez pripojeného displeja: 4, voľné pripojené displeje: 4. Vyber im displej na \
+         ich kartách."
+    );
+    d.give(3, "LED3_X", &inv);
+    assert_eq!(d.outputs[3].mode, Some(FHD));
+    // The joined wall has no displays to choose from.
+    d.set_surround(true, &inv);
+    assert_eq!(d.fit_note(&inv), None);
 }
 
 #[test]
@@ -213,20 +383,49 @@ fn a_slice_stays_inside_the_picture() {
     let inv = inventory(1);
     let mut d = Draft::open(&empty(), &inv);
     d.cut(&inv.senders[0], 2, 2);
-    d.set_side(0, Side::X, 3000, 3840, 2160);
+    d.set_side(0, Side::X, 3000, Some((3840, 2160)));
     assert_eq!(d.pictures[0].crop, crop(3000, 0, 840, 1080));
-    d.set_side(0, Side::Y, 2000, 3840, 2160);
+    d.set_side(0, Side::Y, 2000, Some((3840, 2160)));
     assert_eq!(d.pictures[0].crop, crop(3000, 2000, 840, 160));
-    d.set_side(0, Side::X, 9999, 3840, 2160);
+    d.set_side(0, Side::X, 9999, Some((3840, 2160)));
     assert_eq!(d.pictures[0].crop, crop(3840, 2000, 0, 160));
-    d.set_side(1, Side::Width, 500, 3840, 2160);
-    d.set_side(1, Side::Height, 9999, 3840, 2160);
+    d.set_side(1, Side::Width, 500, Some((3840, 2160)));
+    d.set_side(1, Side::Height, 9999, Some((3840, 2160)));
     assert_eq!(d.pictures[1].crop, crop(1920, 0, 500, 2160));
     // A whole picture has no numbers, and a picture that is not there changes nothing.
     d.cut(&inv.senders[1], 1, 1);
-    d.set_side(4, Side::X, 5, 1920, 1080);
-    d.set_side(9, Side::X, 5, 1920, 1080);
+    d.set_side(4, Side::X, 5, Some((1920, 1080)));
+    d.set_side(9, Side::X, 5, Some((1920, 1080)));
     assert_eq!(d.pictures[4].crop, None);
+}
+
+#[test]
+fn nothing_is_cut_by_a_size_that_is_not_known() {
+    let mut inv = inventory(1);
+    let mut d = Draft::open(&empty(), &inv);
+    assert_eq!(inv.sender_size("4K"), Some((3840, 2160)));
+    assert_eq!(inv.sender_size("Iný"), None);
+    d.cut(&inv.senders[0], 2, 1);
+    // The sender is gone: one slice says nothing about the whole.
+    inv.senders.clear();
+    assert_eq!(inv.sender_size("4K"), None);
+    d.remove("nič");
+    d.set_side(0, Side::X, 3000, inv.sender_size("4K"));
+    d.set_side(0, Side::Height, 5000, None);
+    assert_eq!(d.pictures[0].crop, crop(3000, 0, 1920, 5000));
+    // Drawn as far as the slices reach, a whole picture in some shape.
+    assert_eq!(d.drawn_size("4K", &inv), (4920, 5000));
+    d.set_side(1, Side::Width, u32::MAX, None);
+    assert_eq!(d.drawn_size("4K", &inv).0, u32::MAX);
+    assert_eq!(d.drawn_size("A", &inv), (1920, 1080));
+    inv.senders = vec![sender("4K", 1280, 720), sender("A", 0, 0)];
+    assert_eq!(d.drawn_size("4K", &inv), (1280, 720));
+    // Listed, but it has not said its size yet.
+    assert_eq!(inv.sender_size("A"), None);
+    inv.senders[1].width = 5;
+    assert_eq!(inv.sender_size("A"), None);
+    inv.senders[1] = sender("A", 0, 5);
+    assert_eq!(inv.sender_size("A"), None);
 }
 
 #[test]
@@ -254,7 +453,7 @@ fn an_output_says_when_its_picture_has_another_size() {
     d.cut(&inv.senders[0], 2, 2);
     d.outputs[0].picture = Some(3);
     assert_eq!(d.size_note(0, &inv), None);
-    d.set_side(3, Side::Height, 1000, 3840, 2160);
+    d.set_side(3, Side::Height, 1000, Some((3840, 2160)));
     assert!(d.size_note(0, &inv).unwrap().contains("1920 × 1000"));
 }
 
@@ -290,6 +489,7 @@ fn seen(monitor: &str, vendor: u32, modes: &[(u32, u32, u32)]) -> SeenDisplay {
         vendor,
         modes: modes.to_vec(),
         connector: None,
+        on_desktop: false,
     }
 }
 
@@ -309,6 +509,7 @@ fn the_inventory_offers_the_cards_outputs_only() {
     // The virtual desktop display is no output; the joined wall is offered as `surround`.
     let ids: Vec<_> = inv.displays.iter().map(|d| d.monitor.as_str()).collect();
     assert_eq!(ids, ["LED1"]);
+    assert!(!inv.displays[0].on_desktop);
     assert_eq!(inv.displays[0].name, "n LED1");
     assert_eq!(inv.displays[0].modes, [FHD]);
     assert_eq!(inv.senders, senders);
@@ -329,6 +530,14 @@ fn the_inventory_offers_the_cards_outputs_only() {
     assert_eq!(ids, ["LED1", wall.as_str()]);
     assert_eq!(inv.surround, None);
     assert_eq!(inv.joined, None);
+}
+
+#[test]
+fn the_inventory_says_which_display_is_on_the_desktop() {
+    let mut operator = seen("OPERATOR", 0x10de, &[]);
+    operator.on_desktop = true;
+    let inv = Inventory::from_seen(vec![operator], vec![], &Config::default());
+    assert!(inv.displays[0].on_desktop);
 }
 
 #[test]
