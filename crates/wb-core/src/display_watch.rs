@@ -39,7 +39,9 @@ impl DisplayWatch {
 
     /// The user had the displays read: what is there now counts as untold, so a display that the
     /// read missed is noticed at the next looks.
-    pub fn look_afresh(&mut self) {}
+    pub fn look_afresh(&mut self) {
+        self.told.clear();
+    }
 
     /// `targets` are the lines of `wb_scanout::list_targets`.
     pub fn look(&mut self, targets: &[String]) -> Look {

@@ -108,6 +108,7 @@ impl InventorySource {
                 let runs = |s: &&SeenDisplay| running.iter().any(|r| same_display(r, &s.monitor));
                 let known: Vec<_> = d.seen.iter().filter(runs).cloned().collect();
                 d.read(&self.read_displays, &known, "asked for on the page");
+                d.watch.look_afresh();
             }
         }
         self.get()

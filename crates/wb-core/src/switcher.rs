@@ -3,6 +3,7 @@
 //! the workers it asks for.
 
 use crate::plan::{joins, preflight, Plan};
+use crate::status::{foreign_span, wall_target_present};
 
 /// Every output must hold its display this long before a new preset counts as up.
 pub const SETTLE_MS: u64 = 3_000;
@@ -169,8 +170,14 @@ impl Switcher {
             return Action::None;
         };
         let why = why(&self.running, outputs);
-        let back = preflight(&self.running, &t.previous, &targets());
-        if let (Err(e), true) = (&back, joins(&t.previous, &self.running)) {
+        let targets = targets();
+        let back = preflight(&self.running, &t.previous, &targets);
+        let joined = joins(&t.previous, &self.running)
+            && self.running.outputs.iter().any(|o| {
+                wall_target_present(&targets, &o.monitor)
+                    || foreign_span(&targets, &o.monitor).is_some()
+            });
+        if let (Err(e), true) = (&back, joined) {
             self.waits = true;
             return Action::Stay(format!("{why} Predošlý preset sa vrátiť nedá: {e}"));
         }

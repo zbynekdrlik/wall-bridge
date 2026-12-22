@@ -5,7 +5,7 @@
 use crate::api::{Shared, SharedWindows};
 use crate::engine::{self, Halt, Job};
 use crate::numbers::Numbers;
-use crate::presets::{PresetStore, SwitchRequest};
+use crate::presets::{PresetStore, SaveError, SwitchRequest};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, TryLockError};
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use tracing::{error, info, info_span, warn};
 use wb_core::config::Config;
 use wb_core::plan::{plan, Plan};
-use wb_core::preset::Preset;
+use wb_core::preset::{Preset, PresetFile};
 use wb_core::switcher::{not_on, still_dark, Action, Answer, OutputFact, Switcher};
 
 /// How soon a stop, an ended worker or a request of the page is noticed.
@@ -84,8 +84,9 @@ impl Engine {
         let mut sw = Switcher::new(boot);
         let mut workers = self.start(sw.running(), started)?;
         let mut waiting: Option<SwitchRequest> = None;
-        // The preset of `Action::Stay`: its asker has been answered, it may still come up.
-        let mut late: Option<Preset> = None;
+        // The preset of `Action::Stay` and its entry on disk then: its asker has been answered,
+        // it may still come up.
+        let mut late: Option<(Preset, Option<Preset>)> = None;
         let mut looked = Instant::now();
         loop {
             // Before `stop` is read: a worker that ended because of it is not a fault.
@@ -120,10 +121,10 @@ impl Engine {
                     let late = late.take();
                     if let Some(r) = waiting.take() {
                         self.save(r);
-                    } else if let Some(p) = late {
+                    } else if let Some((p, before)) = late {
                         self.tell(None);
                         // The page shows a failure as the preset's error.
-                        let _ = self.confirm(&p);
+                        let _ = self.confirmed(&p, self.presets.confirm_late(&p, before.as_ref()));
                     }
                 }
                 Action::Stay(why) => {
@@ -132,7 +133,9 @@ impl Engine {
                     self.tell(Some(still_dark(&running.name, &why)));
                     self.presets.hold(false);
                     if let Some(r) = waiting.take() {
-                        late = Some(r.preset);
+                        let mut saved = self.presets.get().presets.into_iter();
+                        let before = saved.find(|p| p.name == r.preset.name);
+                        late = Some((r.preset, before));
                         let _ = r.reply.send(Err(why));
                     }
                     let Some(w) = self.replace(workers, &running, false, started)? else {
@@ -212,17 +215,26 @@ impl Engine {
     }
 
     fn save(&self, r: SwitchRequest) {
-        let _ = r.reply.send(self.confirm(&r.preset));
+        let _ = r
+            .reply
+            .send(self.confirmed(&r.preset, self.presets.confirm(&r.preset)));
     }
 
     /// The preset runs: only now is it the active one on disk, so a crash while it was tried
     /// starts the previous one.
-    fn confirm(&self, preset: &Preset) -> Result<(), String> {
-        let saved = self.presets.confirm(preset);
+    fn confirmed(
+        &self,
+        preset: &Preset,
+        saved: Result<PresetFile, SaveError>,
+    ) -> Result<(), String> {
         saved.map(|_| ()).map_err(|e| {
             error!(preset = %preset.name, err = ?e, "running preset not saved as the active one");
+            let why = match e {
+                SaveError::Stale => "Medzitým ho niekto zmenil, zapni ho znova.".to_string(),
+                e => format!("({e:?})"),
+            };
             let text = format!(
-                "Preset „{}“ beží, ale neuložil sa ako zapnutý: po reštarte pobeží predošlý. ({e:?})",
+                "Preset „{}“ beží, ale neuložil sa ako zapnutý: po reštarte pobeží predošlý. {why}",
                 preset.name
             );
             self.tell(Some(text.clone()));

@@ -175,6 +175,10 @@ impl PresetStore {
     pub fn confirm(&self, preset: &Preset) -> Result<PresetFile, SaveError> {
         let mut inner = self.inner.lock().expect("presets lock poisoned");
         inner.held = false;
+        self.make_active(&mut inner, preset)
+    }
+
+    fn make_active(&self, inner: &mut Inner, preset: &Preset) -> Result<PresetFile, SaveError> {
         if let Some(e) = &inner.damaged {
             return Err(SaveError::Damaged(e.clone()));
         }
@@ -187,7 +191,7 @@ impl PresetStore {
             active: preset.name.clone(),
             presets,
         };
-        self.store(&mut inner, file)
+        self.store(inner, file)
     }
 
     /// [`PresetStore::confirm`] for a preset that came up long after it was wanted. `before` is
@@ -195,9 +199,14 @@ impl PresetStore {
     pub fn confirm_late(
         &self,
         preset: &Preset,
-        _before: Option<&Preset>,
+        before: Option<&Preset>,
     ) -> Result<PresetFile, SaveError> {
-        self.confirm(preset)
+        let mut inner = self.inner.lock().expect("presets lock poisoned");
+        let now = inner.file.presets.iter().find(|p| p.name == preset.name);
+        if now != before {
+            return Err(SaveError::Stale);
+        }
+        self.make_active(&mut inner, preset)
     }
 
     fn store(&self, inner: &mut Inner, file: PresetFile) -> Result<PresetFile, SaveError> {
