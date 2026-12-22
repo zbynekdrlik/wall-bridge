@@ -1,11 +1,15 @@
 //! wall-bridge service: engine (Windows), status API and dashboard, logging.
 
 pub mod api;
+pub mod arena_api;
 pub mod crash_keep;
 pub mod inventory;
 pub mod logging;
 pub mod presets;
+pub mod scene;
 
+#[cfg(windows)]
+pub mod arena_proc;
 #[cfg(windows)]
 pub mod engine;
 #[cfg(windows)]

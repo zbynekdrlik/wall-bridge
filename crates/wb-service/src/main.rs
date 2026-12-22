@@ -122,6 +122,22 @@ fn main() {
         PathBuf::from(ROOT).join("crashes").join("arena"),
     ) {
         Some(paths) => {
+            // After a crash the relaunched Arena gets back the scene that played (#39).
+            if cfg.scene.reconnect {
+                let files = wb_service::scene::Files {
+                    memory: PathBuf::from(ROOT).join("scene.json"),
+                    archive: paths.archive.clone(),
+                    arena_log: paths.arena_log.clone(),
+                };
+                let scfg = cfg.scene.clone();
+                wb_service::priority::spawn_helper("scene", move || {
+                    let mut arena = wb_service::arena_proc::ArenaProc::default();
+                    wb_service::scene::run(files, &scfg, move || arena.current())
+                })
+                .expect("scene thread");
+            } else {
+                info!("scene reconnect disabled in config");
+            }
             wb_service::priority::spawn_helper("crash-keep", move || {
                 wb_service::crash_keep::run(paths)
             })

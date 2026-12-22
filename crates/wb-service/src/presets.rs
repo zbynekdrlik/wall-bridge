@@ -111,7 +111,7 @@ fn read(path: &Path) -> Result<Option<PresetFile>, String> {
 }
 
 /// A power cut leaves the old file or the new one, never half of it.
-fn write_atomic(path: &Path, file: &PresetFile) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, file: &impl serde::Serialize) -> io::Result<()> {
     let part = path.with_extension("json.part");
     let mut f = fs::File::create(&part)?;
     f.write_all(&serde_json::to_vec_pretty(file)?)?;

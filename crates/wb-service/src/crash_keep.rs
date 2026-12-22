@@ -10,12 +10,13 @@
 //! Arena's.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use wb_core::crash_keep::{
     crash_time, mem_txt_of, to_copy, to_prune, worth_keeping, FileStamp, KEEP_CRASHES,
 };
+use wb_core::scene::LogTail;
 
 pub use wb_core::crash_keep::ARENA_LOG_COPY;
 
@@ -123,6 +124,32 @@ fn keep_crash(
     }
 }
 
+/// The crashes in the archive for the scene reconnect: `<app>/<guid>` and the crash time.
+pub fn kept_crashes(archive: &Path) -> Result<Vec<(String, u64)>, String> {
+    let mut out = Pass::default();
+    let kept = archived(archive, &mut out);
+    match out.errors.into_iter().next() {
+        Some(e) => Err(e),
+        None => Ok(kept),
+    }
+}
+
+/// How much of the end of Arena's log is read. Its quit writes ~2 KB.
+const LOG_TAIL_BYTES: u64 = 32 * 1024;
+
+/// The end of Arena's log, or of a kept copy, while Arena may hold it open.
+pub fn log_tail(log: &Path) -> io::Result<LogTail> {
+    let mut f = open_shared(log)?;
+    let m = f.metadata()?;
+    f.seek(SeekFrom::Start(m.len().saturating_sub(LOG_TAIL_BYTES)))?;
+    let mut bytes = Vec::new();
+    f.take(LOG_TAIL_BYTES).read_to_end(&mut bytes)?;
+    Ok(LogTail {
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+        modified_ms: unix_ms(m.modified()?),
+    })
+}
+
 /// The crashes in the archive, `<app>/<guid>`, each with its time.
 fn archived(archive: &Path, out: &mut Pass) -> Vec<(String, u64)> {
     let mut kept = Vec::new();
@@ -178,7 +205,7 @@ fn stamps(dir: &Path) -> io::Result<Vec<FileStamp>> {
     Ok(v)
 }
 
-fn unix_ms(t: SystemTime) -> u64 {
+pub(crate) fn unix_ms(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
