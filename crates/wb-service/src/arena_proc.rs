@@ -1,15 +1,15 @@
-//! Which Arena process runs (#39).
+//! Which Arena process runs, and how the last one ended (#39).
 
 use std::mem::size_of;
-use wb_core::scene::ArenaId;
+use wb_core::scene::{ArenaId, Ended, Seen};
 use windows::core::Result;
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_NO_MORE_FILES, FILETIME, HANDLE, WAIT_TIMEOUT,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_SYNCHRONIZE,
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
 };
 
 const EXE: &str = "Arena.exe";
@@ -29,19 +29,37 @@ impl Drop for Handle {
 #[derive(Default)]
 pub struct ArenaProc {
     known: Option<(ArenaId, Handle)>,
+    ended: Option<Ended>,
 }
 
 impl ArenaProc {
-    /// The running Arena, `None` when there is none, `Err` when that could not be read. An
-    /// Arena that still shows its crash window is running.
-    pub fn current(&mut self) -> std::result::Result<Option<ArenaId>, String> {
+    /// The running Arena, if any, and how the one before it ended; `Err` when that could not be
+    /// read. An Arena that still shows its crash window is running.
+    pub fn look(&mut self) -> std::result::Result<Seen, String> {
         if let Some((id, h)) = &self.known {
             if unsafe { WaitForSingleObject(h.0, 0) } == WAIT_TIMEOUT {
-                return Ok(Some(*id));
+                return Ok(Seen {
+                    running: Some(*id),
+                    ended: self.ended,
+                });
             }
+            let mut exit_code = 0;
+            match unsafe { GetExitCodeProcess(h.0, &mut exit_code) } {
+                Ok(()) => {
+                    self.ended = Some(Ended {
+                        arena: *id,
+                        exit_code,
+                    })
+                }
+                Err(e) => tracing::warn!(arena = ?id, err = ?e, "arena's exit code not readable"),
+            }
+            self.known = None;
         }
         self.known = newest(EXE).map_err(|e| format!("{EXE} lookup: {e}"))?;
-        Ok(self.known.as_ref().map(|(id, _)| *id))
+        Ok(Seen {
+            running: self.known.as_ref().map(|(id, _)| *id),
+            ended: self.ended,
+        })
     }
 }
 
@@ -114,5 +132,37 @@ mod tests {
             id.started_ms
         );
         assert!(newest("no-such-program.exe").unwrap().is_none());
+    }
+
+    #[test]
+    fn tells_how_a_process_ended() {
+        // 0xC0000409, as Arena ends after a crash inside the graphics driver.
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "pause & exit -1073740791"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+        let h = Handle(unsafe { OpenProcess(access, false, child.id()) }.unwrap());
+        let arena = ArenaId {
+            pid: child.id(),
+            started_ms: 1,
+        };
+        let mut p = ArenaProc {
+            known: Some((arena, h)),
+            ended: None,
+        };
+        let seen = p.look().unwrap();
+        assert_eq!((seen.running, seen.ended), (Some(arena), None));
+        // Closing its input ends the pause.
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        let ended = Some(Ended {
+            arena,
+            exit_code: 0xC000_0409,
+        });
+        assert_eq!(p.look().unwrap().ended, ended);
+        assert_eq!(p.look().unwrap().ended, ended, "until the next one ends");
     }
 }

@@ -152,7 +152,7 @@ fn main() {
                 let scfg = cfg.scene.clone();
                 wb_service::priority::spawn_helper("scene", move || {
                     let mut arena = wb_service::arena_proc::ArenaProc::default();
-                    wb_service::scene::run(files, &scfg, move || arena.current())
+                    wb_service::scene::run(files, &scfg, move || arena.look())
                 })
                 .expect("scene thread");
             } else {

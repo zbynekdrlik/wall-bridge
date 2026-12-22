@@ -350,6 +350,46 @@ fn a_save_or_an_earlier_quit_in_the_log_is_not_a_quit() {
     assert_eq!(judge(&memory(), NEW, &crash(&text)), Err(Why::QuitCrash));
 }
 
+/// SNV, 22.12.2026 16:07: the driver was reset, Arena died in it without a crash folder, and
+/// the guard had nothing left to end.
+#[test]
+fn a_crash_code_is_enough_without_a_crash_folder() {
+    let with = |exit_code, text| {
+        let m = Memory {
+            exit_code,
+            ..memory()
+        };
+        let ev = Evidence {
+            guard_ends: Some(2),
+            log: log(text),
+            ..Default::default()
+        };
+        judge(&m, NEW, &ev)
+    };
+    for code in [0xC000_0409, 0xC000_0005, 0xC000_0000] {
+        assert_eq!(with(Some(code), SHOW_LOG), Ok(()), "{code:#x}");
+        assert_eq!(with(Some(code), QUIT_LOG), Err(Why::QuitCrash), "{code:#x}");
+    }
+    // A quit, a process someone ended, a logoff, Ctrl+C, unknown.
+    for code in [
+        Some(0),
+        Some(1),
+        Some(0x4001_0004),
+        Some(0xBFFF_FFFF),
+        Some(0xC000_013A),
+        None,
+    ] {
+        assert_eq!(with(code, SHOW_LOG), Err(Why::NormalStart), "{code:x?}");
+    }
+}
+
+#[test]
+fn a_memory_file_from_before_the_exit_code_is_read() {
+    let mut v = serde_json::to_value(memory()).unwrap();
+    v.as_object_mut().unwrap().remove("exit_code").unwrap();
+    assert_eq!(serde_json::from_value::<Memory>(v).unwrap(), memory());
+}
+
 #[test]
 fn a_hang_that_songplayer_ended_counts_as_a_crash() {
     let ends = |guard_ends, text| Evidence {
