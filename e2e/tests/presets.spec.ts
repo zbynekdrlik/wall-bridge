@@ -11,6 +11,9 @@ function watch(page: Page): string[] {
   return seen;
 }
 
+// A switch takes 3 s here and its status comes with the next push, so the default 5 s are tight.
+const SWITCH = { timeout: 10_000 };
+
 const card = (page: Page, name: string) =>
   page.locator("#senders .sender").filter({ has: page.getByText(name, { exact: true }) });
 const output = (page: Page, i: number) => page.locator("#outputs .output").nth(i);
@@ -61,8 +64,8 @@ test("a 4K Spout is cut in four, sent to four outputs, saved and activated", asy
   // One switch at a time.
   await expect(page.locator("#preset-activate")).toBeDisabled();
   await expect(page.locator("#preset-save")).toBeDisabled();
-  await expect(page.locator("#preset-msg")).toHaveText("Preset je zapnutý.");
-  await expect(page.locator("#running")).toHaveText(`Beží: ${name}`);
+  await expect(page.locator("#preset-msg")).toHaveText("Preset je zapnutý.", SWITCH);
+  await expect(page.locator("#running")).toHaveText(`Beží: ${name}`, SWITCH);
   await page.reload();
   await expect(page.locator(".preset[aria-pressed=true]")).toContainText(`${name} ● beží`);
   await expect(output(page, 3).getByLabel("Obraz")).toHaveValue("3");
@@ -73,7 +76,7 @@ test("a 4K Spout is cut in four, sent to four outputs, saved and activated", asy
   await page.locator(".preset", { hasText: "SNV" }).click();
   await page.locator("#preset-activate").click();
   await page.locator("#preset-confirm").click();
-  await expect(page.locator(".preset", { hasText: "SNV" })).toContainText("● beží");
+  await expect(page.locator(".preset", { hasText: "SNV" })).toContainText("● beží", SWITCH);
   await page.locator(".preset", { hasText: name }).click();
   await page.getByRole("button", { name: "Zmazať" }).click();
   await expect(page.locator(".preset", { hasText: name })).toHaveCount(0);
@@ -145,8 +148,8 @@ test("a preset that does not come up leaves the old one running and says why", a
   await page.locator("#preset-activate").click();
   await page.locator("#preset-confirm").click();
   const why = "Výstup 1 (LED0001): displej sa nepodarilo získať.";
-  await expect(page.locator("#preset-msg")).toHaveText(`Preset sa nezapol: ${why}`);
-  await expect(page.locator("#running")).toHaveText("Beží: SNV");
+  await expect(page.locator("#preset-msg")).toHaveText(`Preset sa nezapol: ${why}`, SWITCH);
+  await expect(page.locator("#running")).toHaveText("Beží: SNV", SWITCH);
   await expect(page.locator("#not-running")).toHaveText(`Preset „${name}“ sa nezapol, zapnutý ostáva „SNV“. ${why}`);
 
   // The error waits for the next action; what was done goes after 4 s.
@@ -206,7 +209,7 @@ test("an edit of the running preset is saved only when it runs, and is not lost 
   await expect(page.locator("#preset-msg")).toContainText("jeho zmena sa uloží až zapnutím");
   await page.locator("#preset-activate").click();
   await page.locator("#preset-confirm").click();
-  await expect(page.locator("#preset-msg")).toContainText("Preset sa nezapol: Výstup 1");
+  await expect(page.locator("#preset-msg")).toContainText("Preset sa nezapol: Výstup 1", SWITCH);
   await expect(page.locator("#preset-msg")).toContainText("Tvoja úprava ostala na stránke, nie je uložená.");
   await expect(output(page, 0).getByLabel("Obraz")).toHaveValue("1");
   expect(await (await request.get("/api/presets")).json()).toEqual(before);
