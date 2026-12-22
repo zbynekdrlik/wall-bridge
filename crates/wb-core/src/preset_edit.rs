@@ -98,6 +98,14 @@ pub struct SeenDisplay {
     pub on_desktop: bool,
 }
 
+impl SeenDisplay {
+    /// No virtual display, and not the joined wall, which is offered only as `surround`.
+    pub fn is_output(vendor: u32, monitor: &str, cfg: &Config) -> bool {
+        let wall = cfg.topology.enabled && monitor.contains(&cfg.wall.monitor);
+        vendor != VENDOR_MICROSOFT && !wall
+    }
+}
+
 impl Inventory {
     /// What the page may offer of what is there: no virtual displays, and the joined wall only
     /// as `surround`.
@@ -106,8 +114,7 @@ impl Inventory {
         Inventory {
             displays: seen
                 .into_iter()
-                .filter(|d| d.vendor != VENDOR_MICROSOFT)
-                .filter(|d| !wall.is_some_and(|w| d.monitor.contains(w)))
+                .filter(|d| SeenDisplay::is_output(d.vendor, &d.monitor, cfg))
                 .map(|d| DisplayInfo {
                     monitor: d.monitor,
                     name: d.name,
@@ -221,7 +228,7 @@ pub enum Side {
 }
 
 /// Whether two monitor ids, one maybe only a part, mean the same display.
-pub(crate) fn same_display(a: &str, b: &str) -> bool {
+pub fn same_display(a: &str, b: &str) -> bool {
     a.contains(b) || b.contains(a)
 }
 

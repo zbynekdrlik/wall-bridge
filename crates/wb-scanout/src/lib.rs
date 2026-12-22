@@ -3,8 +3,6 @@
 
 #![cfg(windows)]
 
-use std::collections::BTreeMap;
-use std::sync::Mutex;
 use wb_core::connector::{Connector, TargetName};
 use wb_core::preset::{pick_mode, Mode};
 use wb_core::preset_edit::rate_text;
@@ -71,17 +69,14 @@ pub struct Display {
 }
 
 /// The connected displays with the modes they offer. The mode query owns no target, so it may
-/// run beside a live scanout.
-pub fn list_displays() -> windows::core::Result<Vec<Display>> {
+/// run beside a live scanout, but it costs the picture there 1-2 refreshes (SNV, 22.12.2026).
+/// A display that `known` (vendor, id) answers is not asked for anything but its place on the
+/// desktop; when it knows all of them, the mode query is not made at all.
+pub fn list_displays(
+    known: impl Fn(u32, &str) -> Option<Display>,
+) -> windows::core::Result<Vec<Display>> {
     let m = DisplayManager::Create(DisplayManagerOptions::None)?;
-    let res = step("mode query", m.TryReadCurrentStateForModeQuery())?;
-    if res.ErrorCode()? != DisplayManagerResult::Success {
-        return Err(windows::core::Error::new(
-            E_FAIL,
-            format!("mode query failed: {:?}", res.ErrorCode()?.0),
-        ));
-    }
-    let state = res.State()?;
+    let mut query: Option<DisplayState> = None;
     let mut out: Vec<Display> = vec![];
     for t in m.GetCurrentTargets()? {
         if !t.IsConnected()? {
@@ -91,6 +86,16 @@ pub fn list_displays() -> windows::core::Result<Vec<Display>> {
         if out.iter().any(|d| d.monitor == monitor) {
             continue;
         }
+        let vendor = t.Adapter()?.PciVendorId()?;
+        let specialized = t.UsageKind()? == DisplayMonitorUsageKind::SpecialPurpose;
+        if let Some(d) = known(vendor, &monitor) {
+            out.push(Display { specialized, ..d });
+            continue;
+        }
+        let state = match &query {
+            Some(s) => s.clone(),
+            None => query.insert(mode_query(&m)?).clone(),
+        };
         let modes = target_modes(&state, &t).unwrap_or_else(|e| {
             tracing::warn!(%monitor, err = ?e, "modes of a display not readable");
             vec![]
@@ -104,12 +109,23 @@ pub fn list_displays() -> windows::core::Result<Vec<Display>> {
                 .and_then(|m| m.DisplayName())
                 .map(|n| n.to_string())
                 .unwrap_or_default(),
-            specialized: t.UsageKind()? == DisplayMonitorUsageKind::SpecialPurpose,
-            vendor: t.Adapter()?.PciVendorId()?,
+            specialized,
+            vendor,
             modes,
         });
     }
     Ok(out)
+}
+
+fn mode_query(m: &DisplayManager) -> windows::core::Result<DisplayState> {
+    let res = step("mode query", m.TryReadCurrentStateForModeQuery())?;
+    if res.ErrorCode()? != DisplayManagerResult::Success {
+        return Err(windows::core::Error::new(
+            E_FAIL,
+            format!("mode query failed: {:?}", res.ErrorCode()?.0),
+        ));
+    }
+    res.State()
 }
 
 fn connector(t: &DisplayTarget, m: &DisplayMonitor, monitor: &str) -> Option<Connector> {
@@ -120,15 +136,8 @@ fn connector(t: &DisplayTarget, m: &DisplayMonitor, monitor: &str) -> Option<Con
         )
         .ok();
     let c = Connector::from_windows(physical, name);
-    // All that Windows says, to compare with the print on the card (#40). An open page asks
-    // every few seconds, so only what is new.
-    static LOGGED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
-    let said = format!("{physical} {:?} {name:?} {c:?}", t.AdapterRelativeId());
-    let mut logged = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
-    if logged.get(monitor) != Some(&said) {
-        tracing::info!(monitor, physical, target = ?t.AdapterRelativeId(), ?name, connector = ?c, "connector of a display");
-        logged.insert(monitor.to_string(), said);
-    }
+    // All that Windows says, to compare with the print on the card (#40).
+    tracing::info!(monitor, physical, target = ?t.AdapterRelativeId(), ?name, connector = ?c, "connector of a display");
     c
 }
 

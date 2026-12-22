@@ -21,7 +21,7 @@ const EDIT_HEADER: &str = "X-WallBridge-Edit";
 /// How long the page shows that something was done.
 const DONE_FOR: Duration = Duration::from_secs(4);
 
-/// How often a visible page reads the displays, senders and presets again.
+/// How often a visible page asks what is there. The engine answers without reading the card.
 pub const REFRESH: Duration = Duration::from_secs(5);
 
 /// The line in the bottom bar.
@@ -374,6 +374,25 @@ impl Page {
                     SHOW_MS / 1000
                 )),
                 Err(e) => self.error(format!("Čísla sa neukázali: {}", e.text)),
+            }
+        });
+    }
+
+    /// Has the engine read the displays from the card, which may cost the picture a refresh.
+    fn read_displays(self) {
+        self.acted();
+        self.say(Message::Busy("Displeje sa čítajú…".into()));
+        spawn_local(async move {
+            let asked = Request::post("/api/inventory/displays")
+                .header(EDIT_HEADER, "1")
+                .build();
+            let got = async { body::<Inventory>(send(asked).await?).await };
+            match got.await {
+                Ok(inv) => {
+                    self.take_inventory(inv);
+                    self.done("Displeje sú načítané.");
+                }
+                Err(e) => self.error(format!("Displeje sa nenačítali: {}", e.text)),
             }
         });
     }
@@ -816,7 +835,10 @@ pub fn Presets(status: ReadSignal<Option<StatusView>>) -> impl IntoView {
             <div class="grid" id="senders">{senders}</div>
             <h2>"2. Výstupy karty NVIDIA"</h2>
             <p class="hint">"Ku každému výstupu vyber obraz, rozlíšenie a frekvenciu. V ponuke je len to, čo pripojený displej podporuje."</p>
+            <div id="outputs-section">
+            <p class="hint">"Nový displej sa ukáže sám do pár sekúnd. Ak chýba alebo sa zmenili jeho rozlíšenia, načítaj displeje znova; obraz na výstupoch pri tom môže raz trhnúť."</p>
             <div class="row">
+                <button id="read-displays" on:click=move |_| page.read_displays()>"Načítať displeje znova"</button>
                 <button id="ident" on:click=move |_| page.show_numbers()>"Ukázať čísla na výstupoch"</button>
                 <label class="chk"><input type="checkbox" id="join"
                     prop:checked=move || page.draft.with(|d| d.as_ref().is_some_and(|d| d.surround))
@@ -828,6 +850,7 @@ pub fn Presets(status: ReadSignal<Option<StatusView>>) -> impl IntoView {
                     }/>
                     " Spojiť výstupy do jedného širokého obrazu (Surround)"
                 </label>
+            </div>
             </div>
             {fit}
             <div class="grid" id="outputs">{outputs}</div>

@@ -80,7 +80,11 @@ async fn main() {
             wb_core::window_log::WINDOW_LOG_LEN,
         ))),
         presets,
-        Arc::new(wb_service::inventory::InventorySource::new(inventory)),
+        Arc::new(wb_service::inventory::InventorySource::new(
+            wb_core::config::Config::default(),
+            |_| Some(displays()),
+            senders,
+        )),
         Arc::default(),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
     );
@@ -143,69 +147,57 @@ fn switch(
     }
 }
 
-/// Made-up displays and Spout senders for the preset page (#40).
-fn inventory() -> wb_core::preset_edit::Inventory {
-    use wb_core::connector::{Connector, ConnectorKind};
-    use wb_core::preset::Mode;
-    use wb_core::preset_edit::{DisplayInfo, Inventory, SenderInfo};
-    let mode = |width, height, hz_milli| Mode {
+/// Made-up Spout senders for the preset page (#40).
+fn senders() -> Vec<wb_core::preset_edit::SenderInfo> {
+    let sender = |name: &str, width, height| wb_core::preset_edit::SenderInfo {
+        name: name.into(),
         width,
         height,
-        hz_milli,
     };
     let mut senders = vec![
-        SenderInfo {
-            name: "Arena - Screen 2".into(),
-            width: 7680,
-            height: 1080,
-        },
-        SenderInfo {
-            name: "Arena - 4K".into(),
-            width: 3840,
-            height: 2160,
-        },
+        sender("Arena - Screen 2", 7680, 1080),
+        sender("Arena - 4K", 3840, 2160),
     ];
-    senders.extend((1..=4).map(|i| SenderInfo {
-        name: format!("Arena - LED {i}"),
-        width: 1920,
-        height: 1080,
-    }));
-    // The joined wall as on the real PC.
-    let wall = Inventory::from_seen(vec![], vec![], &wb_core::config::Config::default());
+    senders.extend((1..=4).map(|i| sender(&format!("Arena - LED {i}"), 1920, 1080)));
+    senders
+}
+
+/// Made-up displays: four LED processors, and the operator's own monitor, which stays on the
+/// Windows desktop.
+fn displays() -> Vec<wb_core::preset_edit::SeenDisplay> {
+    use wb_core::connector::{Connector, ConnectorKind};
+    use wb_core::preset_edit::SeenDisplay;
+    let seen = |i: u32, id: &str, name: String, socket: Option<(ConnectorKind, u32)>| SeenDisplay {
+        monitor: format!("{id}_1C_07E8_{i}"),
+        name,
+        vendor: 0x10de,
+        modes: vec![
+            (1920, 1080, 60_000),
+            (1920, 1080, 59_940),
+            (1920, 1080, 50_000),
+            (3840, 2160, 60_000),
+        ],
+        connector: socket.map(|(kind, n)| Connector {
+            kind,
+            number: Some(n),
+        }),
+        on_desktop: i == 5,
+    };
     // HDMI 1, DisplayPort 1 and 2; the socket of the fourth is unknown.
-    let connector = |i| match i {
+    let socket = |i| match i {
         1 => Some((ConnectorKind::Hdmi, 1)),
         2 | 3 => Some((ConnectorKind::DisplayPort, i - 1)),
         _ => None,
     };
-    let mut displays: Vec<DisplayInfo> = (1..=4)
-        .map(|i| DisplayInfo {
-            monitor: format!("LED000{i}_1C_07E8_{i}"),
-            name: format!("LED procesor {i}"),
-            connector: connector(i).map(|(kind, n)| Connector {
-                kind,
-                number: Some(n),
-            }),
-            on_desktop: false,
-            modes: vec![
-                mode(1920, 1080, 60_000),
-                mode(1920, 1080, 59_940),
-                mode(1920, 1080, 50_000),
-                mode(3840, 2160, 60_000),
-            ],
-        })
-        .collect();
-    // The operator's own monitor stays on the Windows desktop.
-    displays.push(DisplayInfo {
-        monitor: "OPERATOR_1C_07E8_5".into(),
-        name: "Monitor operátora".into(),
-        connector: None,
-        modes: vec![mode(1920, 1080, 60_000)],
-        on_desktop: true,
-    });
-    Inventory {
-        displays,
-        senders,
-        ..wall
-    }
+    let led = |i| {
+        seen(
+            i,
+            &format!("LED000{i}"),
+            format!("LED procesor {i}"),
+            socket(i),
+        )
+    };
+    let mut all: Vec<_> = (1..=4).map(led).collect();
+    all.push(seen(5, "OPERATOR", "Monitor operátora".into(), None));
+    all
 }

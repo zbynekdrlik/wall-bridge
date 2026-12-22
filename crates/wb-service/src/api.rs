@@ -1,7 +1,8 @@
 //! `GET /api/status` (JSON), `GET /api/ws` (the same JSON, pushed every second),
 //! `GET /api/windows?since_ms=` (the last hour of 10 s pacing windows, #36), the dashboard
 //! (the Leptos app from `crates/wb-ui`, embedded at build time, #31), `GET`/`PUT /api/presets`
-//! with `POST /api/presets/activate` and `GET /api/inventory` (the output presets, #40), `POST /api/outputs/numbers` (each output shows its
+//! with `POST /api/presets/activate` and `GET /api/inventory` (the output presets, #40),
+//! `POST /api/inventory/displays` (reads the displays from the card again), `POST /api/outputs/numbers` (each output shows its
 //! number for a while, #40) and `POST /api/stop` (loopback only).
 
 use crate::inventory::InventorySource;
@@ -81,6 +82,7 @@ pub fn router(
         .route("/api/presets", get(presets_json).put(save_presets))
         .route("/api/presets/activate", post(activate_preset))
         .route("/api/inventory", get(inventory_json))
+        .route("/api/inventory/displays", post(read_displays))
         .route("/api/outputs/numbers", post(show_numbers))
         .route("/api/stop", post(stop_engine))
         .fallback(ui_file)
@@ -161,6 +163,27 @@ async fn inventory_json(State(s): State<ApiState>) -> impl IntoResponse {
         .await
         .expect("inventory read panicked");
     ([(header::CACHE_CONTROL, "no-store")], Json(body))
+}
+
+/// The button that reads the displays from the card again. It can cost a running output a
+/// refresh, so it needs the edit header.
+async fn read_displays(
+    State(s): State<ApiState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if !may_edit(peer, &headers, "displays") {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let running: Vec<String> = {
+        let st = s.status.read().expect("status lock poisoned");
+        let lit = st.outputs.iter().filter(|o| o.display.target_acquired);
+        lit.map(|o| o.monitor.clone()).collect()
+    };
+    let body = tokio::task::spawn_blocking(move || s.inventory.read_again(&running))
+        .await
+        .expect("inventory read panicked");
+    Json(body).into_response()
 }
 
 /// Saves the list of presets. The outputs do not change.

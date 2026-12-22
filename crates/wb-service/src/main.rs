@@ -34,12 +34,15 @@ fn main() {
                 let cfg = Config::load(&config_path).unwrap_or_default();
                 std::process::exit(topology_cli(&what, &cfg));
             }
-            // The displays and senders as the preset page gets them (#40).
+            // The displays and senders as the preset page gets them (#40). Reads the card: a
+            // running wall may miss a refresh.
             "--inventory" => {
                 let cfg = Config::load(&config_path).unwrap_or_default();
                 let file = PathBuf::from(ROOT).join("presets.json");
                 let presets = wb_service::presets::PresetStore::open(file, &cfg).get();
-                let inv = wb_service::inventory::read(&cfg, &presets);
+                let seen = wb_service::inventory::read_displays(&cfg, &[]).unwrap_or_default();
+                let senders = wb_service::inventory::read_senders(&cfg, &presets);
+                let inv = wb_core::preset_edit::Inventory::from_seen(seen, senders, &cfg);
                 println!("{}", serde_json::to_string_pretty(&inv).expect("json"));
                 return;
             }
@@ -125,6 +128,17 @@ fn main() {
         error!(err = ?e, "could not raise the process to the High class");
     }
 
+    // The displays are read here, before the keeper and the outputs touch them.
+    let (dcfg, scfg, spresets) = (cfg.clone(), cfg.clone(), presets.clone());
+    let inventory = Arc::new(wb_service::inventory::InventorySource::new(
+        cfg.clone(),
+        move |known| wb_service::inventory::read_displays(&dcfg, known),
+        move || wb_service::inventory::read_senders(&scfg, &spresets.get()),
+    ));
+    let watched = inventory.clone();
+    wb_service::priority::spawn_helper("displays", move || wb_service::inventory::watch(&watched))
+        .expect("displays thread");
+
     let reacquire = Arc::new(AtomicBool::new(false));
     let keep = Arc::new(std::sync::Mutex::new(boot.surround));
     if cfg.topology.enabled {
@@ -174,10 +188,6 @@ fn main() {
     )));
     let api_windows = windows.clone();
     let api_status = status.clone();
-    let (icfg, ipresets) = (cfg.clone(), presets.clone());
-    let inventory = Arc::new(wb_service::inventory::InventorySource::new(move || {
-        wb_service::inventory::read(&icfg, &ipresets.get())
-    }));
     let api_presets = presets.clone();
     let numbers = Arc::new(wb_service::numbers::Numbers::default());
     let api_numbers = numbers.clone();
