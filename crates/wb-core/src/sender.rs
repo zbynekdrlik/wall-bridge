@@ -151,6 +151,11 @@ impl SenderWatch {
         self.connected = false;
     }
 
+    /// The engine made a new graphics device; nothing is open on it.
+    pub fn device_replaced(&mut self) {
+        self.forget();
+    }
+
     /// One check. `seen` is `None` when the sender's mapping cannot be read. A readable
     /// mapping is a live sender, listed or not.
     pub fn tick(&mut self, now_ms: u64, seen: Option<SenderSeen>) -> SenderAction {
