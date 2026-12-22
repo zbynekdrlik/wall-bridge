@@ -34,6 +34,13 @@ fn main() {
                 let cfg = Config::load(&config_path).unwrap_or_default();
                 std::process::exit(topology_cli(&what, &cfg));
             }
+            // The displays and senders as the preset page gets them (#40).
+            "--inventory" => {
+                let cfg = Config::load(&config_path).unwrap_or_default();
+                let inv = wb_service::inventory::read(&cfg);
+                println!("{}", serde_json::to_string_pretty(&inv).expect("json"));
+                return;
+            }
             other => {
                 eprintln!("unknown argument {other}");
                 std::process::exit(2);
@@ -129,7 +136,10 @@ fn main() {
     )));
     let api_windows = windows.clone();
     let api_status = status.clone();
-    let inventory = wb_service::api::SharedInventory::default();
+    let icfg = cfg.clone();
+    let inventory = Arc::new(wb_service::inventory::InventorySource::new(move || {
+        wb_service::inventory::read(&icfg)
+    }));
     let presets = Arc::new(wb_service::presets::PresetStore::open(
         PathBuf::from(ROOT).join("presets.json"),
         &cfg,

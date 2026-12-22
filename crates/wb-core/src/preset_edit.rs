@@ -1,6 +1,7 @@
 //! Editing one preset on the web page (#40): pictures cut from Spout senders on one side,
 //! displays on the other. Pure, so the page only draws it.
 
+use crate::config::Config;
 use crate::preset::{Crop, Mode, Output, Preset, PresetError, Source, MAX_OUTPUTS};
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +30,73 @@ pub struct Inventory {
     pub senders: Vec<SenderInfo>,
     /// The joined wide output of `config.toml`, without a source.
     pub surround: Option<Output>,
+}
+
+/// PCI vendor of Windows' software adapter, where virtual displays hang.
+const VENDOR_MICROSOFT: u32 = 0x1414;
+
+/// A connected display as Display.Core reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeenDisplay {
+    pub monitor: String,
+    pub name: String,
+    /// PCI vendor of its adapter.
+    pub vendor: u32,
+    /// (width, height, mHz), the preferred size first; may repeat.
+    pub modes: Vec<(u32, u32, u32)>,
+}
+
+impl Inventory {
+    /// What the page may offer of what is there: no virtual displays, and the joined wall only
+    /// as `surround`.
+    pub fn from_seen(seen: Vec<SeenDisplay>, senders: Vec<SenderInfo>, cfg: &Config) -> Inventory {
+        let wall = cfg.topology.enabled.then_some(cfg.wall.monitor.as_str());
+        Inventory {
+            displays: seen
+                .into_iter()
+                .filter(|d| d.vendor != VENDOR_MICROSOFT)
+                .filter(|d| !wall.is_some_and(|w| d.monitor.contains(w)))
+                .map(|d| DisplayInfo {
+                    monitor: d.monitor,
+                    name: d.name,
+                    modes: order_modes(&d.modes),
+                })
+                .collect(),
+            senders,
+            surround: wall.map(|w| Output {
+                monitor: w.to_string(),
+                mode: Some(Mode {
+                    width: cfg.wall.width,
+                    height: cfg.wall.height,
+                    hz_milli: cfg.topology.freq * 1000,
+                }),
+                source: None,
+            }),
+        }
+    }
+}
+
+/// The preferred size nearest 60 Hz (what an output without a mode gets), then the biggest and
+/// fastest first.
+fn order_modes(seen: &[(u32, u32, u32)]) -> Vec<Mode> {
+    let first = seen.first().and_then(|p| {
+        seen.iter()
+            .filter(|m| (m.0, m.1) == (p.0, p.1))
+            .min_by_key(|m| m.2.abs_diff(60_000))
+    });
+    let mut rest = seen.to_vec();
+    rest.sort_unstable_by_key(|m| std::cmp::Reverse((m.0 * m.1, *m)));
+    rest.dedup();
+    rest.retain(|m| Some(m) != first);
+    first
+        .into_iter()
+        .chain(&rest)
+        .map(|&(width, height, hz_milli)| Mode {
+            width,
+            height,
+            hz_milli,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

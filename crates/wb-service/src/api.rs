@@ -3,6 +3,7 @@
 //! (the Leptos app from `crates/wb-ui`, embedded at build time, #31), `GET`/`PUT /api/presets`
 //! with `POST /api/presets/activate` and `GET /api/inventory` (the output presets, #40) and `POST /api/stop` (loopback only).
 
+use crate::inventory::InventorySource;
 use crate::presets::{PresetStore, SaveError};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Query, State};
@@ -17,7 +18,6 @@ use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
 use wb_core::preset::{Preset, PresetFile};
-use wb_core::preset_edit::Inventory;
 use wb_core::status::Status;
 use wb_core::text_cache::TextCache;
 use wb_core::window_log::{WindowLog, WindowRecord};
@@ -25,8 +25,6 @@ use wb_core::window_log::{WindowLog, WindowRecord};
 pub type Shared = Arc<RwLock<Status>>;
 /// The engine's last reporting windows, served on `/api/windows` (#36).
 pub type SharedWindows = Arc<RwLock<WindowLog>>;
-/// The displays and Spout senders there now, for `GET /api/inventory` (#40).
-pub type SharedInventory = Arc<RwLock<Inventory>>;
 
 /// How often `/api/ws` pushes the status.
 pub const WS_PUSH: Duration = Duration::from_secs(1);
@@ -50,7 +48,7 @@ struct ApiState {
     status: Shared,
     windows: SharedWindows,
     presets: Arc<PresetStore>,
-    inventory: SharedInventory,
+    inventory: Arc<InventorySource>,
     /// Set by `POST /api/stop`; the engine leaves its loop between probes and exits (#20).
     stop: Arc<AtomicBool>,
     /// The status JSON for the sockets, built at most once per [`WS_PUSH`] for all of them,
@@ -66,7 +64,7 @@ pub fn router(
     status: Shared,
     windows: SharedWindows,
     presets: Arc<PresetStore>,
-    inventory: SharedInventory,
+    inventory: Arc<InventorySource>,
     stop: Arc<AtomicBool>,
 ) -> Router {
     Router::new()
@@ -148,7 +146,9 @@ struct PresetList {
 }
 
 async fn inventory_json(State(s): State<ApiState>) -> impl IntoResponse {
-    let body = s.inventory.read().expect("inventory lock poisoned").clone();
+    let body = tokio::task::spawn_blocking(move || s.inventory.get())
+        .await
+        .expect("inventory read panicked");
     ([(header::CACHE_CONTROL, "no-store")], Json(body))
 }
 

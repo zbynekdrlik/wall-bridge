@@ -47,6 +47,90 @@ pub fn list_targets() -> windows::core::Result<Vec<String>> {
     Ok(out)
 }
 
+/// A display the card sees now, read without taking it from anyone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Display {
+    /// StableMonitorId.
+    pub monitor: String,
+    /// The name from its EDID.
+    pub name: String,
+    /// Off the desktop ("Remove display from desktop"), so the engine may open it.
+    pub specialized: bool,
+    /// PCI vendor of the adapter it hangs on; a virtual display's driver has none.
+    pub vendor: u32,
+    /// Progressive mono modes as (width, height, mHz), the display's preferred ones first.
+    pub modes: Vec<(u32, u32, u32)>,
+}
+
+/// The connected displays with the modes they offer. The mode query owns no target, so it may
+/// run beside a live scanout.
+pub fn list_displays() -> windows::core::Result<Vec<Display>> {
+    let m = DisplayManager::Create(DisplayManagerOptions::None)?;
+    let res = step("mode query", m.TryReadCurrentStateForModeQuery())?;
+    if res.ErrorCode()? != DisplayManagerResult::Success {
+        return Err(windows::core::Error::new(
+            E_FAIL,
+            format!("mode query failed: {:?}", res.ErrorCode()?.0),
+        ));
+    }
+    let state = res.State()?;
+    let mut out: Vec<Display> = vec![];
+    for t in m.GetCurrentTargets()? {
+        if !t.IsConnected()? {
+            continue;
+        }
+        let monitor = t.StableMonitorId()?.to_string();
+        if out.iter().any(|d| d.monitor == monitor) {
+            continue;
+        }
+        let modes = target_modes(&state, &t).unwrap_or_else(|e| {
+            tracing::warn!(%monitor, err = ?e, "modes of a display not readable");
+            vec![]
+        });
+        out.push(Display {
+            monitor,
+            name: t
+                .TryGetMonitor()
+                .and_then(|m| m.DisplayName())
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
+            specialized: t.UsageKind()? == DisplayMonitorUsageKind::SpecialPurpose,
+            vendor: t.Adapter()?.PciVendorId()?,
+            modes,
+        });
+    }
+    Ok(out)
+}
+
+fn target_modes(
+    state: &DisplayState,
+    t: &DisplayTarget,
+) -> windows::core::Result<Vec<(u32, u32, u32)>> {
+    let path = match state.GetPathForTarget(t) {
+        Ok(p) => p,
+        Err(_) => step("connect", state.ConnectTarget(t))?,
+    };
+    let mut out = vec![];
+    for option in [
+        DisplayModeQueryOptions::OnlyPreferredResolution,
+        DisplayModeQueryOptions::None,
+    ] {
+        for m in step("modes", path.FindModes(option))? {
+            if m.IsInterlaced()? || m.IsStereo()? {
+                continue;
+            }
+            let r = m.PresentationRate()?.VerticalSyncRate;
+            let hz = r.Numerator as u64 * 1000 / r.Denominator.max(1) as u64;
+            let s = m.SourceResolution()?;
+            let mode = (s.Width as u32, s.Height as u32, hz as u32);
+            if !out.contains(&mode) {
+                out.push(mode);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Picks the special-purpose target whose StableMonitorId contains `want` (or the first one).
 fn step<T>(name: &str, r: windows::core::Result<T>) -> windows::core::Result<T> {
     r.map_err(|e| windows::core::Error::new(e.code(), format!("{name}: {}", e.message())))

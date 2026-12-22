@@ -5,6 +5,7 @@ use http_body_util::BodyExt;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 use tower::ServiceExt;
 use wb_core::config::Config;
 use wb_core::health::State;
@@ -13,7 +14,8 @@ use wb_core::preset_edit::{Inventory, SenderInfo};
 use wb_core::sender::SenderState;
 use wb_core::status::{DisplayState, Status, TopologyState};
 use wb_core::window_log::{WindowLog, WindowRecord, WINDOW_LOG_LEN};
-use wb_service::api::{router, SharedInventory, SharedWindows};
+use wb_service::api::{router, SharedWindows};
+use wb_service::inventory::InventorySource;
 use wb_service::presets::PresetStore;
 
 /// An empty window log, as at engine start.
@@ -56,7 +58,7 @@ async fn get_windows(path: &str) -> (StatusCode, String, String) {
         Arc::new(RwLock::new(status())),
         windows_filled(),
         presets(),
-        SharedInventory::default(),
+        inventory(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -151,7 +153,7 @@ async fn get(path: &str) -> (StatusCode, String) {
         Arc::new(RwLock::new(status())),
         windows(),
         presets(),
-        SharedInventory::default(),
+        inventory(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -179,7 +181,7 @@ async fn get_typed(path: &str) -> (StatusCode, String, Vec<u8>) {
         Arc::new(RwLock::new(status())),
         windows(),
         presets(),
-        SharedInventory::default(),
+        inventory(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -245,7 +247,7 @@ async fn ws_pushes_the_status() {
         Arc::new(RwLock::new(status())),
         windows(),
         presets(),
-        SharedInventory::default(),
+        inventory(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -290,7 +292,7 @@ async fn stop_with(peer: &str, header: bool) -> (StatusCode, bool) {
         Arc::new(RwLock::new(status())),
         windows(),
         presets(),
-        SharedInventory::default(),
+        inventory(),
         stop.clone(),
     );
     let mut b = Request::post("/api/stop");
@@ -351,7 +353,7 @@ async fn only_hashed_assets_are_cached_forever() {
             Arc::new(RwLock::new(status())),
             windows(),
             presets(),
-            SharedInventory::default(),
+            inventory(),
             Arc::new(AtomicBool::new(false)),
         );
         let res = app
@@ -372,7 +374,7 @@ async fn ws_connections_are_capped() {
         Arc::new(RwLock::new(status())),
         windows(),
         presets(),
-        SharedInventory::default(),
+        inventory(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -411,7 +413,7 @@ async fn ws_answers_a_client_close() {
         Arc::new(RwLock::new(status())),
         windows(),
         presets(),
-        SharedInventory::default(),
+        inventory(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -446,8 +448,8 @@ async fn ws_answers_a_client_close() {
     assert_eq!(answered, Ok(true), "no Close from the server within 3 s");
 }
 
-fn inventory() -> SharedInventory {
-    Arc::new(RwLock::new(Inventory {
+fn inventory() -> Arc<InventorySource> {
+    Arc::new(InventorySource::new(|| Inventory {
         senders: vec![SenderInfo {
             name: "Arena - 4K".into(),
             width: 3840,
@@ -557,6 +559,22 @@ async fn a_damaged_presets_file_answers_409() {
     assert_eq!(code, StatusCode::CONFLICT);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn the_displays_are_read_once_for_requests_close_together() {
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let r = reads.clone();
+    let src = InventorySource::new(move || {
+        r.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Inventory::default()
+    });
+    src.get();
+    src.get();
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    std::thread::sleep(wb_service::inventory::KEEP + Duration::from_millis(50));
+    src.get();
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

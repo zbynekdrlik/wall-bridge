@@ -60,7 +60,7 @@ async fn main() {
             std::env::temp_dir().join(format!("wb-fixture-{}.json", std::process::id())),
             &wb_core::config::Config::default(),
         )),
-        Arc::new(RwLock::new(inventory())),
+        Arc::new(wb_service::inventory::InventorySource::new(inventory)),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))

@@ -3,7 +3,7 @@
 use wb_core::config::Config;
 use wb_core::preset::{Crop, Mode, Output, Preset, PresetError, PresetFile, Source};
 use wb_core::preset_edit::{
-    error_text, rate_text, DisplayInfo, Draft, Inventory, SenderInfo, Side,
+    error_text, rate_text, DisplayInfo, Draft, Inventory, SeenDisplay, SenderInfo, Side,
 };
 
 const FHD: Mode = Mode {
@@ -279,4 +279,88 @@ fn every_fault_has_a_sentence() {
     assert_eq!(e(PresetError::OutputCount(0)), "Preset nemá žiadny výstup.");
     assert!(e(PresetError::OutputCount(5)).contains("5 výstupov"));
     assert!(e(PresetError::EmptyCrop("L".into())).contains("výstupe L"));
+}
+
+fn seen(monitor: &str, vendor: u32, modes: &[(u32, u32, u32)]) -> SeenDisplay {
+    SeenDisplay {
+        monitor: monitor.into(),
+        name: format!("n {monitor}"),
+        vendor,
+        modes: modes.to_vec(),
+    }
+}
+
+#[test]
+fn the_inventory_offers_the_cards_outputs_only() {
+    let cfg = Config::default();
+    let wall = format!("{}_1C_07E8_1", cfg.wall.monitor);
+    let list = || {
+        vec![
+            seen("MTT_VDD", 0x1414, &[(2560, 1440, 60_000)]),
+            seen("LED1", 0x10de, &[(1920, 1080, 60_000)]),
+            seen(&wall, 0x10de, &[(7680, 1080, 59_978)]),
+        ]
+    };
+    let senders = vec![sender("4K", 3840, 2160)];
+    let inv = Inventory::from_seen(list(), senders.clone(), &cfg);
+    // The virtual desktop display is no output; the joined wall is offered as `surround`.
+    let ids: Vec<_> = inv.displays.iter().map(|d| d.monitor.as_str()).collect();
+    assert_eq!(ids, ["LED1"]);
+    assert_eq!(inv.displays[0].name, "n LED1");
+    assert_eq!(inv.displays[0].modes, [FHD]);
+    assert_eq!(inv.senders, senders);
+    let wide = inv.surround.expect("the joined wall");
+    assert_eq!(wide.monitor, cfg.wall.monitor);
+    assert_eq!(wide.source, None);
+    let mode = wide.mode.expect("the wall's mode");
+    assert_eq!(
+        (mode.width, mode.height, mode.hz_milli),
+        (7680, 1080, 60_000)
+    );
+
+    // A PC without a Surround: the wall's display is an output like any other.
+    let mut plain = Config::default();
+    plain.topology.enabled = false;
+    let inv = Inventory::from_seen(list(), vec![], &plain);
+    let ids: Vec<_> = inv.displays.iter().map(|d| d.monitor.as_str()).collect();
+    assert_eq!(ids, ["LED1", wall.as_str()]);
+    assert_eq!(inv.surround, None);
+}
+
+#[test]
+fn the_preferred_size_nearest_60_hz_is_offered_first() {
+    let modes = [
+        (1920, 1080, 120_000),
+        (1920, 1080, 59_940),
+        (1920, 1080, 60_000),
+        (1920, 1080, 50_000),
+        (1280, 720, 60_000),
+        (7680, 1080, 60_000),
+        (5120, 2160, 30_000),
+        (1920, 1080, 60_000),
+    ];
+    let inv = Inventory::from_seen(
+        vec![seen("LED1", 0x10de, &modes), seen("LED2", 0x10de, &[])],
+        vec![],
+        &Config::default(),
+    );
+    let got: Vec<_> = inv.displays[0]
+        .modes
+        .iter()
+        .map(|m| (m.width, m.height, m.hz_milli))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (1920, 1080, 60_000),
+            (5120, 2160, 30_000),
+            (7680, 1080, 60_000),
+            (1920, 1080, 120_000),
+            (1920, 1080, 59_940),
+            (1920, 1080, 50_000),
+            (1280, 720, 60_000),
+        ]
+    );
+    // Modes not readable: the display is still listed.
+    assert!(inv.displays[1].modes.is_empty());
 }

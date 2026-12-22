@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod crash_keep;
+pub mod inventory;
 pub mod logging;
 pub mod presets;
 
