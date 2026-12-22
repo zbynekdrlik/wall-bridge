@@ -11,6 +11,10 @@ paths:
 
 - **Session:** Spout names (`SpoutSenderNames`, the 280 B sender mapping, `<name>_SpoutAccessMutex`) are session-local.
   - A SYSTEM / session 0 process sees `senders: []`, so the engine must run in `Resolume`'s session 1 (`docs/spikes/2026-10-session0.md`).
+- **Arena's frame clock is free (22.12.2026, #33):** with the wall off the desktop Arena renders at ~59.993 Hz, the primary (virtual) display ticks at 60.0005 Hz, and Arena's phase also steps by several ms. A sender timed by the display's vblank slides past Arena's read: judder in bursts of 10-50 s, 0 missed refreshes. No fixed send phase helps; the sender must follow Arena (`/api/arrivals`).
+  - Two sources of judder found the same day: receivers of Arena's own NDI outputs and OBS on the PC. Look for both first.
+  - The engine looks at the sender about every 2.1 ms (measured), not every 0.8 ms as `PROBE_SLEEP_US` suggests.
+- **A driver reset** (connecting the panels) can kill Arena in `nvoglv64.dll` without a crash folder (22.12.2026, twice).
 - **NVAPI -130 with the whole wall specialized (13.11., #19):** while the 1x3 wall is specialized and scanned out (TVs on), `EnumDisplayGrids(count)` returns -130 (NVAPI_OUT_OF_MEMORY) on every read, in any process. With the TVs off it reads fine. This is not a driver fault; a reboot does not help. The keeper counts a read error plus the live span as the whole wall.
 - **NVAPI and specialization:** `NvAPI_Mosaic_EnumDisplayGrids` lists NO grid for a span removed from the desktop.
   - Only the grabber (0x80061081) shows up.
