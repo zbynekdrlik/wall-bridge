@@ -91,6 +91,11 @@ jobs:
     needs: [test-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # A large diff has hundreds of mutants (393 in 0.2.31); each part tests its share.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -101,7 +106,7 @@ jobs:
         run: |
           git diff origin/main...HEAD -- crates/wb-core > pr.diff
           if [ ! -s pr.diff ]; then echo "no wb-core changes vs main"; exit 0; fi
-          cargo mutants $COVERAGE_CRATES --in-diff pr.diff --baseline=skip --test-tool=nextest --jobs 2 -- --all-targets
+          cargo mutants $COVERAGE_CRATES --in-diff pr.diff --baseline=skip --test-tool=nextest --jobs 2 --shard ${{ matrix.shard }}/4 -- --all-targets
 
   version:
     runs-on: ubuntu-latest
