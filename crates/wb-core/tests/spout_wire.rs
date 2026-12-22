@@ -1,4 +1,7 @@
-use wb_core::spout_wire::{parse_info, parse_names, sample_boxes, INFO_LEN, NAME_SLOT, SAMPLES};
+use wb_core::preset::Crop;
+use wb_core::spout_wire::{
+    parse_info, parse_names, sample_boxes, sample_boxes_in, INFO_LEN, NAME_SLOT, SAMPLES,
+};
 
 fn info_bytes(handle: u32, w: u32, h: u32, format: u32) -> Vec<u8> {
     let mut b = vec![0u8; INFO_LEN];
@@ -76,6 +79,30 @@ fn sample_boxes_clamp_on_tiny_frames() {
     for &(x, y) in &sample_boxes(16, 8) {
         assert!(x <= 8 && y == 0, "({x},{y})");
     }
+}
+
+#[test]
+fn a_slice_is_probed_inside_itself_only() {
+    let slice = Crop {
+        x: 1920,
+        y: 1080,
+        width: 1920,
+        height: 1080,
+    };
+    let boxes = sample_boxes_in(slice);
+    assert_eq!(boxes.len(), SAMPLES as usize);
+    assert_eq!(boxes[0], (1980, 1215));
+    for &(x, y) in &boxes {
+        assert!((1920..=3832).contains(&x) && (1080..=2152).contains(&y));
+    }
+    // The whole picture as a slice is probed as it always was.
+    let whole = Crop {
+        x: 0,
+        y: 0,
+        width: 7680,
+        height: 1080,
+    };
+    assert_eq!(sample_boxes_in(whole), sample_boxes(7680, 1080));
 }
 
 mod held_content {

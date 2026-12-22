@@ -3,6 +3,7 @@
 
 #![cfg(windows)]
 
+use wb_core::preset::{pick_mode, Mode};
 use windows::core::{Interface, HSTRING};
 use windows::Devices::Display::Core::*;
 use windows::Devices::Display::DisplayMonitorUsageKind;
@@ -115,14 +116,8 @@ fn target_modes(
         DisplayModeQueryOptions::OnlyPreferredResolution,
         DisplayModeQueryOptions::None,
     ] {
-        for m in step("modes", path.FindModes(option))? {
-            if m.IsInterlaced()? || m.IsStereo()? {
-                continue;
-            }
-            let r = m.PresentationRate()?.VerticalSyncRate;
-            let hz = r.Numerator as u64 * 1000 / r.Denominator.max(1) as u64;
-            let s = m.SourceResolution()?;
-            let mode = (s.Width as u32, s.Height as u32, hz as u32);
+        for (_, m) in plain_modes(&path, option)? {
+            let mode = (m.width, m.height, m.hz_milli);
             if !out.contains(&mode) {
                 out.push(mode);
             }
@@ -131,12 +126,69 @@ fn target_modes(
     Ok(out)
 }
 
-/// Picks the special-purpose target whose StableMonitorId contains `want` (or the first one).
 fn step<T>(name: &str, r: windows::core::Result<T>) -> windows::core::Result<T> {
     r.map_err(|e| windows::core::Error::new(e.code(), format!("{name}: {}", e.message())))
 }
 
-pub fn open(want: &str, d3d: &ID3D11Device) -> windows::core::Result<Scanout> {
+/// The mode as the presets write it; `None` = interlaced or stereo, never used.
+fn plain_mode(m: &DisplayModeInfo) -> windows::core::Result<Option<Mode>> {
+    if m.IsInterlaced()? || m.IsStereo()? {
+        return Ok(None);
+    }
+    let r = m.PresentationRate()?.VerticalSyncRate;
+    let s = m.SourceResolution()?;
+    Ok(Some(Mode {
+        width: s.Width as u32,
+        height: s.Height as u32,
+        hz_milli: (r.Numerator as u64 * 1000 / r.Denominator.max(1) as u64) as u32,
+    }))
+}
+
+fn plain_modes(
+    path: &DisplayPath,
+    options: DisplayModeQueryOptions,
+) -> windows::core::Result<Vec<(DisplayModeInfo, Mode)>> {
+    let mut out = vec![];
+    for m in step("modes", path.FindModes(options))? {
+        if let Some(p) = plain_mode(&m)? {
+            out.push((m, p));
+        }
+    }
+    tracing::debug!(modes = ?out.iter().map(|(_, m)| m).collect::<Vec<_>>(), "display modes");
+    Ok(out)
+}
+
+/// The preferred resolution at the rate nearest 60 Hz.
+fn preferred_mode(path: &DisplayPath) -> windows::core::Result<(DisplayModeInfo, u32)> {
+    let mut modes = plain_modes(path, DisplayModeQueryOptions::OnlyPreferredResolution)?;
+    if modes.is_empty() {
+        modes = plain_modes(path, DisplayModeQueryOptions::None)?;
+    }
+    modes
+        .into_iter()
+        .min_by_key(|(_, m)| m.hz_milli.abs_diff(60_000))
+        .map(|(i, m)| (i, m.hz_milli))
+        .ok_or_else(|| windows::core::Error::new(E_FAIL, "no mode"))
+}
+
+/// The mode a preset asks for, or an error: another one is never taken silently.
+fn exact_mode(path: &DisplayPath, want: Mode) -> windows::core::Result<(DisplayModeInfo, u32)> {
+    let mut modes = plain_modes(path, DisplayModeQueryOptions::None)?;
+    let offered: Vec<Mode> = modes.iter().map(|(_, m)| *m).collect();
+    let i = pick_mode(&offered, want).ok_or_else(|| {
+        windows::core::Error::new(E_FAIL, format!("the display does not offer {want:?}"))
+    })?;
+    let (info, m) = modes.swap_remove(i);
+    Ok((info, m.hz_milli))
+}
+
+/// Opens the special-purpose target whose StableMonitorId contains `want` (or the first one),
+/// in `want_mode` (`None` = its preferred resolution nearest 60 Hz).
+pub fn open(
+    want: &str,
+    want_mode: Option<Mode>,
+    d3d: &ID3D11Device,
+) -> windows::core::Result<Scanout> {
     let manager = DisplayManager::Create(DisplayManagerOptions::EnforceSourceOwnership)?;
     let mut target: Option<DisplayTarget> = None;
     for t in manager.GetCurrentTargets()? {
@@ -171,40 +223,11 @@ pub fn open(want: &str, d3d: &ID3D11Device) -> windows::core::Result<Scanout> {
         windows::Foundation::PropertyValue::CreateBoolean(false)?.cast()?;
     step("interlace", path.SetIsInterlaced(&nointerlace))?;
     step("scaling", path.SetScaling(DisplayPathScaling::Identity))?;
-    let mut modes = step(
-        "modes",
-        path.FindModes(DisplayModeQueryOptions::OnlyPreferredResolution),
-    )?;
-    if modes.Size()? == 0 {
-        modes = step("modes_all", path.FindModes(DisplayModeQueryOptions::None))?;
-    }
-    tracing::debug!("modes: {}", modes.Size()?);
-    let mut best: Option<(DisplayModeInfo, f64)> = None;
-    for m in modes {
-        let r = m.PresentationRate()?;
-        let hz = r.VerticalSyncRate.Numerator as f64 / r.VerticalSyncRate.Denominator.max(1) as f64;
-        let sr = m.SourceResolution()?;
-        tracing::debug!(
-            "  mode {}x{} {:.3} Hz interlaced={} stereo={}",
-            sr.Width,
-            sr.Height,
-            hz,
-            m.IsInterlaced()?,
-            m.IsStereo()?
-        );
-        if m.IsInterlaced()? || m.IsStereo()? {
-            continue;
-        }
-        let score = (hz - 60.0).abs();
-        if best
-            .as_ref()
-            .map(|b| score < (b.1 - 60.0).abs())
-            .unwrap_or(true)
-        {
-            best = Some((m, hz));
-        }
-    }
-    let (mode, hz) = best.ok_or_else(|| windows::core::Error::new(E_FAIL, "no mode"))?;
+    let (mode, hz_milli) = match want_mode {
+        Some(w) => exact_mode(&path, w)?,
+        None => preferred_mode(&path)?,
+    };
+    let hz = hz_milli as f64 / 1000.0;
     step("applymode", path.ApplyPropertiesFromMode(&mode))?;
     let applied = step("tryapply", state.TryApply(DisplayStateApplyOptions::None))?;
     if applied.Status()? != DisplayStateOperationStatus::Success {

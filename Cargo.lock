@@ -3667,6 +3667,7 @@ name = "wb-scanout"
 version = "0.2.27"
 dependencies = [
  "tracing",
+ "wb-core",
  "windows",
 ]
 

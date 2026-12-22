@@ -338,7 +338,7 @@ pub fn run(
     info!(class, vblank_thread = thread, tid, "scheduling priority");
     let (device, ctx, adapter) = create_device()?;
     info!(adapter = %adapter, "d3d11 device created");
-    let mut reader = Reader::new(&device, &cfg.sender.name)?;
+    let mut reader = Reader::new(&device, &cfg.sender.name, None)?;
     let mut watch = SenderWatch::new(&cfg.sender.name);
     // Last listed state of a readable sender, to log each change once (#29).
     let mut was_listed: Option<bool> = None;
@@ -362,7 +362,7 @@ pub fn run(
             return Ok(());
         }
         // 1) Acquire the wall.
-        let mut scanout = match wb_scanout::open(&cfg.wall.monitor, &device) {
+        let mut scanout = match wb_scanout::open(&cfg.wall.monitor, None, &device) {
             Ok(s) => {
                 info!(
                     w = s.width,

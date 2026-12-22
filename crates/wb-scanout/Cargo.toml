@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+wb-core = { path = "../wb-core" }
 tracing = "0.1"
 windows = { version = "0.58", features = [
   "Win32_Foundation",
