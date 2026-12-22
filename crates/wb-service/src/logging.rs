@@ -11,7 +11,7 @@ pub const KEEP_FILES: usize = 14;
 
 /// Our own lines at debug. The HTTP client writes six debug lines per request, and the scene
 /// watch sends two requests a second (#39).
-pub const FILTER: &str = "debug";
+pub const FILTER: &str = "debug,ureq=info";
 
 /// Keep the guard alive for the whole process, or buffered lines are lost.
 pub fn init(dir: &Path) -> Result<WorkerGuard, String> {
