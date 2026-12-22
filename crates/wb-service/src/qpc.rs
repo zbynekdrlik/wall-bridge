@@ -10,7 +10,9 @@ pub fn now() -> i64 {
 
 /// The counter at `t`, a moment ago.
 pub fn at(t: std::time::Instant) -> i64 {
-    now() - (t.elapsed().as_nanos() as i128 * hz() as i128 / 1_000_000_000) as i64
+    // In this order an interruption between the two reads makes it too late, never too early.
+    let ago = t.elapsed();
+    now() - (ago.as_nanos() as i128 * hz() as i128 / 1_000_000_000) as i64
 }
 
 /// Ticks per second.

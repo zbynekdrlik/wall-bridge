@@ -55,6 +55,7 @@ async fn main() {
         },
         // The wall of the preset "SNV", the only one that runs here.
         outputs: vec![OutputStatus {
+            hopeless: false,
             monitor: wb_core::config::Config::default().wall.monitor,
             lead: true,
             state: state.clone(),

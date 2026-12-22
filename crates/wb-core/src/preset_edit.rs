@@ -6,6 +6,7 @@ use crate::connector::Connector;
 use crate::preset::{
     pick_mode, Crop, Mode, Output, Preset, PresetError, PresetFile, Source, MAX_OUTPUTS,
 };
+use crate::status::same_make;
 use serde::{Deserialize, Serialize};
 
 /// A display the card sees now.
@@ -80,6 +81,9 @@ pub struct Inventory {
     /// What `surround` is joined from.
     #[serde(default)]
     pub joined: Option<JoinedDisplays>,
+    /// The joined wall is there now; `surround` says only how it would be.
+    #[serde(default)]
+    pub wall_there: bool,
 }
 
 /// PCI vendor of Windows' software adapter, where virtual displays hang.
@@ -112,6 +116,7 @@ impl Inventory {
     pub fn from_seen(seen: Vec<SeenDisplay>, senders: Vec<SenderInfo>, cfg: &Config) -> Inventory {
         let wall = cfg.topology.enabled.then_some(cfg.wall.monitor.as_str());
         Inventory {
+            wall_there: wall.is_some_and(|w| seen.iter().any(|d| same_display(&d.monitor, w))),
             displays: seen
                 .into_iter()
                 .filter(|d| SeenDisplay::is_output(d.vendor, &d.monitor, cfg))
@@ -292,9 +297,12 @@ impl Draft {
         }
     }
 
+    /// A display on the desktop may be the operator's own: it is only offered.
     fn use_all(&mut self) {
         for i in 0..self.outputs.len() {
-            self.set_used(i, true);
+            if !self.outputs[i].on_desktop {
+                self.set_used(i, true);
+            }
         }
     }
 
@@ -306,7 +314,7 @@ impl Draft {
     pub fn can_use(&self, output: usize) -> bool {
         self.outputs
             .get(output)
-            .is_some_and(|o| o.used || (!o.on_desktop && self.used() < MAX_OUTPUTS))
+            .is_some_and(|o| o.used || self.used() < MAX_OUTPUTS)
     }
 
     /// Puts the display into the preset, or leaves it out: the engine then does not touch it.
@@ -322,10 +330,7 @@ impl Draft {
             let mut used = self.outputs.iter().filter(|o| o.used);
             used.any(|o| same_display(&o.monitor, &i.monitor))
         };
-        inv.displays
-            .iter()
-            .filter(|i| !i.on_desktop && !taken(i))
-            .collect()
+        inv.displays.iter().filter(|i| !taken(i)).collect()
     }
 
     /// The output moves to another display with its picture, and with its mode when the display
@@ -340,7 +345,7 @@ impl Draft {
         };
         o.monitor = to.monitor.clone();
         o.connected = true;
-        o.on_desktop = false;
+        o.on_desktop = to.on_desktop;
         if !to.modes.is_empty() {
             let kept = o.mode.and_then(|m| pick_mode(&to.modes, m));
             o.mode = Some(to.modes[kept.unwrap_or(0)]);
@@ -350,15 +355,25 @@ impl Draft {
             .retain(|o| o.used || !same_display(&o.monitor, monitor));
     }
 
+    /// Whether the output's display is a panel of the wall that is joined now: it is not there by
+    /// itself, and the engine parts the wall when the preset is switched on.
+    pub fn in_wall(&self, output: usize, inv: &Inventory) -> bool {
+        let (Some(o), Some(wide)) = (self.outputs.get(output), &inv.surround) else {
+            return false;
+        };
+        inv.wall_there && !self.surround && !o.connected && same_make(&o.monitor, &wide.monitor)
+    }
+
     /// Said above the cards when the preset's displays and the connected ones do not match.
     pub fn fit_note(&self, inv: &Inventory) -> Option<String> {
         if self.surround {
             return None;
         }
-        let missing = self
-            .outputs
-            .iter()
-            .filter(|o| o.used && !o.connected)
+        let missing = (0..self.outputs.len())
+            .filter(|&i| {
+                let o = &self.outputs[i];
+                o.used && !o.connected && !self.in_wall(i, inv)
+            })
             .count();
         let free = self.free_displays(inv).len();
         if missing == 0 {

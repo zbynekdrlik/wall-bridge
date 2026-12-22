@@ -3,7 +3,9 @@
 #![cfg(windows)]
 
 use std::ffi::CString;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
+use wb_core::arrivals::Look;
 use wb_core::miss_diag::PollSteps;
 use wb_core::preset::Crop;
 use wb_core::sender::SenderSeen;
@@ -96,8 +98,8 @@ pub struct Reader {
     epoch: std::time::Instant,
     /// What the last `poll` spent its time on (#38).
     steps: PollSteps,
-    /// When the texture was last sampled (its copy queued).
-    sampled: std::time::Instant,
+    /// The last sampling of the texture.
+    look: Look,
 }
 
 impl Reader {
@@ -131,7 +133,11 @@ impl Reader {
             bypassed: 0,
             epoch: std::time::Instant::now(),
             steps: PollSteps::default(),
-            sampled: std::time::Instant::now(),
+            look: Look {
+                opening: 0,
+                asked: std::time::Instant::now(),
+                read: std::time::Instant::now(),
+            },
         })
     }
 
@@ -194,6 +200,9 @@ impl Reader {
     fn reset_samples(&mut self) {
         self.prev_sig.clear();
         self.pending = false;
+        // Unique among all readers: a new one replaces this one after a driver reset.
+        static OPENINGS: AtomicU64 = AtomicU64::new(1);
+        self.look.opening = OPENINGS.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn close(&mut self) {
@@ -249,10 +258,10 @@ impl Reader {
         self.steps
     }
 
-    /// The instant whose picture the last `Same` or `New` of `poll` describes: it can lie before
-    /// that call, even before the last vblank, when the GPU answered late.
-    pub fn sampled(&self) -> std::time::Instant {
-        self.sampled
+    /// The look that the last `Same` or `New` of `poll` describes: it can have been asked before
+    /// that call, even before the last vblank, when the GPU answered late (#33).
+    pub fn last_look(&self) -> Look {
+        self.look
     }
 
     fn poll_steps(
@@ -304,7 +313,7 @@ impl Reader {
                 return Ok(Probe::LockTimeout);
             };
             let t = Instant::now();
-            self.sampled = t;
+            self.look.asked = t;
             for (k, (x, y)) in spout_wire::sample_boxes_in(region).into_iter().enumerate() {
                 let b = D3D11_BOX {
                     left: x,
@@ -348,7 +357,7 @@ impl Reader {
         };
         steps.map_us += t.elapsed().as_micros() as u64;
         match map {
-            Ok(()) => {}
+            Ok(()) => self.look.read = Instant::now(),
             Err(e) if e.code() == DXGI_ERROR_WAS_STILL_DRAWING => return Ok(Probe::Busy),
             Err(e) => {
                 self.pending = false;

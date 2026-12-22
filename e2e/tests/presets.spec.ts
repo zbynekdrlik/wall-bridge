@@ -278,19 +278,16 @@ test("a preset opened while another is being saved stays the edited one", async 
   expect(seen).toEqual([]);
 });
 
-test("a display on the desktop is left out and says how to free it", async ({ page }) => {
+test("a display on the desktop is left out until it is put in", async ({ page }) => {
   const seen = watch(page);
   await page.goto("/");
   await page.getByRole("button", { name: "+ Nový" }).click();
   const use = (i: number) => output(page, i).getByLabel("Použiť v presete");
   await expect(use(0)).toBeChecked();
   await expect(use(4)).not.toBeChecked();
-  await expect(use(4)).toBeDisabled();
-  await expect(output(page, 4)).toContainText("Displej je na pracovnej ploche Windows");
+  await expect(output(page, 4)).toContainText("Displej je teraz na pracovnej ploche Windows");
   await use(1).uncheck();
   await expect(output(page, 1).getByLabel("Obraz")).toHaveCount(0);
-  await inventory(page, (inv) => inv.displays.forEach((d: any) => (d.on_desktop = false)));
-  await expect(use(4)).toBeEnabled({ timeout: 12_000 });
   await use(4).check();
   await page.locator("#preset-name").fill("Bez druhého");
   await save(page);

@@ -81,8 +81,6 @@ pub struct TopologyCfg {
     pub freq: u32,
     /// Displays that stay their own 1x1 grid (the grabber).
     pub keep_single: Vec<u32>,
-    /// Name of the span in Settings ▸ Advanced display (for the specialization toggle).
-    pub settings_name: String,
     /// The working recipe (SNV history, #1): Windows build and NVIDIA driver (581.57 = 58157).
     pub expected_os_build: u32,
     pub expected_driver: u32,
@@ -98,7 +96,6 @@ impl Default for TopologyCfg {
             height: 1080,
             freq: 60,
             keep_single: vec![0x8006_1081],
-            settings_name: "NV Surround".into(),
             expected_os_build: 26200,
             expected_driver: 58157,
         }

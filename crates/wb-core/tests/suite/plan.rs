@@ -1,7 +1,7 @@
 //! From a preset to what each output's worker does, and the check before a switch (#40).
 
 use wb_core::config::Config;
-use wb_core::plan::{boot_plan, config_wall, joins, plan, preflight, OutputPlan, Plan};
+use wb_core::plan::{boot_plan, config_wall, joins, parts, plan, preflight, OutputPlan, Plan};
 use wb_core::preset::{Crop, Mode, Output, Preset, PresetFile, Source};
 
 fn hd() -> Mode {
@@ -64,6 +64,7 @@ fn todays_wall_opens_in_its_preferred_mode_and_is_never_scaled() {
                 crop: None,
             }),
             scale: false,
+            take: false,
         }],
     };
     assert_eq!(config_wall(&cfg), want);
@@ -106,12 +107,14 @@ fn another_preset_gets_its_exact_mode_slice_and_scaling() {
                 mode: Some(hd()),
                 source: None,
                 scale: true,
+                take: true,
             },
             OutputPlan {
                 monitor: "LED2".into(),
                 mode: Some(hd()),
                 source: Some(source()),
                 scale: true,
+                take: true,
             },
         ]
     );
@@ -135,9 +138,16 @@ fn todays_wall_with_another_picture_is_a_preset_like_any_other() {
     assert!(got.outputs[0].scale);
     assert_eq!(got.outputs[0].mode.map(|m| m.width), Some(7680));
     // Nor is it the config's wall when the displays are not to be joined.
+    let mut cfg = Config::default();
     let mut apart = snv();
     apart.surround = false;
-    assert!(plan(&apart, &Config::default()).unwrap().outputs[0].scale);
+    assert!(plan(&apart, &cfg).is_err());
+    let mut other = apart.clone();
+    other.outputs[0].monitor = "LED1".into();
+    assert!(plan(&other, &cfg).unwrap().outputs[0].scale);
+    // With the keeper off the config's wall is a display like any other.
+    cfg.topology.enabled = false;
+    assert!(plan(&apart, &cfg).unwrap().outputs[0].take);
 }
 
 #[test]
@@ -165,6 +175,18 @@ fn a_surround_preset_must_be_the_joined_wall_of_this_pc() {
 
     cfg.topology.enabled = false;
     assert!(plan(&snv(), &cfg).unwrap_err().contains("Surround"));
+}
+
+#[test]
+fn the_joined_wall_is_no_output_of_a_preset_with_separate_displays() {
+    let mut cfg = Config::default();
+    let mut p = event();
+    p.outputs[1].monitor = "GSM779465795_0F_07DD_BC".into();
+    let e = plan(&p, &cfg).unwrap_err();
+    assert!(e.contains("GSM779465795_0F_07DD_BC je spojený"), "{e}");
+    // Without the keeper nobody parts it.
+    cfg.topology.enabled = false;
+    assert!(plan(&p, &cfg).is_ok());
 }
 
 #[test]
@@ -200,36 +222,49 @@ fn a_boot_preset_this_pc_cannot_run_gives_the_config_wall_and_the_reason() {
 }
 
 #[test]
-fn displays_that_are_missing_or_on_the_desktop_are_named_before_anything_stops() {
+fn displays_that_are_missing_are_named_before_anything_stops() {
     let cfg = Config::default();
     let (wall, event) = (config_wall(&cfg), plan(&event(), &cfg).unwrap());
     assert_eq!(preflight(&wall, &event, &on(&["LED1", "LED2"])), Ok(()));
-
-    let e = preflight(&wall, &event, &on(&["LED1"])).unwrap_err();
-    assert!(
-        e.contains("LED2 nie je pripojený alebo je ešte spojený"),
-        "{e}"
-    );
-    assert!(!e.contains("LED1"), "{e}");
-    // From another preset without a Surround the joined wall is no explanation.
-    let e = preflight(&event, &event, &on(&["LED1"])).unwrap_err();
-    assert!(e.contains("LED2 nie je pripojený."), "{e}");
+    for from in [&wall, &event] {
+        assert_eq!(
+            preflight(from, &event, &on(&["LED1"])),
+            Err("Displej LED2 nie je pripojený.".into())
+        );
+    }
     let e = preflight(&wall, &wall, &[]).unwrap_err();
     assert!(e.contains("GSM779465795 nie je pripojený."), "{e}");
-
+    // The engine takes it off the desktop itself.
     let mut t = on(&["LED1"]);
     t.push("LED2_0F usage=1 connected=true".into());
-    let e = preflight(&wall, &event, &t).unwrap_err();
-    assert!(e.contains("LED2 je na pracovnej ploche"), "{e}");
+    assert_eq!(preflight(&wall, &event, &t), Ok(()));
+}
+
+#[test]
+fn panels_inside_the_joined_wall_are_not_missing() {
+    let cfg = Config::default();
+    let wall = config_wall(&cfg);
+    let mut apart = plan(&event(), &cfg).unwrap();
+    apart.outputs[0].monitor = "GSM7794575846_01_07EA_8A".into();
+    apart.outputs[1].monitor = "GSM7794551252_0B_07E9_F3".into();
+    assert_eq!(preflight(&wall, &apart, &[]), Ok(()));
+    // Already apart: there is no wall it could be inside.
+    assert!(preflight(&apart, &apart, &[]).is_err());
+    apart.outputs[1].monitor = "LED2".into();
+    assert_eq!(
+        preflight(&wall, &apart, &[]),
+        Err("Displej LED2 nie je pripojený.".into())
+    );
 }
 
 #[test]
 fn a_wall_that_is_yet_to_be_joined_is_not_checked() {
     let cfg = Config::default();
     let (wall, event) = (config_wall(&cfg), plan(&event(), &cfg).unwrap());
-    assert!(joins(&event, &wall));
-    assert!(!joins(&wall, &wall));
-    assert!(!joins(&wall, &event));
-    assert!(!joins(&event, &event));
+    assert!(joins(&event, &wall) && parts(&wall, &event));
+    for (from, to) in [(&wall, &wall), (&event, &event)] {
+        assert!(!joins(from, to) && !parts(from, to));
+    }
+    assert!(!joins(&wall, &event) && !parts(&event, &wall));
     assert_eq!(preflight(&event, &wall, &[]), Ok(()));
 }

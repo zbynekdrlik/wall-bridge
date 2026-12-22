@@ -34,6 +34,23 @@ fn main() {
                 let cfg = Config::load(&config_path).unwrap_or_default();
                 std::process::exit(topology_cli(&what, &cfg));
             }
+            // Puts the wall back on the desktop, as Windows sometimes does: for tests of the
+            // keeper (e2e/snv/stall-test.ps1).
+            "--wall-to-desktop" => {
+                let cfg = Config::load(&config_path).unwrap_or_default();
+                match wb_scanout::set_off_desktop(
+                    |id| id.contains(&cfg.wall.monitor),
+                    false,
+                    |_| {},
+                ) {
+                    Ok(n) => println!("put on the desktop: {n:?}"),
+                    Err(e) => {
+                        eprintln!("{e:?}");
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
             // The displays and senders as the preset page gets them (#40). Reads the card: a
             // running wall may miss a refresh.
             "--inventory" => {
@@ -139,7 +156,7 @@ fn main() {
     wb_service::priority::spawn_helper("displays", move || wb_service::inventory::watch(&watched))
         .expect("displays thread");
 
-    let reacquire = Arc::new(AtomicBool::new(false));
+    let reacquire = Arc::new(wb_service::engine::Reacquire::default());
     let keep = Arc::new(std::sync::Mutex::new(boot.surround));
     if cfg.topology.enabled {
         let (kcfg, kstatus, kreacquire) = (cfg.clone(), status.clone(), reacquire.clone());
@@ -234,6 +251,9 @@ fn main() {
         stop,
         keep,
         presets,
+        taken: Arc::new(wb_service::taken::Taken::open(
+            PathBuf::from(ROOT).join("taken-displays.json"),
+        )),
         numbers,
         requests,
     };

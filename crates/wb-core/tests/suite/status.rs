@@ -279,3 +279,45 @@ fn foreign_span_names_a_surround_target_that_is_not_the_wall() {
     let gone = vec!["NVS10DE65795_0F_07DD_57 usage=1 connected=false".to_string()];
     assert_eq!(foreign_span(&gone, "GSM779465795"), None);
 }
+
+#[test]
+fn the_walls_panels_are_told_by_their_make() {
+    use wb_core::status::{panels_off_desktop, same_make};
+    const WALL: &str = "GSM779465795";
+    assert!(same_make("GSM7794575846_01_07EA_8A", WALL));
+    assert!(!same_make("GSM7795575846_01_07EA_8A", WALL));
+    assert!(!same_make("LED0001", WALL));
+    assert!(!same_make("GSM", WALL) && !same_make("GSM7794575846", "GSM"));
+
+    let t = |l: &[&str]| -> Vec<String> { l.iter().map(|s| s.to_string()).collect() };
+    let panel = "GSM7794575846_01_07EA_8A usage=2 connected=true";
+    assert!(panels_off_desktop(&t(&[panel]), WALL));
+    let wall = "GSM779465795_0F_07DD_BC usage=2 connected=true";
+    for other in [
+        t(&[]),
+        t(&[wall]),
+        // The joined wall is there: nothing to do for a remembered panel.
+        t(&[panel, wall]),
+        t(&["GSM7794575846_01_07EA_8A usage=1 connected=true"]),
+        t(&["GSM7794575846_01_07EA_8A usage=2 connected=false"]),
+        // A LED processor of another preset.
+        t(&["LED0001_01 usage=2 connected=true"]),
+    ] {
+        assert!(!panels_off_desktop(&other, WALL), "{other:?}");
+    }
+}
+
+#[test]
+fn a_display_that_is_not_listed_is_not_on_the_desktop() {
+    use wb_core::status::on_desktop;
+    let line = |l: &str| vec![l.to_string()];
+    assert!(on_desktop(&line("LED1_0 usage=1 connected=true"), "LED1"));
+    for other in [
+        vec![],
+        line("LED1_0 usage=2 connected=true"),
+        line("LED1_0 usage=1 connected=false"),
+        line("LED2_0 usage=1 connected=true"),
+    ] {
+        assert!(!on_desktop(&other, "LED1"), "{other:?}");
+    }
+}

@@ -52,6 +52,8 @@ pub struct OutputStatus {
     pub state: State,
     /// Why it cannot show its picture as the preset wants.
     pub error: Option<String>,
+    /// No retry can mend `error`. For the supervisor, not on the wire.
+    pub hopeless: bool,
     pub display: DisplayState,
     /// `None` = a black output.
     pub sender: Option<SenderState>,
@@ -140,6 +142,7 @@ impl Status {
                 lead: i == lead,
                 state: State::Failed(vec![Reason::DisplayNotAcquired]),
                 error: None,
+                hopeless: false,
                 display: DisplayState::dark(),
                 sender: o
                     .source
@@ -163,8 +166,14 @@ impl Status {
     ) {
         self.outputs[i].display = display;
         self.outputs[i].error = error;
+        self.outputs[i].hopeless = false;
         self.uptime_s = uptime_s;
         self.refresh();
+    }
+
+    /// No retry can mend the error that output `i` has now.
+    pub fn set_hopeless(&mut self, i: usize) {
+        self.outputs[i].hopeless = true;
     }
 
     /// The window of output `i`. `specialized` stays the keeper's: it reads the live targets.
@@ -287,4 +296,29 @@ pub fn foreign_span(targets: &[String], monitor: &str) -> Option<String> {
         .filter_map(|t| t.split_whitespace().next())
         .find(|id| id.starts_with("NVS"))
         .map(str::to_string)
+}
+
+/// Whether the display is there and Windows has it on the desktop. A list without it says
+/// nothing about it.
+pub fn on_desktop(targets: &[String], monitor: &str) -> bool {
+    wall_target_present(targets, monitor) && !specialized_from_targets(targets, monitor)
+}
+
+/// Whether `id` is of the same make as the wall's own panels: a joined wall takes the EDID make
+/// (3 letters of the vendor, 4 digits of the product) of its first panel.
+pub fn same_make(id: &str, wall: &str) -> bool {
+    match (id.get(..7), wall.get(..7)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// The wall's panels that are off the desktop one by one. NVAPI lists none of them, so they
+/// have to go back to the desktop before they can be joined.
+pub fn panels_off_desktop(targets: &[String], wall: &str) -> bool {
+    !wall_target_present(targets, wall)
+        && targets.iter().any(|t| {
+            let id = t.split_whitespace().next().unwrap_or("");
+            same_make(id, wall) && specialized_from_targets(std::slice::from_ref(t), id)
+        })
 }

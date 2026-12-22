@@ -4,7 +4,7 @@
 use crate::config::Config;
 use crate::preset::{Mode, Output, Preset, PresetFile, Source};
 use crate::preset_edit::error_text;
-use crate::status::{specialized_from_targets, wall_target_present};
+use crate::status::{same_make, wall_target_present};
 
 /// One display, its picture and how to open it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +18,9 @@ pub struct OutputPlan {
     /// A picture of another size is drawn scaled to the output. Off for the wall of
     /// `config.toml`, which keeps the top-left part, as before the presets.
     pub scale: bool,
+    /// The engine takes the display off the Windows desktop itself. The joined wall is the
+    /// keeper's.
+    pub take: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,11 +55,13 @@ pub fn config_wall(cfg: &Config) -> Plan {
 }
 
 fn as_config_wall(p: Preset) -> Plan {
+    let take = !p.surround;
     let open = |o: Output| OutputPlan {
         monitor: o.monitor,
         mode: None,
         source: o.source,
         scale: false,
+        take,
     };
     Plan {
         name: p.name,
@@ -91,6 +96,15 @@ pub fn plan(p: &Preset, cfg: &Config) -> Result<Plan, String> {
                 size.0, size.1
             ));
         }
+    } else if cfg.topology.enabled {
+        // The keeper parts the joined wall for this preset, so that output would vanish.
+        let joined = |o: &&Output| o.monitor.contains(&cfg.wall.monitor);
+        if let Some(o) = p.outputs.iter().find(joined) {
+            return Err(format!(
+                "Displej {} je spojený široký výstup a v presete so samostatnými displejmi nie je.",
+                o.monitor
+            ));
+        }
     }
     Ok(Plan {
         name: p.name.clone(),
@@ -103,6 +117,7 @@ pub fn plan(p: &Preset, cfg: &Config) -> Result<Plan, String> {
                 mode: o.mode,
                 source: o.source.clone(),
                 scale: true,
+                take: !p.surround,
             })
             .collect(),
     })
@@ -132,37 +147,26 @@ pub fn joins(from: &Plan, to: &Plan) -> bool {
     to.surround && !from.surround
 }
 
+/// Whether the keeper first has to part the joined wall for `to`.
+pub fn parts(from: &Plan, to: &Plan) -> bool {
+    from.surround && !to.surround
+}
+
 /// Checks the displays of `to` while `from` still runs, so a preset whose displays are not
 /// there never makes the outputs dark. `targets` are the lines of `wb_scanout::list_targets`.
-/// A wall that is yet to be joined cannot be checked: its display does not exist before.
+/// A wall that is yet to be joined cannot be checked, nor can the panels of a joined one: they
+/// do not exist now. A panel is told by its make.
 pub fn preflight(from: &Plan, to: &Plan, targets: &[String]) -> Result<(), String> {
     if joins(from, to) {
         return Ok(());
     }
+    let inside = |m: &str| parts(from, to) && from.outputs.iter().any(|w| same_make(m, &w.monitor));
     let faults: Vec<String> = to
         .outputs
         .iter()
-        .filter_map(|o| {
-            let m = &o.monitor;
-            if !wall_target_present(targets, m) {
-                let joined = from.surround && !to.surround;
-                Some(format!(
-                    "Displej {m} nie je pripojený{}.",
-                    if joined {
-                        " alebo je ešte spojený v Surrounde"
-                    } else {
-                        ""
-                    }
-                ))
-            } else if !specialized_from_targets(targets, m) {
-                Some(format!(
-                    "Displej {m} je na pracovnej ploche Windows, treba ho z nej odobrať \
-                     (Nastavenia, Rozšírené zobrazenie)."
-                ))
-            } else {
-                None
-            }
-        })
+        .map(|o| o.monitor.as_str())
+        .filter(|m| !wall_target_present(targets, m) && !inside(m))
+        .map(|m| format!("Displej {m} nie je pripojený."))
         .collect();
     if faults.is_empty() {
         Ok(())

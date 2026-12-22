@@ -1,3 +1,5 @@
+//! A program of its own (#45): it raises the priority class of its whole process.
+//!
 //! The engine shares SNV with High-class processes (SongPlayer, obs64 through Process Lasso).
 //! Started by Task Scheduler at its default priority it ran BelowNormal, where the vblank
 //! thread's HIGHEST is base 8 and every ordinary High thread (13) preempts it (SNV 6.11.2026).

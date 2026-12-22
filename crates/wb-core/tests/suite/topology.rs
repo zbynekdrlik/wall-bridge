@@ -1,4 +1,7 @@
-use wb_core::topology::{decide, Grid, KeeperAction, KeeperHistory, Step, WallDef, CONFIRM_READS};
+use wb_core::topology::{
+    decide, list_panels, part, Grid, KeeperAction, KeeperHistory, Step, WallDef, CONFIRM_READS,
+    MAX_FAILS,
+};
 
 const A: u32 = 0x8006_1086;
 const B: u32 = 0x8006_1087;
@@ -332,7 +335,6 @@ fn config_topology_defaults_are_the_snv_wall() {
     let c = wb_core::config::Config::from_toml("").unwrap();
     assert!(c.topology.enabled);
     assert_eq!(c.topology.wall_def(), def());
-    assert_eq!(c.topology.settings_name, "NV Surround");
 }
 
 #[test]
@@ -607,7 +609,7 @@ fn a_preset_without_a_surround_clears_what_was_counted_for_the_wall() {
     h.gave_up = true;
     h.missing = vec![1];
     h.unknown = true;
-    h.not_kept();
+    h.start_over();
     assert!(h.matches);
     assert!(!h.gave_up && !h.unknown && h.missing.is_empty());
     assert_eq!(h.failures(200), 0);
@@ -615,5 +617,51 @@ fn a_preset_without_a_surround_clears_what_was_counted_for_the_wall() {
     assert_eq!(
         h.last_restore_ms,
         Some(100 + wb_core::topology::MAX_FAILS as u64 - 1)
+    );
+}
+
+/// Back from a preset with separate outputs (SNV, 22.12.2026): NVAPI answers -130 while the
+/// panels are off the desktop one by one.
+#[test]
+fn panels_off_the_desktop_are_listed_first_and_then_joined_at_once() {
+    let mut h = KeeperHistory::default();
+    assert_eq!(
+        list_panels(&mut h, 0),
+        KeeperAction::Restore(vec![Step::Desktop])
+    );
+    h.restore_finished(3_000, true);
+    let apart = [A, B, C].map(|id| grid(1, 1, &[id])).to_vec();
+    assert_eq!(
+        decide(&def(), Ok(apart.clone()), false, false, &mut h, 3_000),
+        KeeperAction::Restore(RESTORE.to_vec())
+    );
+    // A panel that is switched off is still waited for.
+    let mut h = KeeperHistory::default();
+    list_panels(&mut h, 0);
+    assert_eq!(
+        decide(&def(), Ok(apart[..2].to_vec()), false, false, &mut h, 3_000),
+        KeeperAction::None
+    );
+    assert_eq!(h.missing, vec![C]);
+}
+
+#[test]
+fn a_joined_wall_is_parted_and_neither_way_is_tried_for_ever() {
+    let mut h = KeeperHistory::default();
+    for t in 0..MAX_FAILS as u64 {
+        assert_eq!(
+            part(&mut h, t),
+            KeeperAction::Restore(vec![Step::Desktop, Step::Separate, Step::VerifyApart])
+        );
+        assert!(!h.gave_up);
+        h.restore_finished(t, false);
+    }
+    assert_eq!(part(&mut h, 10), KeeperAction::GiveUp);
+    assert_eq!(list_panels(&mut h, 10), KeeperAction::GiveUp);
+    assert!(h.gave_up);
+    h.start_over();
+    assert_eq!(
+        list_panels(&mut h, 11),
+        KeeperAction::Restore(vec![Step::Desktop])
     );
 }

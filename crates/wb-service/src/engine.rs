@@ -10,6 +10,7 @@
 use crate::api::{Shared, SharedArrivals, SharedWindows};
 use crate::numbers::{Numbers, OnOutput};
 use crate::scaler::Scaler;
+use crate::taken::Taken;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -20,6 +21,7 @@ use wb_core::miss_diag::{join_labels, Miss, ReportTime, SlowPoll, SLOW_POLL_US};
 use wb_core::numbers::Step;
 use wb_core::pacing::{Pacer, Show};
 use wb_core::plan::OutputPlan;
+use wb_core::preset::MAX_OUTPUTS;
 use wb_core::region_watch::{
     break_chain, clamp_region, FailAction, FailStreak, GapWatch, MonoMs, RegionWatch, StageRing,
     MAP_FAIL_LIMIT, STAGES,
@@ -322,7 +324,8 @@ pub struct Job {
     /// The lead output writes `/api/arrivals` (#33).
     pub arrivals: SharedArrivals,
     /// The keeper re-specialized the wall; drop the target and acquire it again.
-    pub reacquire: Arc<AtomicBool>,
+    pub reacquire: Arc<Reacquire>,
+    pub taken: Arc<Taken>,
     /// The page wants the outputs to show their numbers (#40).
     pub numbers: Arc<Numbers>,
     pub halt: Halt,
@@ -331,8 +334,14 @@ pub struct Job {
 }
 
 /// One display is opened at a time: applying a mode fails when another output changed the
-/// display state in between.
-static OPENING: Mutex<()> = Mutex::new(());
+/// display state in between. The keeper holds it while it parts or joins the wall: a worker that takes a
+/// panel meanwhile makes the driver refuse the new layout (22.12.2026, #40).
+pub static OPENING: Mutex<()> = Mutex::new(());
+
+const OPENING_LOOK: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// For each output: drop the display and open it again, because Windows put it on the desktop.
+pub type Reacquire = [AtomicBool; MAX_OUTPUTS];
 
 impl Job {
     fn publish(&self, scanout: Option<&Scanout>, error: Option<String>) -> DisplayState {
@@ -385,7 +394,7 @@ pub fn run(job: Job) -> Result<()> {
     info!(adapter = %adapter, "d3d11 device created");
     let mut reader = Reader::new(&device, sender_name, crop)?;
     let mut watch = SenderWatch::new(sender_name);
-    let (mut looks, qpc_hz) = (Looks::default(), crate::qpc::hz());
+    let mut looks = Looks::default();
     // Last listed state of a readable sender, to log each change once (#29).
     let mut was_listed: Option<bool> = None;
     // Every present of 8 ms or more, read on /api/status (#22). Kept across re-acquires;
@@ -429,8 +438,27 @@ pub fn run(job: Job) -> Result<()> {
         }
         // 1) Acquire the wall.
         let opened = {
-            let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
-            wb_scanout::open(&job.output.monitor, job.output.mode, &device)
+            // The outputs before this one, or the keeper, may take long.
+            let _one = loop {
+                if halt.now() {
+                    return Ok(());
+                }
+                match OPENING.try_lock() {
+                    Ok(l) => break l,
+                    Err(TryLockError::Poisoned(l)) => break l.into_inner(),
+                    Err(TryLockError::WouldBlock) => std::thread::sleep(OPENING_LOOK),
+                }
+            };
+            // Meant for the display as it was before this open.
+            job.reacquire[job.index].store(false, Ordering::SeqCst);
+            let monitor = &job.output.monitor;
+            let mine = |id: &str| id.contains(monitor.as_str());
+            let free = if job.output.take {
+                wb_scanout::set_off_desktop(mine, true, |id| job.taken.add(id)).map(|_| ())
+            } else {
+                Ok(())
+            };
+            free.and_then(|()| wb_scanout::open(monitor, job.output.mode, &device))
         };
         let mut scanout = match opened {
             Ok(s) => {
@@ -448,7 +476,19 @@ pub fn run(job: Job) -> Result<()> {
                 error!(err = ?e, monitor = %job.output.monitor, retry_s = wait, "display target not acquired");
                 attempt += 1;
                 job.publish(None, Some(e.message()));
-                sleep_unless_stopped(halt, wait);
+                if e.code() == wb_scanout::NO_SUCH_MODE {
+                    let mut st = job.status.write().expect("status lock");
+                    st.set_hopeless(job.index);
+                }
+                // The keeper has just joined the wall: it is there now.
+                sleep_until(wait, || {
+                    let joined = job.reacquire[job.index].swap(false, Ordering::SeqCst);
+                    if joined {
+                        // Windows may still need a moment (22.12.2026: 1.4 s after it, not yet).
+                        attempt = 0;
+                    }
+                    joined || halt.now()
+                });
                 continue;
             }
         };
@@ -653,7 +693,7 @@ pub fn run(job: Job) -> Result<()> {
                 .is_multiple_of(cfg.sender.check_every_vb.max(1))
             {
                 let t = Instant::now();
-                if job.reacquire.swap(false, Ordering::SeqCst) {
+                if job.reacquire[job.index].swap(false, Ordering::SeqCst) {
                     warn!("the keeper re-specialized the wall, re-acquiring the display");
                     break;
                 }
@@ -687,7 +727,6 @@ pub fn run(job: Job) -> Result<()> {
                         } else {
                             "open"
                         };
-                        looks.forget();
                         match reader.open(h) {
                             Ok(()) => {
                                 info!(
@@ -715,7 +754,6 @@ pub fn run(job: Job) -> Result<()> {
                     }
                     SenderAction::Refresh => {
                         reader.refresh();
-                        looks.forget();
                         info!(
                             handle = format_args!("0x{:x}", reader.open_handle().unwrap_or(0)),
                             "sender refreshed after no new picture (texture kept, #34)"
@@ -772,8 +810,9 @@ pub fn run(job: Job) -> Result<()> {
                             arrivals.push(us);
                             // Never waits: a reader of the page costs at most one entry.
                             if job.lead {
-                                let at = crate::qpc::at(reader.sampled());
-                                if let Some(a) = looks.new_picture(at, qpc_hz, guard_us) {
+                                let look = reader.last_look();
+                                let qpc = crate::qpc::at(look.asked);
+                                if let Some(a) = looks.new_picture(look, qpc, guard_us) {
                                     if let Ok(mut log) = job.arrivals.try_lock() {
                                         log.push(sender_name, a);
                                     }
@@ -796,7 +835,7 @@ pub fn run(job: Job) -> Result<()> {
                     }
                     Ok(Probe::Same) => {
                         if job.lead {
-                            looks.same(crate::qpc::at(reader.sampled()));
+                            looks.same(reader.last_look());
                         }
                         std::thread::sleep(std::time::Duration::from_micros(PROBE_SLEEP_US))
                     }
@@ -993,8 +1032,12 @@ fn poll_outcome(p: &Result<Probe>) -> &'static str {
 /// Sleeps `secs`, in 100 ms steps, returning early when a graceful stop is requested, so the
 /// installer's 10 s grace is enough while the wall is not acquired (TVs off, #20).
 fn sleep_unless_stopped(halt: &Halt, secs: u64) {
+    sleep_until(secs, || halt.now());
+}
+
+fn sleep_until(secs: u64, mut woken: impl FnMut() -> bool) {
     let end = Instant::now() + std::time::Duration::from_secs(secs);
-    while Instant::now() < end && !halt.now() {
+    while Instant::now() < end && !woken() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }

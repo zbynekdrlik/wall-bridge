@@ -194,22 +194,6 @@ impl PresetStore {
         self.store(inner, file)
     }
 
-    /// [`PresetStore::confirm`] for a preset that came up long after it was wanted. `before` is
-    /// its entry from when it was given up; a newer one is not overwritten.
-    pub fn confirm_late(
-        &self,
-        preset: &Preset,
-        before: Option<&Preset>,
-    ) -> Result<PresetFile, SaveError> {
-        let mut inner = self.inner.lock().expect("presets lock poisoned");
-        let now = inner.file.presets.iter().find(|p| p.name == preset.name);
-        // Saved meanwhile in the very form that runs now: nothing is lost.
-        if now != before && now != Some(preset) {
-            return Err(SaveError::Stale);
-        }
-        self.make_active(&mut inner, preset)
-    }
-
     fn store(&self, inner: &mut Inner, file: PresetFile) -> Result<PresetFile, SaveError> {
         file.validate().map_err(SaveError::Invalid)?;
         write_atomic(&self.path, &file.to_stored(&self.cfg)).map_err(SaveError::Io)?;

@@ -37,11 +37,11 @@ Step "A: ok, Arena pid $arena"
 
 # B
 $current = (Get-Content (Join-Path $Root 'current.txt') -Raw).Trim()
-$toggle = Join-Path $Root "app\$current\tools\spec_toggle.ps1"
+$exe = Join-Path $Root "app\$current\wall-bridge.exe"
 $started = Get-Date
 $startedMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $toggle -Want off
-Get-Process SystemSettings -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -ge $started } | Stop-Process -Force
+$p = Start-Process -FilePath $exe -ArgumentList '--wall-to-desktop' -Wait -PassThru
+if ($p.ExitCode -ne 0) { throw "B: the wall did not go to the desktop (exit $($p.ExitCode))" }
 Step 'B: wall put back on the desktop'
 $deadline = (Get-Date).AddSeconds($BackWithinS)
 $sawDesktop = $false

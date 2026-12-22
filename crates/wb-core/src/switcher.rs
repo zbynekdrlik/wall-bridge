@@ -2,8 +2,7 @@
 //! and when the previous one comes back. Pure; the supervisor in wb-service starts and stops
 //! the workers it asks for.
 
-use crate::plan::{joins, preflight, Plan};
-use crate::status::{foreign_span, wall_target_present};
+use crate::plan::{joins, parts, preflight, Plan};
 
 /// Every output must hold its display this long before a new preset counts as up.
 pub const SETTLE_MS: u64 = 3_000;
@@ -11,8 +10,8 @@ pub const SETTLE_MS: u64 = 3_000;
 /// back. An acquire takes ~1.7 s and the outputs open one after another; the rest is room for
 /// the retries after 1, 2, 5 and 10 s.
 pub const COME_UP_MS: u64 = 30_000;
-/// The same when the keeper has to join the displays first: three reads 10 s apart, two driver
-/// settles of 3 s, the Settings toggle (~10 s and 5 s) and the engine's next retry (10 s).
+/// The same when the keeper has to join or part the wall first: driver settles of 3 s, up to
+/// three reads 10 s apart, the display taken off the desktop, the engine's next retry (10 s).
 pub const JOIN_MS: u64 = 120_000;
 
 /// One output's worker as the supervisor sees it.
@@ -24,6 +23,8 @@ pub struct OutputFact {
     pub ended: bool,
     /// Why it cannot show its picture.
     pub error: Option<String>,
+    /// No retry can mend `error`.
+    pub hopeless: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,10 +48,6 @@ pub enum Action {
     /// The new preset did not come up. [`Switcher::running`] is the previous one again: replace
     /// the workers and call [`Switcher::started`].
     RollBack(String),
-    /// The new preset did not come up and the previous one cannot: its displays are joined by
-    /// now. The new one stays, without a deadline: replace its workers. [`Action::Confirm`]
-    /// follows if it comes up.
-    Stay(String),
     /// A worker of a settled preset is gone: leave the process, the task starts it again.
     Quit,
 }
@@ -58,7 +55,6 @@ pub enum Action {
 #[derive(Debug, Clone)]
 struct Trial {
     previous: Plan,
-    previous_waits: bool,
     started_ms: u64,
     limit_ms: u64,
 }
@@ -67,8 +63,6 @@ struct Trial {
 pub struct Switcher {
     running: Plan,
     trial: Option<Trial>,
-    /// `running` never came up after [`Action::Stay`].
-    waits: bool,
     /// Every output holds its display since then.
     up_since_ms: Option<u64>,
 }
@@ -79,7 +73,6 @@ impl Switcher {
         Switcher {
             running: boot,
             trial: None,
-            waits: false,
             up_since_ms: None,
         }
     }
@@ -89,14 +82,9 @@ impl Switcher {
         &self.running
     }
 
-    /// A new preset is being tried.
+    /// A new preset is being tried; the supervisor reads the workers' state only then.
     pub fn on_trial(&self) -> bool {
         self.trial.is_some()
-    }
-
-    /// The running preset is not confirmed; the supervisor reads the workers' state only then.
-    pub fn watched(&self) -> bool {
-        self.on_trial() || self.waits
     }
 
     /// The page asks for a preset; `targets` are the displays there now.
@@ -109,23 +97,19 @@ impl Switcher {
             Err(why) => return Answer::Refuse(why),
         };
         if want.same_outputs(&self.running) {
-            if self.waits {
-                return Answer::Busy("Tento preset sa už zapína, jeho výstupy čakajú.".into());
-            }
             self.running = want;
             return Answer::AlreadyOn;
         }
         if let Err(why) = preflight(&self.running, &want, targets) {
             return Answer::Refuse(why);
         }
-        let limit_ms = if joins(&self.running, &want) {
+        let limit_ms = if joins(&self.running, &want) || parts(&self.running, &want) {
             JOIN_MS
         } else {
             COME_UP_MS
         };
         self.trial = Some(Trial {
             previous: std::mem::replace(&mut self.running, want),
-            previous_waits: std::mem::take(&mut self.waits),
             started_ms: 0,
             limit_ms,
         });
@@ -152,7 +136,7 @@ impl Switcher {
         if ended && self.trial.is_none() {
             return Action::Quit;
         }
-        if !self.watched() {
+        if !self.on_trial() {
             return Action::None;
         }
         if !ended && outputs.iter().all(|o| o.acquired && o.error.is_none()) {
@@ -161,28 +145,17 @@ impl Switcher {
                 return Action::None;
             }
             self.trial = None;
-            self.waits = false;
             return Action::Confirm;
         }
         self.up_since_ms = None;
-        let over = |t: &mut Trial| ended || now_ms.saturating_sub(t.started_ms) >= t.limit_ms;
+        let lost = ended || outputs.iter().any(|o| o.hopeless);
+        let over = |t: &mut Trial| lost || now_ms.saturating_sub(t.started_ms) >= t.limit_ms;
         let Some(t) = self.trial.take_if(over) else {
             return Action::None;
         };
         let why = why(&self.running, outputs);
-        let targets = targets();
-        let back = preflight(&self.running, &t.previous, &targets);
-        let joined = joins(&t.previous, &self.running)
-            && self.running.outputs.iter().any(|o| {
-                wall_target_present(&targets, &o.monitor)
-                    || foreign_span(&targets, &o.monitor).is_some()
-            });
-        if let (Err(e), true) = (&back, joined) {
-            self.waits = true;
-            return Action::Stay(format!("{why} Predošlý preset sa vrátiť nedá: {e}"));
-        }
+        let back = preflight(&self.running, &t.previous, &targets());
         self.running = t.previous;
-        self.waits = t.previous_waits;
         Action::RollBack(match back {
             Ok(()) => why,
             Err(e) => format!("{why} Predošlý preset teraz tiež nesvieti: {e}"),
@@ -219,9 +192,4 @@ pub fn not_on(wanted: &str, running: &str, why: &str) -> String {
         return format!("Zmenený preset „{wanted}“ sa nezapol, ostáva jeho predošlá podoba. {why}");
     }
     format!("Preset „{wanted}“ sa nezapol, zapnutý ostáva „{running}“. {why}")
-}
-
-/// Shown while a preset that did not come up stays on the outputs ([`Action::Stay`]).
-pub fn still_dark(wanted: &str, why: &str) -> String {
-    format!("Preset „{wanted}“ zatiaľ nesvieti, skúša sa ďalej. {why}")
 }

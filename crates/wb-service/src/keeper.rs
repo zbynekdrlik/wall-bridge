@@ -1,23 +1,29 @@
 //! Surround keeper: reads the Mosaic layout every few seconds, restores it through NVAPI when
-//! it has drifted or collapsed (Separate → FormGrid → VerifyGrid → Specialize), and reports
-//! into the status. It never touches a layout that matches the definition.
+//! it has drifted or collapsed (Separate → FormGrid → VerifyGrid → Specialize), parts it for a
+//! preset with separate displays (#40), and reports into the status. It never touches a layout
+//! that matches the definition.
 
 use crate::api::Shared;
+use crate::engine::{Reacquire, OPENING};
 use crate::supervisor::KeepSurround;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, TryLockError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::{error, info, warn};
 use wb_core::config::{drift_warnings, Config};
-use wb_core::status::{foreign_span, specialized_from_targets, wall_target_present};
-use wb_core::topology::{decide, span_live, Grid, KeeperAction, KeeperHistory, Step, WallDef};
+use wb_core::status::{
+    foreign_span, on_desktop, panels_off_desktop, same_make, specialized_from_targets,
+    wall_target_present,
+};
+use wb_core::topology::{
+    decide, list_panels, part, span_live, Grid, KeeperAction, KeeperHistory, Step, WallDef,
+};
 use wb_topology::{Nvapi, RawGrid, PINNED};
 
 /// Let the driver settle after each grid change (the reference scripts wait 3 s).
 const SETTLE: Duration = Duration::from_secs(3);
-/// Wait after the Settings toggle before reading the specialization again.
-const SPECIALIZE_SETTLE: Duration = Duration::from_secs(5);
+/// How soon another preset is noticed between two checks.
+const LOOK: Duration = Duration::from_millis(200);
 
 /// A child process without a console window: the engine is a GUI-subsystem exe, so a console
 /// child would pop a new window on the operator's desktop.
@@ -34,20 +40,6 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
-}
-
-/// Local time as `yyyy-MM-ddTHH:mm:ss` (for PowerShell's StartTime comparison).
-fn local_now() -> String {
-    hidden("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Get-Date -Format s",
-        ])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_else(|_| "2000-01-01T00:00:00".into())
 }
 
 fn os_build() -> Option<u32> {
@@ -88,55 +80,18 @@ fn targets() -> Vec<String> {
     })
 }
 
-fn is_specialized(monitor: &str) -> bool {
-    specialized_from_targets(&targets(), monitor)
-}
-
-/// The proven Settings toggle (`tools\spec_toggle.ps1`, UIA on "Remove display from desktop").
-fn specialize(script: &PathBuf, settings_name: &str) -> Result<(), String> {
-    let started = local_now();
-    let out = hidden("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ])
-        .arg(script)
-        .args(["-Target", settings_name, "-Want", "on"])
-        .output()
-        .map_err(|e| format!("spawn {}: {e:?}", script.display()))?;
-    info!(
-        code = ?out.status.code(),
-        stdout = %String::from_utf8_lossy(&out.stdout).trim(),
-        stderr = %String::from_utf8_lossy(&out.stderr).trim(),
-        "specialization toggle ran"
-    );
-    // The toggle leaves Settings open; close only the window it opened, never one the
-    // operator had open before.
-    let close = format!(
-        "Get-Process SystemSettings -ErrorAction SilentlyContinue | Where-Object {{ $_.StartTime -ge [datetime]'{started}' }} | Stop-Process -Force"
-    );
-    let _ = hidden("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &close])
-        .output();
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(format!("spec_toggle exit {:?}", out.status.code()))
-    }
-}
-
-fn restore(
-    nv: &Nvapi,
-    def: &WallDef,
-    steps: &[Step],
-    cfg: &Config,
-    pinned: &RawGrid,
-    script: &PathBuf,
-) -> bool {
+fn restore(nv: &Nvapi, def: &WallDef, steps: &[Step], cfg: &Config, pinned: &RawGrid) -> bool {
+    let wall = cfg.wall.monitor.as_str();
     for step in steps {
+        if *step == Step::Desktop {
+            info!(?step, "restore step");
+            if let Err(e) = wb_scanout::set_off_desktop(|id| same_make(id, wall), false, |_| {}) {
+                error!(?step, err = ?e, "restore: the wall does not go back to the desktop");
+                return false;
+            }
+            std::thread::sleep(SETTLE);
+            continue;
+        }
         let read = match nv.read_raw() {
             Ok(r) => r,
             Err(e) => {
@@ -147,6 +102,7 @@ fn restore(
         let current: Vec<Grid> = read.iter().map(RawGrid::to_grid).collect();
         info!(?step, ?current, "restore step");
         match step {
+            Step::Desktop => {}
             Step::Separate | Step::FormGrid => {
                 let want = if *step == Step::Separate {
                     def.separate_grids(&current)
@@ -158,6 +114,14 @@ fn restore(
                     return false;
                 }
                 std::thread::sleep(SETTLE);
+            }
+            Step::VerifyApart => {
+                // An unread list is no proof.
+                let t = targets();
+                if t.is_empty() || wall_target_present(&t, wall) {
+                    error!(targets = ?t, "restore: the wall is still joined");
+                    return false;
+                }
             }
             Step::VerifyGrid => {
                 if !def.matches(&current) {
@@ -176,12 +140,8 @@ fn restore(
                     return false;
                 }
                 warn!("wall is back on the desktop, removing it again");
-                if let Err(e) = specialize(script, &cfg.topology.settings_name) {
-                    error!(err = %e, "restore: specialization toggle failed");
-                }
-                std::thread::sleep(SPECIALIZE_SETTLE);
-                if !is_specialized(&cfg.wall.monitor) {
-                    error!("restore: wall still on the desktop");
+                if let Err(e) = wb_scanout::set_off_desktop(|id| id.contains(wall), true, |_| {}) {
+                    error!(err = ?e, "restore: wall still on the desktop");
                     return false;
                 }
             }
@@ -190,20 +150,18 @@ fn restore(
     true
 }
 
-/// `reacquire`: set after a re-specialization, so the engine drops its stale target.
-/// `keep`: the running preset has a Surround; without one the layout is neither read nor changed.
-pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>, keep: KeepSurround) {
+/// `reacquire`: set when Windows had put a display on the desktop, so its worker drops the
+/// stale target.
+/// `keep`: the running preset has a Surround; without one a joined wall is parted and then left
+/// alone.
+pub fn run(cfg: Config, status: Shared, reacquire: Arc<Reacquire>, keep: KeepSurround) {
     let def = cfg.topology.wall_def();
     let pinned = RawGrid::from_bytes(PINNED).expect("pinned grid blob");
-    let script = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("tools").join("spec_toggle.ps1")))
-        .unwrap_or_else(|| PathBuf::from(r"tools\spec_toggle.ps1"));
     let mut h = KeeperHistory::default();
     let mut nv: Option<Nvapi> = None;
     let mut gave_up_logged = false;
     let os = os_build();
-    info!(?def, os_build = ?os, script = %script.display(), "surround keeper starting");
+    info!(?def, os_build = ?os, "surround keeper starting");
 
     let every = Duration::from_secs(cfg.topology.check_every_s.max(1));
     let mut was_kept = true;
@@ -213,26 +171,55 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>, keep: KeepSu
         if was_kept != *kept {
             was_kept = *kept;
             info!(kept = was_kept, "surround of the running preset");
-        }
-        if !*kept {
-            h.not_kept();
-            let live_targets = targets();
-            let mut st = status.write().expect("status lock");
-            st.set_specialized(&live_targets);
-            st.topology.matches = h.matches;
-            st.topology.failures = 0;
-            st.topology.gave_up = h.gave_up;
-            st.warnings.clear();
-            drop(st);
-            drop(kept);
-            std::thread::sleep(every);
-            continue;
+            h.start_over();
         }
         if nv.is_none() {
             match Nvapi::load() {
                 Ok(n) => nv = Some(n),
                 Err(e) => warn!(err = %e, "NVAPI not available, retrying"),
             }
+        }
+        if !*kept {
+            let before = targets();
+            if !before.is_empty() && !wall_target_present(&before, &cfg.wall.monitor) {
+                h.gave_up = false;
+                gave_up_logged = false;
+            }
+            if wall_target_present(&before, &cfg.wall.monitor) {
+                let _no_worker = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+                let action = part(&mut h, now_ms());
+                act(&action, nv.as_ref(), &def, &cfg, &pinned, &mut h);
+                log_give_up(&action, &h, &mut gave_up_logged);
+            }
+            // Read before the targets: a display just being opened is still on the desktop in
+            // the older list.
+            let held: Vec<bool> = {
+                let st = status.read().expect("status lock");
+                let held = st.outputs.iter().map(|o| o.display.target_acquired);
+                held.collect()
+            };
+            let live_targets = targets();
+            let mut st = status.write().expect("status lock");
+            st.set_specialized(&live_targets);
+            st.topology.matches = true;
+            st.topology.last_restore_ms = h.last_restore_ms;
+            st.topology.failures = h.failures(now_ms()) as u32;
+            st.topology.gave_up = h.gave_up;
+            st.warnings.clear();
+            if h.gave_up {
+                st.warnings
+                    .push("Surround: the joined wall cannot be parted".into());
+            }
+            for (i, o) in st.outputs.iter().enumerate() {
+                if held.get(i) == Some(&true) && on_desktop(&live_targets, &o.monitor) {
+                    warn!(monitor = %o.monitor, "display is back on the desktop, taking it again");
+                    reacquire[i].store(true, Ordering::SeqCst);
+                }
+            }
+            drop(st);
+            drop(kept);
+            rest(every, &keep, was_kept);
+            continue;
         }
         let driver = nv.as_ref().and_then(|n| n.driver_version().ok());
         let read = match &nv {
@@ -259,47 +246,38 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>, keep: KeepSu
                 (cfg.wall.width, cfg.wall.height),
             )
         };
-        let action = decide(&def, read.clone(), span_live, specialized, &mut h, now_ms());
+        let apart = panels_off_desktop(&live_targets, &cfg.wall.monitor);
+        let action = if apart {
+            list_panels(&mut h, now_ms())
+        } else {
+            decide(&def, read.clone(), span_live, specialized, &mut h, now_ms())
+        };
         if was_missing != h.missing {
             warn!(missing = ?h.missing, "wall displays listed changed (missing ones are not restored)");
         }
         if was != h.matches {
             info!(matches = h.matches, span_live, unknown = h.unknown, grids = ?read, "topology changed");
         }
-        match action {
-            KeeperAction::None => {}
-            KeeperAction::GiveUp => {
-                if !gave_up_logged {
-                    error!(
-                        failures = h.failures(now_ms()),
-                        "surround keeper gave up, needs attention"
-                    );
-                    gave_up_logged = true;
-                }
-            }
-            KeeperAction::Restore(steps) => {
-                warn!(?steps, grids = ?read, "surround layout differs from the definition, restoring");
-                let ok = nv
-                    .as_ref()
-                    .map(|n| restore(n, &def, &steps, &cfg, &pinned, &script))
-                    .unwrap_or(false);
-                h.restore_finished(now_ms(), ok);
-                if ok && steps.contains(&Step::Specialize) {
-                    info!("asking the engine to re-acquire the re-specialized wall");
-                    reacquire.store(true, Ordering::SeqCst);
-                }
-                if ok {
-                    h.matches = true;
-                    info!("surround layout restored");
-                } else {
-                    error!(failures = h.failures(now_ms()), "surround restore failed");
-                }
+        log_give_up(&action, &h, &mut gave_up_logged);
+        if let KeeperAction::Restore(steps) = &action {
+            warn!(?steps, grids = ?read, "surround layout differs from the definition, restoring");
+        }
+        // An output that waits for the wall opens it when all is done, the flag below included.
+        let no_worker = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+        let ok = act(&action, nv.as_ref(), &def, &cfg, &pinned, &mut h);
+        if let (true, KeeperAction::Restore(steps)) = (ok, &action) {
+            if steps.contains(&Step::Specialize) {
+                h.matches = true;
+                info!("surround layout restored, asking the engine to re-acquire the wall");
+                // A preset with the Surround has one output.
+                reacquire[0].store(true, Ordering::SeqCst);
+            } else {
+                // The panels are listed now: join them in the next check, without a wait.
+                continue;
             }
         }
+        drop(no_worker);
 
-        if !h.gave_up {
-            gave_up_logged = false;
-        }
         let mut warnings = drift_warnings(&cfg.topology, os, driver);
         if h.unknown {
             warnings.push("Surround: wall displays not visible and the wall not acquired".into());
@@ -333,6 +311,57 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>, keep: KeepSu
         st.warnings = warnings;
         drop(st);
         drop(kept);
-        std::thread::sleep(every);
+        rest(every, &keep, was_kept);
+    }
+}
+
+/// Does what was decided and counts the outcome. `true` = a restore ran and succeeded.
+fn act(
+    action: &KeeperAction,
+    nv: Option<&Nvapi>,
+    def: &WallDef,
+    cfg: &Config,
+    pinned: &RawGrid,
+    h: &mut KeeperHistory,
+) -> bool {
+    let KeeperAction::Restore(steps) = action else {
+        return false;
+    };
+    // Not a failed try: the driver is still starting.
+    let Some(nv) = nv else {
+        return false;
+    };
+    let ok = restore(nv, def, steps, cfg, pinned);
+    h.restore_finished(now_ms(), ok);
+    if ok {
+        info!(?steps, "surround steps done");
+    } else {
+        error!(
+            ?steps,
+            failures = h.failures(now_ms()),
+            "surround restore failed"
+        );
+    }
+    ok
+}
+
+fn log_give_up(action: &KeeperAction, h: &KeeperHistory, logged: &mut bool) {
+    if *action == KeeperAction::GiveUp && !*logged {
+        let failures = h.failures(now_ms());
+        error!(failures, "surround keeper gave up, needs attention");
+    }
+    *logged = h.gave_up;
+}
+
+/// Waits for the next check, or until another preset wants the wall otherwise.
+fn rest(every: Duration, keep: &KeepSurround, kept: bool) {
+    let until = Instant::now() + every;
+    while Instant::now() < until {
+        std::thread::sleep(LOOK);
+        match keep.try_lock() {
+            Ok(k) if *k != kept => return,
+            Ok(_) | Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Poisoned(_)) => return,
+        }
     }
 }

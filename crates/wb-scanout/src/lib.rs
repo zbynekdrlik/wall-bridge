@@ -6,7 +6,7 @@
 use wb_core::connector::{Connector, TargetName};
 use wb_core::preset::{pick_mode, Mode};
 use wb_core::preset_edit::rate_text;
-use windows::core::{Interface, HSTRING};
+use windows::core::{Interface, HRESULT, HSTRING};
 use windows::Devices::Display::Core::*;
 use windows::Devices::Display::{DisplayMonitor, DisplayMonitorUsageKind};
 use windows::Foundation::Collections::IIterable;
@@ -49,6 +49,106 @@ pub fn list_targets() -> windows::core::Result<Vec<String>> {
         ));
     }
     Ok(out)
+}
+
+/// How long Windows may take until a display is off the desktop or back on it.
+const SWITCH_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn connected(
+    m: &DisplayManager,
+    pick: impl Fn(&str) -> bool,
+) -> windows::core::Result<Vec<DisplayTarget>> {
+    let mut out = vec![];
+    for t in m.GetCurrentTargets()? {
+        if t.IsConnected()? && pick(&t.StableMonitorId()?.to_string()) {
+            out.push(t);
+        }
+    }
+    Ok(out)
+}
+
+fn is_special(t: &DisplayTarget) -> windows::core::Result<bool> {
+    Ok(t.UsageKind()? == DisplayMonitorUsageKind::SpecialPurpose)
+}
+
+/// "Remove display from desktop" of Windows Settings, on or off, for every connected display
+/// whose StableMonitorId `pick` takes (#40). Returns once Windows shows them so, with the ids of
+/// those changed. Windows remembers it for the display. The last display of the desktop is never
+/// taken. `before` gets the id right before its display is switched, so a caller that keeps a
+/// list has it also when Windows then answers late.
+pub fn set_off_desktop(
+    pick: impl Fn(&str) -> bool,
+    off: bool,
+    mut before: impl FnMut(&str),
+) -> windows::core::Result<Vec<String>> {
+    let m = DisplayManager::Create(DisplayManagerOptions::None)?;
+    let mut changed = vec![];
+    for t in connected(&m, &pick)? {
+        if is_special(&t)? == off {
+            continue;
+        }
+        let monitor = t.StableMonitorId()?.to_string();
+        if off {
+            let mut desktop = 0;
+            for d in connected(&m, |_| true)? {
+                desktop += usize::from(!is_special(&d)?);
+            }
+            if desktop < 2 {
+                return Err(windows::core::Error::new(
+                    E_FAIL,
+                    format!("displej {monitor} je jediná pracovná plocha, nedá sa z nej odobrať"),
+                ));
+            }
+        }
+        let adapter = t.Adapter()?.Id()?;
+        let mut set = DISPLAYCONFIG_SET_MONITOR_SPECIALIZATION {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_SET_MONITOR_SPECIALIZATION,
+                size: std::mem::size_of::<DISPLAYCONFIG_SET_MONITOR_SPECIALIZATION>() as u32,
+                adapterId: LUID {
+                    LowPart: adapter.LowPart,
+                    HighPart: adapter.HighPart,
+                },
+                id: t.AdapterRelativeId()?,
+            },
+            // What the switch in Settings uses; any other type is refused (87).
+            specializationType: GUID_MONITOR_OVERRIDE_PSEUDO_SPECIALIZED,
+            ..Default::default()
+        };
+        set.Anonymous.value = u32::from(off);
+        for (to, c) in set
+            .specializationApplicationName
+            .iter_mut()
+            .zip("wall-bridge".encode_utf16())
+        {
+            *to = c;
+        }
+        before(&monitor);
+        let code = unsafe { DisplayConfigSetDeviceInfo(&set.header) };
+        step("desktop switch", WIN32_ERROR(code as u32).ok())?;
+        tracing::info!(%monitor, off, "display taken off the desktop or put back");
+        changed.push(monitor);
+    }
+    let started = std::time::Instant::now();
+    if changed.is_empty() {
+        return Ok(changed);
+    }
+    loop {
+        let mut done = true;
+        for t in connected(&m, &pick)? {
+            done &= is_special(&t)? == off;
+        }
+        if done {
+            return Ok(changed);
+        }
+        if started.elapsed() > SWITCH_LIMIT {
+            return Err(windows::core::Error::new(
+                E_FAIL,
+                "Windows nezmenil zaradenie displeja na plochu",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 /// A display the card sees now, read without taking it from anyone.
@@ -169,10 +269,12 @@ fn target_modes(
     state: &DisplayState,
     t: &DisplayTarget,
 ) -> windows::core::Result<Vec<(u32, u32, u32)>> {
-    let path = match state.GetPathForTarget(t) {
-        Ok(p) => p,
-        Err(_) => step("connect", state.ConnectTarget(t))?,
-    };
+    // The path of a display in use is pinned to its present mode and offers only that one. The
+    // state is this query's own copy, so nothing happens to the display.
+    if state.GetPathForTarget(t).is_ok() {
+        step("disconnect", state.DisconnectTarget(t))?;
+    }
+    let path = step("connect", state.ConnectTarget(t))?;
     let mut out = vec![];
     for option in [
         DisplayModeQueryOptions::OnlyPreferredResolution,
@@ -182,6 +284,39 @@ fn target_modes(
             let mode = (m.width, m.height, m.hz_milli);
             if !out.contains(&mode) {
                 out.push(mode);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn mode_text(m: Mode) -> String {
+    format!("{} × {}, {}", m.width, m.height, rate_text(m.hz_milli))
+}
+
+/// Which of the wanted (display, mode) pairs the connected displays do not offer, in words. A
+/// display that is not there is left out. Takes about 1 s for a display.
+pub fn modes_not_offered(want: &[(&str, Mode)]) -> windows::core::Result<Vec<String>> {
+    if want.is_empty() {
+        return Ok(vec![]);
+    }
+    let m = DisplayManager::Create(DisplayManagerOptions::None)?;
+    let state = mode_query(&m)?;
+    let mut out = vec![];
+    for (monitor, mode) in want {
+        for t in connected(&m, |id| id.contains(monitor))?.iter().take(1) {
+            let offered: Vec<Mode> = target_modes(&state, t)?
+                .into_iter()
+                .map(|(width, height, hz_milli)| Mode {
+                    width,
+                    height,
+                    hz_milli,
+                })
+                .collect();
+            // An empty list is an unread one.
+            if !offered.is_empty() && pick_mode(&offered, *mode).is_none() {
+                let mode = mode_text(*mode);
+                out.push(format!("Displej {monitor} neponúka {mode}."));
             }
         }
     }
@@ -216,7 +351,14 @@ fn plain_modes(
             out.push((m, p));
         }
     }
-    tracing::debug!(modes = ?out.iter().map(|(_, m)| m).collect::<Vec<_>>(), "display modes");
+    // Windows lists each one several times (675 entries for 123 modes, 22.12.2026).
+    let mut modes: Vec<Mode> = vec![];
+    for (_, m) in &out {
+        if !modes.contains(m) {
+            modes.push(*m);
+        }
+    }
+    tracing::debug!(?modes, "display modes");
     Ok(out)
 }
 
@@ -233,16 +375,18 @@ fn preferred_mode(path: &DisplayPath) -> windows::core::Result<(DisplayModeInfo,
         .ok_or_else(|| windows::core::Error::new(E_FAIL, "no mode"))
 }
 
+/// The display does not offer the mode: no retry helps.
+pub const NO_SUCH_MODE: HRESULT = HRESULT(0xA004_0001_u32 as i32);
+
 /// The mode a preset asks for, or an error: another one is never taken silently.
 fn exact_mode(path: &DisplayPath, want: Mode) -> windows::core::Result<(DisplayModeInfo, u32)> {
     let mut modes = plain_modes(path, DisplayModeQueryOptions::None)?;
     let offered: Vec<Mode> = modes.iter().map(|(_, m)| *m).collect();
     let i = pick_mode(&offered, want).ok_or_else(|| {
         // Shown on the page as the reason a preset did not come up.
-        let rate = rate_text(want.hz_milli);
         windows::core::Error::new(
-            E_FAIL,
-            format!("displej neponúka {} × {}, {rate}", want.width, want.height),
+            NO_SUCH_MODE,
+            format!("displej neponúka {}", mode_text(want)),
         )
     })?;
     let (info, m) = modes.swap_remove(i);

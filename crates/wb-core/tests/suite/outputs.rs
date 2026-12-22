@@ -88,6 +88,7 @@ fn report(width: u32, name: &str, connected: bool, missed: u64) -> WindowReport 
 /// Black, "A", "B".
 fn three() -> Plan {
     let output = |m: &str, s: Option<&str>| OutputPlan {
+        take: false,
         monitor: m.into(),
         mode: None,
         source: s.map(|s| Source {
@@ -265,4 +266,14 @@ fn the_wire_has_the_outputs_and_the_reason_a_preset_is_not_on() {
     assert_eq!(o[2]["state"], "failed");
     assert_eq!(o[2]["reasons"][0], "display_not_acquired");
     assert_eq!(o[2]["error"], "nie je tam");
+}
+
+#[test]
+fn a_hopeless_error_lasts_until_the_display_is_reported_again() {
+    let mut s = running();
+    s.set_hopeless(1);
+    let hopeless = |s: &Status| s.outputs.iter().map(|o| o.hopeless).collect::<Vec<_>>();
+    assert_eq!(hopeless(&s), [false, true, false]);
+    s.set_display(1, no_display(), Some("iná chyba".into()), 1);
+    assert_eq!(hopeless(&s), [false; 3]);
 }
