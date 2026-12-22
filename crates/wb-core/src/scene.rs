@@ -54,11 +54,12 @@ pub struct Seen {
 
 /// Windows ends a crashed process with the exception as its exit code, an NTSTATUS error. Arena
 /// writes no crash folder for a fail-fast inside the graphics driver (SNV, 22.12.2026, 12:22
-/// and 16:07), so there this code is the only sign. A process that somebody ended has a small one.
+/// and 16:07), so there this code is the only sign. A process that somebody ended has
+/// 1, or 0xFFFFFFFF from PowerShell and .NET.
 fn is_crash_code(code: u32) -> bool {
     /// Ctrl+C, or the console was closed.
     const CONTROL_C_EXIT: u32 = 0xC000_013A;
-    code >= 0xC000_0000 && code != CONTROL_C_EXIT
+    code >> 28 == 0xC && code != CONTROL_C_EXIT
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
