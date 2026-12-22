@@ -2,6 +2,7 @@
 //! displays on the other. Pure, so the page only draws it.
 
 use crate::config::Config;
+use crate::connector::Connector;
 use crate::preset::{Crop, Mode, Output, Preset, PresetError, Source, MAX_OUTPUTS};
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +14,47 @@ pub struct DisplayInfo {
     /// What the display calls itself, e.g. "LG ULTRAWIDE".
     pub name: String,
     pub modes: Vec<Mode>,
+    /// The socket it hangs on; `None` = unknown.
+    #[serde(default)]
+    pub connector: Option<Connector>,
+}
+
+impl DisplayInfo {
+    /// The card's title after its number, and the line under it: the socket and the display's
+    /// name, or only the name.
+    pub fn title(&self) -> (String, Option<String>) {
+        match &self.connector {
+            Some(c) => (c.label(), Some(self.name.clone())),
+            None => (self.name.clone(), None),
+        }
+    }
+}
+
+/// The displays joined into the wide output, as `config.toml` defines them. Which sockets they
+/// hang on is not known: while they are joined Windows shows one display.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinedDisplays {
+    pub count: usize,
+    /// The mode of each of them.
+    pub each: Mode,
+    /// Size of the wide picture.
+    pub width: u32,
+    pub height: u32,
+}
+
+impl JoinedDisplays {
+    /// "3 × displej 2560 × 1080, spolu 7680 × 1080, 60 Hz".
+    pub fn text(&self) -> String {
+        format!(
+            "{} × displej {} × {}, spolu {} × {}, {}",
+            self.count,
+            self.each.width,
+            self.each.height,
+            self.width,
+            self.height,
+            rate_text(self.each.hz_milli)
+        )
+    }
 }
 
 /// A Spout sender that is there now.
@@ -30,6 +72,9 @@ pub struct Inventory {
     pub senders: Vec<SenderInfo>,
     /// The joined wide output of `config.toml`, without a source.
     pub surround: Option<Output>,
+    /// What `surround` is joined from.
+    #[serde(default)]
+    pub joined: Option<JoinedDisplays>,
 }
 
 /// PCI vendor of Windows' software adapter, where virtual displays hang.
@@ -44,6 +89,7 @@ pub struct SeenDisplay {
     pub vendor: u32,
     /// (width, height, mHz), the preferred size first; may repeat.
     pub modes: Vec<(u32, u32, u32)>,
+    pub connector: Option<Connector>,
 }
 
 impl Inventory {
@@ -60,9 +106,20 @@ impl Inventory {
                     monitor: d.monitor,
                     name: d.name,
                     modes: order_modes(&d.modes),
+                    connector: d.connector,
                 })
                 .collect(),
             senders,
+            joined: wall.map(|_| JoinedDisplays {
+                count: cfg.topology.ids.len(),
+                each: Mode {
+                    width: cfg.topology.width,
+                    height: cfg.topology.height,
+                    hz_milli: cfg.topology.freq * 1000,
+                },
+                width: cfg.wall.width,
+                height: cfg.wall.height,
+            }),
             surround: wall.map(|w| Output {
                 monitor: w.to_string(),
                 mode: Some(Mode {

@@ -29,10 +29,12 @@ fn inventory(displays: usize) -> Inventory {
                 monitor: format!("LED{i}_X"),
                 name: format!("LED {i}"),
                 modes: vec![FHD],
+                connector: None,
             })
             .collect(),
         senders: vec![sender("4K", 3840, 2160), sender("A", 1920, 1080)],
         surround: Some(wide),
+        joined: None,
     }
 }
 
@@ -287,6 +289,7 @@ fn seen(monitor: &str, vendor: u32, modes: &[(u32, u32, u32)]) -> SeenDisplay {
         name: format!("n {monitor}"),
         vendor,
         modes: modes.to_vec(),
+        connector: None,
     }
 }
 
@@ -325,6 +328,33 @@ fn the_inventory_offers_the_cards_outputs_only() {
     let ids: Vec<_> = inv.displays.iter().map(|d| d.monitor.as_str()).collect();
     assert_eq!(ids, ["LED1", wall.as_str()]);
     assert_eq!(inv.surround, None);
+    assert_eq!(inv.joined, None);
+}
+
+#[test]
+fn an_output_is_called_by_its_socket_and_by_its_name_when_that_is_unknown() {
+    use wb_core::connector::{Connector, ConnectorKind};
+    let mut on_hdmi = seen("LED1", 0x10de, &[]);
+    on_hdmi.connector = Some(Connector {
+        kind: ConnectorKind::Hdmi,
+        number: Some(1),
+    });
+    let list = vec![on_hdmi, seen("LED2", 0x10de, &[])];
+    let inv = Inventory::from_seen(list, vec![], &Config::default());
+    assert_eq!(
+        inv.displays[0].title(),
+        ("HDMI 1".into(), Some("n LED1".into()))
+    );
+    assert_eq!(inv.displays[1].title(), ("n LED2".into(), None));
+}
+
+#[test]
+fn the_joined_displays_come_from_the_config() {
+    let inv = Inventory::from_seen(vec![], vec![], &Config::default());
+    assert_eq!(
+        inv.joined.expect("the joined wall").text(),
+        "3 × displej 2560 × 1080, spolu 7680 × 1080, 60 Hz"
+    );
 }
 
 #[test]

@@ -50,6 +50,7 @@ pub fn read(cfg: &wb_core::config::Config) -> Inventory {
             name: d.name,
             vendor: d.vendor,
             modes: d.modes,
+            connector: d.connector,
         })
         .collect();
     let senders = wb_spout::list_senders()

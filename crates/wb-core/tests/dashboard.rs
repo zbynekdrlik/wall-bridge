@@ -1,7 +1,7 @@
 //! The dashboard's text, computed from the `/api/status` JSON (#31). The Leptos UI only
 //! renders what these functions return.
 
-use wb_core::dashboard::{headline, rows, StatusView};
+use wb_core::dashboard::{headline, preset_line, rows, StatusView};
 use wb_core::health::{Reason, State};
 use wb_core::pacing::PacingWindow;
 use wb_core::sender::SenderState;
@@ -200,4 +200,41 @@ fn several_outputs_get_a_row_with_a_line_each() {
          3. LED3: 1920×1080 @ 59.978 Hz, čierna\n\
          4. LED4: nezískaný (nie je tam)"
     );
+}
+
+#[test]
+fn the_running_preset_is_named_with_what_it_does() {
+    use wb_core::plan::config_wall;
+    let mut plan = config_wall(&Default::default());
+    plan.name = "Akcia".into();
+    plan.outputs.push(plan.outputs[0].clone());
+    let line = |s: &Status| preset_line(&view(s)).map(|(c, t, _)| (c, t));
+    let mut s = status(State::Ok);
+    assert_eq!(line(&s), None);
+
+    s.begin(&plan, true);
+    assert_eq!(line(&s), Some(("degraded", "Zapína sa: Akcia".into())));
+    s.preset.switching = false;
+    let dark = "Zapnutý preset: Akcia, žiadny výstup nesvieti";
+    assert_eq!(line(&s), Some(("failed", dark.into())));
+    s.outputs[1].display.target_acquired = true;
+    let half = "Beží: Akcia, svieti 1 z 2 výstupov";
+    assert_eq!(line(&s), Some(("degraded", half.into())));
+    s.outputs[0].display.target_acquired = true;
+    assert_eq!(line(&s), Some(("ok", "Beží: Akcia".into())));
+
+    // A refused or failed switch: what runs, and why not the other one.
+    s.preset.error = Some("Preset „B“ sa nezapol.".into());
+    let (class, text, why) = preset_line(&view(&s)).unwrap();
+    assert_eq!((class, text.as_str()), ("ok", "Beží: Akcia"));
+    assert_eq!(why.as_deref(), Some("Preset „B“ sa nezapol."));
+}
+
+/// A status without the preset (an older engine behind an open page) is still read.
+#[test]
+fn a_status_without_a_preset_is_read() {
+    let mut v = serde_json::to_value(status(State::Ok)).unwrap();
+    v.as_object_mut().unwrap().remove("preset");
+    let s: StatusView = serde_json::from_value(v).unwrap();
+    assert_eq!(preset_line(&s), None);
 }

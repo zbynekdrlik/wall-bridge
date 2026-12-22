@@ -460,7 +460,18 @@ async fn ws_answers_a_client_close() {
 }
 
 fn inventory() -> Arc<InventorySource> {
+    use wb_core::connector::{Connector, ConnectorKind};
+    use wb_core::preset_edit::DisplayInfo;
     Arc::new(InventorySource::new(|| Inventory {
+        displays: vec![DisplayInfo {
+            monitor: "LED1".into(),
+            name: "LED".into(),
+            modes: vec![],
+            connector: Some(Connector {
+                kind: ConnectorKind::Hdmi,
+                number: Some(1),
+            }),
+        }],
         senders: vec![SenderInfo {
             name: "Arena - 4K".into(),
             width: 3840,
@@ -608,6 +619,11 @@ async fn the_inventory_lists_what_is_there() {
     let read = res.into_body().collect().await.unwrap().to_bytes();
     let v: Inventory = serde_json::from_slice(&read).unwrap();
     assert_eq!(v.senders[0].name, "Arena - 4K");
+    // The page's names for the sockets, beside the fields that were there before.
+    let v: serde_json::Value = serde_json::from_slice(&read).unwrap();
+    let hdmi = serde_json::json!({ "kind": "hdmi", "number": 1 });
+    assert_eq!(v["displays"][0]["connector"], hdmi);
+    assert_eq!(v["displays"][0]["monitor"], "LED1");
 }
 
 /// With an engine an activation is answered when the engine has decided, and only the engine

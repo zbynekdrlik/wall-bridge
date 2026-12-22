@@ -4,14 +4,32 @@
 use gloo_net::http::{Request, Response};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use std::time::Duration;
 use wb_core::numbers::SHOW_MS;
 use wb_core::preset::{Mode, Preset, PresetFile, Source};
-use wb_core::preset_edit::{error_text, rate_text, Draft, Inventory, SenderInfo, Side};
+use wb_core::preset_edit::{
+    error_text, rate_text, DisplayInfo, Draft, Inventory, SenderInfo, Side,
+};
 
 const COLORS: [&str; 6] = [
     "#0969da", "#bf3989", "#1a7f37", "#bc4c00", "#8250df", "#57606a",
 ];
 const EDIT_HEADER: &str = "X-WallBridge-Edit";
+
+/// How long the page shows that something was done.
+const DONE_FOR: Duration = Duration::from_secs(4);
+
+/// The line in the bottom bar.
+#[derive(Clone, PartialEq)]
+enum Message {
+    Nothing,
+    /// Goes by itself after [`DONE_FOR`].
+    Done(String),
+    /// Stays until its outcome is known.
+    Busy(String),
+    /// Stays until the next action.
+    Error(String),
+}
 
 #[derive(Clone, Copy)]
 struct Page {
@@ -20,7 +38,9 @@ struct Page {
     /// Index of the edited preset; the length of the list = a new one, not saved yet.
     current: RwSignal<usize>,
     draft: RwSignal<Option<Draft>>,
-    msg: RwSignal<(bool, String)>,
+    msg: RwSignal<Message>,
+    /// Counts the messages, so the timer of an old one leaves a newer one alone.
+    msg_no: RwSignal<u64>,
     asking: RwSignal<bool>,
 }
 
@@ -86,8 +106,38 @@ pub fn mode_of_size(modes: &[Mode], width: u32, height: u32, hz_milli: u32) -> O
 }
 
 impl Page {
-    fn say(&self, ok: bool, text: impl Into<String>) {
-        self.msg.set((ok, text.into()));
+    fn say(self, m: Message) {
+        let no = self.msg_no.get_untracked() + 1;
+        self.msg_no.set(no);
+        let fades = matches!(m, Message::Done(_));
+        self.msg.set(m);
+        if fades {
+            set_timeout(
+                move || {
+                    if self.msg_no.get_untracked() == no {
+                        self.msg.set(Message::Nothing);
+                    }
+                },
+                DONE_FOR,
+            );
+        }
+    }
+
+    fn done(self, text: impl Into<String>) {
+        self.say(Message::Done(text.into()));
+    }
+
+    fn error(self, text: impl Into<String>) {
+        self.say(Message::Error(text.into()));
+    }
+
+    /// The user does something else: an error has been read, and an open confirmation was for
+    /// what was there before.
+    fn acted(&self) {
+        self.asking.set(false);
+        if matches!(self.msg.get_untracked(), Message::Error(_)) {
+            self.msg.set(Message::Nothing);
+        }
     }
 
     fn open(&self, i: usize) {
@@ -119,13 +169,14 @@ impl Page {
                     self.file.set(Some(file));
                     self.open_active();
                 }
-                Err(e) => self.say(false, format!("Presety sa nenačítali: {e}")),
+                Err(e) => self.error(format!("Presety sa nenačítali: {e}")),
             }
         });
     }
 
     /// A new preset from `p`, not saved yet.
     fn add(&self, p: Preset) {
+        self.acted();
         let end = self
             .file
             .with_untracked(|f| f.as_ref().map_or(0, |f| f.presets.len()));
@@ -135,6 +186,7 @@ impl Page {
     }
 
     fn edit(&self, f: impl FnOnce(&mut Draft)) {
+        self.acted();
         self.draft.update(|d| {
             if let Some(d) = d {
                 f(d)
@@ -144,6 +196,7 @@ impl Page {
 
     /// Saves the draft; with `activate` it also goes to the outputs.
     fn save(self, activate: bool) {
+        self.acted();
         let (Some(file), Some(draft)) = (self.file.get_untracked(), self.draft.get_untracked())
         else {
             return;
@@ -151,11 +204,11 @@ impl Page {
         let (current, preset) = (self.current.get_untracked(), draft.preset());
         let next = with_draft(&file, current, &preset);
         if let Err(e) = next.validate() {
-            self.say(false, error_text(&e));
+            self.error(error_text(&e));
             return;
         }
         if next.active != file.active {
-            self.say(false, "Zapnutý preset sa nedá premenovať. Duplikuj ho.");
+            self.error("Zapnutý preset sa nedá premenovať. Duplikuj ho.");
             return;
         }
         spawn_local(async move {
@@ -164,26 +217,27 @@ impl Page {
             }
             self.current.set(current);
             if !activate {
-                self.say(true, "Uložené. Výstupy sa nezmenili.");
+                self.done("Uložené. Výstupy sa nezmenili.");
                 return;
             }
             // Answered once the outputs run, or the previous preset is back.
-            self.say(true, "Preset sa zapína…");
+            self.say(Message::Busy("Preset sa zapína…".into()));
             let sent = Request::post("/api/presets/activate")
                 .header(EDIT_HEADER, "1")
                 .json(&serde_json::json!({ "name": preset.name }));
             match call(sent).await {
                 Ok(f) => {
                     self.file.set(Some(f));
-                    self.say(true, "Preset je zapnutý.");
+                    self.done("Preset je zapnutý.");
                 }
-                Err(e) => self.say(false, format!("Preset sa nezapol: {e}")),
+                Err(e) => self.error(format!("Preset sa nezapol: {e}")),
             }
         });
     }
 
     /// Every running output shows the number of its card; the engine ends it by itself.
     fn show_numbers(self) {
+        self.acted();
         let cards: Vec<String> = self.draft.with_untracked(|d| {
             let outputs = d.iter().flat_map(|d| &d.outputs);
             outputs.map(|o| o.monitor.clone()).collect()
@@ -193,14 +247,11 @@ impl Page {
                 .header(EDIT_HEADER, "1")
                 .json(&serde_json::json!({ "monitors": cards }));
             match send(asked).await {
-                Ok(_) => self.say(
-                    true,
-                    format!(
-                        "Čísla sa na {} sekúnd ukážu na zapnutých výstupoch.",
-                        SHOW_MS / 1000
-                    ),
-                ),
-                Err(e) => self.say(false, format!("Čísla sa neukázali: {e}")),
+                Ok(_) => self.done(format!(
+                    "Čísla sa na {} sekúnd ukážu na zapnutých výstupoch.",
+                    SHOW_MS / 1000
+                )),
+                Err(e) => self.error(format!("Čísla sa neukázali: {e}")),
             }
         });
     }
@@ -215,7 +266,7 @@ impl Page {
                 true
             }
             Err(e) => {
-                self.say(false, format!("Neuložené: {e}"));
+                self.error(format!("Neuložené: {e}"));
                 false
             }
         }
@@ -223,6 +274,7 @@ impl Page {
 
     /// Deletes the edited preset (a new one is only forgotten).
     fn delete(self) {
+        self.acted();
         let Some(mut file) = self.file.get_untracked() else {
             return;
         };
@@ -235,7 +287,7 @@ impl Page {
         spawn_local(async move {
             if self.put(file.presets).await {
                 self.open_active();
-                self.say(true, "Preset je zmazaný.");
+                self.done("Preset je zmazaný.");
             }
         });
     }
@@ -358,11 +410,12 @@ fn output_card(page: Page, d: &Draft, inv: &Inventory, i: usize) -> AnyView {
         .displays
         .iter()
         .find(|x| x.monitor.contains(&o.monitor) || o.monitor.contains(&x.monitor));
-    let title = match display {
-        Some(x) => format!("{} · {}", i + 1, x.name),
-        None if d.surround => "Spojený široký obraz (Surround)".into(),
-        None => format!("{} · {}", i + 1, o.monitor),
+    let (title, name) = match display.map(DisplayInfo::title) {
+        Some((title, name)) => (format!("{} · {title}", i + 1), name),
+        None if d.surround => ("Spojený široký obraz (Surround)".into(), None),
+        None => (format!("{} · {}", i + 1, o.monitor), None),
     };
+    let joined = inv.joined.as_ref().filter(|_| d.surround);
     let pictures = (0..d.pictures.len())
         .map(|p| {
             let label = d.picture_label(p);
@@ -403,8 +456,14 @@ fn output_card(page: Page, d: &Draft, inv: &Inventory, i: usize) -> AnyView {
     view! {
         <div class="card output" class:off=o.picture.is_none()>
             <strong>{title}</strong>
+            {name.map(|n| view! { <div class="hint">{n}</div> })}
+            {joined.map(|j| view! { <div class="hint">{j.text()}</div> })}
             {(!o.connected).then(|| view! { <div class="warn">"Displej nie je pripojený."</div> })}
             {shown}
+            {d.surround.then(|| view! {
+                <div class="hint">"Obraz prechádza plynulo cez všetky displeje. Displeje musia mať rovnaké rozlíšenie a frekvenciu."</div>
+            })}
+            {(d.surround && o.picture.is_none()).then(|| view! { <div class="warn">"Vyber obraz z Resolume."</div> })}
             <label>"Obraz"
                 <select on:change=move |e| {
                     let v = event_target_value(&e).parse().ok();
@@ -453,7 +512,7 @@ fn preset_buttons(page: Page) -> impl IntoView {
         Some(view! {
             {names.into_iter().map(|(i, name, on)| view! {
                 <button class="preset" aria-pressed=(i == current).to_string()
-                    on:click=move |_| if i != page.current.get_untracked() { page.open(i) }>
+                    on:click=move |_| if i != page.current.get_untracked() { { page.acted(); page.open(i) } }>
                     {name} {on.then(|| view! { <span class="on">" ● beží"</span> })}
                 </button>
             }).collect_view()}
@@ -480,7 +539,8 @@ pub fn Presets() -> impl IntoView {
         inv: RwSignal::new(Inventory::default()),
         current: RwSignal::new(0),
         draft: RwSignal::new(None),
-        msg: RwSignal::new((true, String::new())),
+        msg: RwSignal::new(Message::Nothing),
+        msg_no: RwSignal::new(0),
         asking: RwSignal::new(false),
     };
     page.load();
@@ -558,20 +618,24 @@ pub fn Presets() -> impl IntoView {
             <div class="grid" id="outputs">{outputs}</div>
             {move || no_outputs().then(|| view! { <p class="warn">"Karta teraz nevidí žiadny displej."</p> })}
             <div class="bar">
-                <span id="preset-msg" role="status" class:warn=move || !page.msg.get().0>{move || page.msg.get().1}</span>
+                <span id="preset-msg" role="status" class:warn=move || matches!(page.msg.get(), Message::Error(_))>
+                    {move || match page.msg.get() {
+                        Message::Nothing => String::new(),
+                        Message::Done(t) | Message::Busy(t) | Message::Error(t) => t,
+                    }}
+                </span>
                 <button id="preset-save" on:click=move |_| page.save(false)>"Uložiť"</button>
                 {move || if page.asking.get() {
                     view! {
-                        <span>"Výstupy na pár sekúnd zhasnú."</span>
+                        <span id="preset-question">{move || format!("Zapnúť „{}“? Výstupy na pár sekúnd zhasnú.", name().trim())}</span>
                         <button on:click=move |_| page.asking.set(false)>"Zrušiť"</button>
                         <button class="main" id="preset-confirm" on:click=move |_| {
-                            page.asking.set(false);
                             page.save(true);
                         }>"Naozaj zapnúť"</button>
                     }.into_any()
                 } else {
                     view! {
-                        <button class="main" id="preset-activate" on:click=move |_| page.asking.set(true)>"Uložiť a zapnúť"</button>
+                        <button class="main" id="preset-activate" on:click=move |_| { page.acted(); page.asking.set(true) }>"Uložiť a zapnúť"</button>
                     }.into_any()
                 }}
             </div>

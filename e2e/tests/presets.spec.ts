@@ -51,10 +51,15 @@ test("a 4K Spout is cut in four, sent to four outputs, saved and activated", asy
   expect(saved.outputs[1].mode).toEqual({ width: 1920, height: 1080, hz_milli: 50000 });
   expect(saved.outputs[2].mode).toEqual({ width: 3840, height: 2160, hz_milli: 60000 });
 
-  // Switching asks first.
+  // Switching asks first, by name; the headline follows the engine.
+  await expect(page.locator("#running")).toHaveText("Beží: SNV");
   await page.locator("#preset-activate").click();
+  await expect(page.locator("#preset-question")).toHaveText(`Zapnúť „${name}“? Výstupy na pár sekúnd zhasnú.`);
   await page.locator("#preset-confirm").click();
+  await expect(page.locator("#preset-msg")).toHaveText("Preset sa zapína…");
+  await expect(page.locator("#running")).toHaveText(`Zapína sa: ${name}`);
   await expect(page.locator("#preset-msg")).toHaveText("Preset je zapnutý.");
+  await expect(page.locator("#running")).toHaveText(`Beží: ${name}`);
   await page.reload();
   await expect(page.locator(".preset[aria-pressed=true]")).toContainText(`${name} ● beží`);
   await expect(output(page, 3).getByLabel("Obraz")).toHaveValue("3");
@@ -122,4 +127,49 @@ test("the button shows the numbers of the cards on the running outputs", async (
   // Chromium itself logs the 409; nothing else may be there.
   expect(seen).toHaveLength(1);
   expect(seen[0]).toContain("409");
+});
+
+test("a preset that does not come up leaves the old one running and says why", async ({ page, request }) => {
+  const seen = watch(page);
+  const name = "Akcia nejde";
+  await page.goto("/");
+  await page.getByRole("button", { name: "Duplikovať" }).click();
+  await page.locator("#preset-name").fill(name);
+  await page.locator("#preset-activate").click();
+  // Another edit takes the question back.
+  await page.locator("#join").click();
+  await expect(page.locator("#preset-question")).toHaveCount(0);
+  await page.locator("#preset-activate").click();
+  await page.locator("#preset-confirm").click();
+  const why = "Výstup 1 (LED0001): displej sa nepodarilo získať.";
+  await expect(page.locator("#preset-msg")).toHaveText(`Preset sa nezapol: ${why}`);
+  await expect(page.locator("#running")).toHaveText("Beží: SNV");
+  await expect(page.locator("#not-running")).toHaveText(`Preset „${name}“ sa nezapol, beží „SNV“. ${why}`);
+
+  // The error waits for the next action; what was done goes after 4 s.
+  await page.waitForTimeout(4500);
+  await expect(page.locator("#preset-msg")).toHaveText(`Preset sa nezapol: ${why}`);
+  await page.getByRole("button", { name: "Zmazať" }).click();
+  await expect(page.locator("#preset-msg")).toHaveText("Preset je zmazaný.");
+  await page.waitForTimeout(3000);
+  await expect(page.locator("#preset-msg")).toHaveText("Preset je zmazaný.");
+  await expect(page.locator("#preset-msg")).toHaveText("", { timeout: 2500 });
+  expect((await (await request.get("/api/presets")).json()).presets).toHaveLength(1);
+  // Chromium itself logs the 409; nothing else may be there.
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).toContain("409");
+});
+
+test("outputs are called by their sockets, the joined wall says what it is made of", async ({ page }) => {
+  const seen = watch(page);
+  await page.goto("/");
+  await expect(output(page, 0)).toContainText("3 × displej 2560 × 1080, spolu 7680 × 1080, 60 Hz");
+  await expect(output(page, 0)).toContainText("Obraz prechádza plynulo cez všetky displeje.");
+  await page.locator("#join").click();
+  await expect(page.locator("#outputs .output strong")).toHaveText([
+    "1 · HDMI 1", "2 · DisplayPort 1", "3 · DisplayPort 2", "4 · LED procesor 4",
+  ]);
+  await expect(output(page, 0)).toContainText("LED procesor 1");
+  await expect(output(page, 0)).not.toContainText("Obraz prechádza plynulo");
+  expect(seen).toEqual([]);
 });

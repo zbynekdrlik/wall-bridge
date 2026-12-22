@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 use wb_core::health::{Reason, State};
 use wb_core::pacing::PacingWindow;
 use wb_core::sender::SenderState;
-use wb_core::status::{DisplayState, OutputStatus, Status, TopologyState};
+use wb_core::status::{DisplayState, OutputStatus, PresetState, Status, TopologyState};
 
 #[tokio::main]
 async fn main() {
@@ -49,7 +49,10 @@ async fn main() {
         warnings: vec![],
         slow_shows: vec![],
         slow_shows_total: 0,
-        preset: Default::default(),
+        preset: PresetState {
+            running: "SNV".into(),
+            ..Default::default()
+        },
         // The wall of the preset "SNV", the only one that runs here.
         outputs: vec![OutputStatus {
             monitor: wb_core::config::Config::default().wall.monitor,
@@ -63,15 +66,20 @@ async fn main() {
         state,
         display,
     };
+    let status = Arc::new(RwLock::new(status));
+    let presets = Arc::new(wb_service::presets::PresetStore::open(
+        std::env::temp_dir().join(format!("wb-fixture-{}.json", std::process::id())),
+        &wb_core::config::Config::default(),
+    ));
+    let (st, store) = (status.clone(), presets.clone());
+    let requests = presets.connect_engine();
+    std::thread::spawn(move || switch(&st, &store, requests));
     let app = wb_service::api::router(
-        Arc::new(RwLock::new(status)),
+        status,
         Arc::new(RwLock::new(wb_core::window_log::WindowLog::new(
             wb_core::window_log::WINDOW_LOG_LEN,
         ))),
-        Arc::new(wb_service::presets::PresetStore::open(
-            std::env::temp_dir().join(format!("wb-fixture-{}.json", std::process::id())),
-            &wb_core::config::Config::default(),
-        )),
+        presets,
         Arc::new(wb_service::inventory::InventorySource::new(inventory)),
         Arc::default(),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -88,18 +96,55 @@ async fn main() {
     .expect("serve");
 }
 
+/// Stands for the engine: a preset is up after the shortest time a real one
+/// takes, long enough for the pushed status to show the switch; one with "nejde" in its name never is.
+fn switch(
+    status: &RwLock<Status>,
+    presets: &wb_service::presets::PresetStore,
+    requests: std::sync::mpsc::Receiver<wb_service::presets::SwitchRequest>,
+) {
+    let set = |p| status.write().expect("status lock").preset = p;
+    for r in requests {
+        let before = presets.get().active;
+        let name = r.preset.name;
+        set(PresetState {
+            running: name.clone(),
+            switching: true,
+            error: None,
+        });
+        std::thread::sleep(std::time::Duration::from_millis(
+            wb_core::switcher::SETTLE_MS,
+        ));
+        if name.contains("nejde") {
+            let why = "Výstup 1 (LED0001): displej sa nepodarilo získať.";
+            let error = Some(wb_core::switcher::not_on(&name, &before, why));
+            set(PresetState {
+                running: before,
+                switching: false,
+                error,
+            });
+            let _ = r.reply.send(Err(why.into()));
+        } else {
+            presets.activate(&name).expect("saved preset");
+            set(PresetState {
+                running: name,
+                ..Default::default()
+            });
+            let _ = r.reply.send(Ok(()));
+        }
+    }
+}
+
 /// Made-up displays and Spout senders for the preset page (#40).
 fn inventory() -> wb_core::preset_edit::Inventory {
-    use wb_core::preset::{Mode, PresetFile};
+    use wb_core::connector::{Connector, ConnectorKind};
+    use wb_core::preset::Mode;
     use wb_core::preset_edit::{DisplayInfo, Inventory, SenderInfo};
     let mode = |width, height, hz_milli| Mode {
         width,
         height,
         hz_milli,
     };
-    let mut wide =
-        PresetFile::from_config(&wb_core::config::Config::default()).presets[0].outputs[0].clone();
-    wide.source = None;
     let mut senders = vec![
         SenderInfo {
             name: "Arena - Screen 2".into(),
@@ -117,11 +162,23 @@ fn inventory() -> wb_core::preset_edit::Inventory {
         width: 1920,
         height: 1080,
     }));
+    // The joined wall as on the real PC.
+    let wall = Inventory::from_seen(vec![], vec![], &wb_core::config::Config::default());
+    // HDMI 1, DisplayPort 1 and 2; the socket of the fourth is unknown.
+    let connector = |i| match i {
+        1 => Some((ConnectorKind::Hdmi, 1)),
+        2 | 3 => Some((ConnectorKind::DisplayPort, i - 1)),
+        _ => None,
+    };
     Inventory {
         displays: (1..=4)
             .map(|i| DisplayInfo {
                 monitor: format!("LED000{i}_1C_07E8_{i}"),
                 name: format!("LED procesor {i}"),
+                connector: connector(i).map(|(kind, n)| Connector {
+                    kind,
+                    number: Some(n),
+                }),
                 modes: vec![
                     mode(1920, 1080, 60_000),
                     mode(1920, 1080, 59_940),
@@ -131,6 +188,6 @@ fn inventory() -> wb_core::preset_edit::Inventory {
             })
             .collect(),
         senders,
-        surround: Some(wide),
+        ..wall
     }
 }

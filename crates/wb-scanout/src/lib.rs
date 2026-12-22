@@ -3,14 +3,16 @@
 
 #![cfg(windows)]
 
+use wb_core::connector::{Connector, TargetName};
 use wb_core::preset::{pick_mode, Mode};
 use wb_core::preset_edit::rate_text;
 use windows::core::{Interface, HSTRING};
 use windows::Devices::Display::Core::*;
-use windows::Devices::Display::DisplayMonitorUsageKind;
+use windows::Devices::Display::{DisplayMonitor, DisplayMonitorUsageKind};
 use windows::Foundation::Collections::IIterable;
 use windows::Graphics::DirectX::{DirectXColorSpace, DirectXPixelFormat};
 use windows::Graphics::SizeInt32;
+use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::System::WinRT::Display::IDisplayDeviceInterop;
@@ -62,6 +64,8 @@ pub struct Display {
     pub vendor: u32,
     /// Progressive mono modes as (width, height, mHz), the display's preferred ones first.
     pub modes: Vec<(u32, u32, u32)>,
+    /// `None` = the kind of its socket is unknown.
+    pub connector: Option<Connector>,
 }
 
 /// The connected displays with the modes they offer. The mode query owns no target, so it may
@@ -89,10 +93,12 @@ pub fn list_displays() -> windows::core::Result<Vec<Display>> {
             tracing::warn!(%monitor, err = ?e, "modes of a display not readable");
             vec![]
         });
+        let seen = t.TryGetMonitor();
+        let connector = seen.as_ref().ok().and_then(|m| connector(&t, m, &monitor));
         out.push(Display {
             monitor,
-            name: t
-                .TryGetMonitor()
+            connector,
+            name: seen
                 .and_then(|m| m.DisplayName())
                 .map(|n| n.to_string())
                 .unwrap_or_default(),
@@ -102,6 +108,43 @@ pub fn list_displays() -> windows::core::Result<Vec<Display>> {
         });
     }
     Ok(out)
+}
+
+fn connector(t: &DisplayTarget, m: &DisplayMonitor, monitor: &str) -> Option<Connector> {
+    let physical = m.PhysicalConnector().map_or(0, |k| k.0);
+    let name = target_name(t)
+        .inspect_err(
+            |e| tracing::warn!(monitor, err = ?e, "connector number of a display not readable"),
+        )
+        .ok();
+    let c = Connector::from_windows(physical, name);
+    // All that Windows says, to compare with the print on the card (#40).
+    tracing::info!(monitor, physical, target = ?t.AdapterRelativeId(), ?name, connector = ?c, "connector of a display");
+    c
+}
+
+/// The driver's kind and number of the target's socket. Both are of the socket, not of the
+/// display in it, so the other displays do not change them.
+fn target_name(t: &DisplayTarget) -> windows::core::Result<TargetName> {
+    let adapter = t.Adapter()?.Id()?;
+    let mut n = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+            size: std::mem::size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+            adapterId: LUID {
+                LowPart: adapter.LowPart,
+                HighPart: adapter.HighPart,
+            },
+            id: t.AdapterRelativeId()?,
+        },
+        ..Default::default()
+    };
+    let code = unsafe { DisplayConfigGetDeviceInfo(&mut n as *mut _ as *mut _) };
+    WIN32_ERROR(code as u32).ok()?;
+    Ok(TargetName {
+        technology: n.outputTechnology.0,
+        instance: n.connectorInstance,
+    })
 }
 
 fn target_modes(

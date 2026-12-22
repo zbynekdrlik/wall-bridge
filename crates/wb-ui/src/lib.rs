@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 use wasm_bindgen::prelude::*;
-use wb_core::dashboard::{headline, rows, StatusView};
+use wb_core::dashboard::{headline, preset_line, rows, StatusView};
 
 /// The version the page was built with (the same workspace version as the engine).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -58,6 +58,10 @@ pub fn Dashboard(status: ReadSignal<Option<StatusView>>) -> impl IntoView {
     };
     view! {
         <h1>"wall-bridge " <span id="version">{format!("v{VERSION}")}</span></h1>
+        {move || status.get().and_then(|s| preset_line(&s)).map(|(class, text, why)| view! {
+            <div id="running" class=class>{text}</div>
+            {why.map(|w| view! { <div id="not-running" class="warn">{w}</div> })}
+        })}
         <div id="state" class=move || line().0>{move || line().1}</div>
         <table id="rows">{table}</table>
     }

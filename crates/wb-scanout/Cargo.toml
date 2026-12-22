@@ -7,6 +7,7 @@ edition.workspace = true
 wb-core = { path = "../wb-core" }
 tracing = "0.1"
 windows = { version = "0.58", features = [
+  "Win32_Devices_Display",
   "Win32_Foundation",
   "Win32_Graphics_Direct3D",
   "Win32_Graphics_Direct3D11",

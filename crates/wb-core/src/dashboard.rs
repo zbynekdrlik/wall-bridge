@@ -22,6 +22,16 @@ pub struct StatusView {
     /// Every output of the running preset (#40); the fields above describe the lead one.
     #[serde(default)]
     pub outputs: Vec<OutputView>,
+    #[serde(default)]
+    pub preset: PresetView,
+}
+
+/// The preset on the outputs (#40).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PresetView {
+    pub running: String,
+    pub switching: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -89,6 +99,37 @@ pub fn headline(s: &StatusView) -> (String, String) {
         text.push_str(&reasons.join(", "));
     }
     (s.state.clone(), text)
+}
+
+/// What the page says about the running preset: (CSS class, text, why the last wanted one is
+/// not running). `None` from an engine without presets.
+pub fn preset_line(s: &StatusView) -> Option<(&'static str, String, Option<String>)> {
+    let p = &s.preset;
+    if p.running.is_empty() {
+        return None;
+    }
+    let all = s.outputs.len();
+    let lit = s
+        .outputs
+        .iter()
+        .filter(|o| o.display.target_acquired)
+        .count();
+    let (class, text) = if p.switching {
+        ("degraded", format!("Zapína sa: {}", p.running))
+    } else if lit == 0 {
+        (
+            "failed",
+            format!("Zapnutý preset: {}, žiadny výstup nesvieti", p.running),
+        )
+    } else if lit < all {
+        (
+            "degraded",
+            format!("Beží: {}, svieti {lit} z {all} výstupov", p.running),
+        )
+    } else {
+        ("ok", format!("Beží: {}", p.running))
+    };
+    Some((class, text, p.error.clone()))
 }
 
 /// "LED0001: 1920×1080 @ 60.000 Hz, Arena - 4K".
