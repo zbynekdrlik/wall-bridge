@@ -21,6 +21,8 @@ if (-not (Test-Path $exeSrc)) { throw "no wall-bridge.exe in $Source" }
 $version = Get-ExeVersion $exeSrc
 Write-InstallLog $Root "installing $version from $Source"
 
+Disable-GraphicsPerfMonitor -Root $Root
+
 $dir = Invoke-WithEngineRestore -Root $Root -Action {
     Stop-Engines $Root -Port $apiPort
     $dir = Install-AppFiles -Source $Source -Root $Root -Version $version

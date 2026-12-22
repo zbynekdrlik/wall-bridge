@@ -115,6 +115,13 @@ if ($watch.Line -match 'bugsplat=(C:\\Users\\[^\\ ]+\\AppData\\Local\\Temp\\BugS
 else { throw "crash keep watches no user's Temp\BugSplat: $($watch.Line)" }
 Step "crash keep watching $bugsplat"
 
+# 4e. The Windows service that suspends the GPU every 10 000 refreshes is off (#38).
+$gps = Get-Service GraphicsPerfSvc -ErrorAction SilentlyContinue
+if ($gps -and ($gps.StartType -ne 'Disabled' -or $gps.Status -ne 'Stopped')) {
+    throw "GraphicsPerfSvc is $($gps.StartType), $($gps.Status), expected Disabled, Stopped"
+}
+Step 'GraphicsPerfSvc off'
+
 # 5. The tray runs from this version's folder and its icon is promoted to the taskbar.
 $trayExe = Join-Path $app 'wall-bridge-tray.exe'
 $tray = @(Get-Process wall-bridge-tray -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $trayExe })
