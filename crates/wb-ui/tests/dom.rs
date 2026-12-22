@@ -1,3 +1,5 @@
+//! A program of its own (#45): it runs only as wasm in a browser, and CI calls it by name.
+//!
 //! The Dashboard component in a real browser (`wasm-bindgen-test`, headless Chrome in CI).
 #![cfg(target_arch = "wasm32")]
 
