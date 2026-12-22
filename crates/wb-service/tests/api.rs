@@ -3,19 +3,30 @@ use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
 use tower::ServiceExt;
+use wb_core::config::Config;
 use wb_core::health::State;
 use wb_core::pacing::PacingWindow;
 use wb_core::sender::SenderState;
 use wb_core::status::{DisplayState, Status, TopologyState};
 use wb_core::window_log::{WindowLog, WindowRecord, WINDOW_LOG_LEN};
 use wb_service::api::{router, SharedWindows};
+use wb_service::presets::PresetStore;
 
 /// An empty window log, as at engine start.
 fn windows() -> SharedWindows {
     Arc::new(RwLock::new(WindowLog::new(WINDOW_LOG_LEN)))
+}
+
+/// A preset store on a file of its own that does not exist yet.
+fn presets() -> Arc<PresetStore> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    let path = std::env::temp_dir().join(format!("wb-api-{}-{n}.json", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    Arc::new(PresetStore::open(path, &Config::default()))
 }
 
 /// A log with four 10 s windows starting at 1000, 11000, 21000, 31000 ms; `new` = 300 + index.
@@ -43,6 +54,7 @@ async fn get_windows(path: &str) -> (StatusCode, String, String) {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows_filled(),
+        presets(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -136,6 +148,7 @@ async fn get(path: &str) -> (StatusCode, String) {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        presets(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -162,6 +175,7 @@ async fn get_typed(path: &str) -> (StatusCode, String, Vec<u8>) {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        presets(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -226,6 +240,7 @@ async fn ws_pushes_the_status() {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        presets(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -266,7 +281,12 @@ async fn stop_from(peer: &str) -> (StatusCode, bool) {
 
 async fn stop_with(peer: &str, header: bool) -> (StatusCode, bool) {
     let stop = Arc::new(AtomicBool::new(false));
-    let app = router(Arc::new(RwLock::new(status())), windows(), stop.clone());
+    let app = router(
+        Arc::new(RwLock::new(status())),
+        windows(),
+        presets(),
+        stop.clone(),
+    );
     let mut b = Request::post("/api/stop");
     if header {
         b = b.header("X-WallBridge-Stop", "1");
@@ -324,6 +344,7 @@ async fn only_hashed_assets_are_cached_forever() {
         let app = router(
             Arc::new(RwLock::new(status())),
             windows(),
+            presets(),
             Arc::new(AtomicBool::new(false)),
         );
         let res = app
@@ -343,6 +364,7 @@ async fn ws_connections_are_capped() {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        presets(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -380,6 +402,7 @@ async fn ws_answers_a_client_close() {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
+        presets(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -412,4 +435,83 @@ async fn ws_answers_a_client_close() {
     })
     .await;
     assert_eq!(answered, Ok(true), "no Close from the server within 3 s");
+}
+
+/// `PUT /api/presets` from a LAN host, with or without the edit header.
+async fn put_presets(store: &Arc<PresetStore>, header: bool, body: String) -> (StatusCode, String) {
+    let app = router(
+        Arc::new(RwLock::new(status())),
+        windows(),
+        store.clone(),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let mut b = Request::put("/api/presets").header("content-type", "application/json");
+    if header {
+        b = b.header("X-WallBridge-Edit", "1");
+    }
+    let mut req = b.body(Body::from(body)).unwrap();
+    req.extensions_mut().insert(ConnectInfo(
+        "10.77.9.50:5000".parse::<SocketAddr>().unwrap(),
+    ));
+    let res = app.oneshot(req).await.unwrap();
+    let code = res.status();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    (code, String::from_utf8(body.to_vec()).unwrap())
+}
+
+#[tokio::test]
+async fn presets_are_saved_over_the_api_and_read_back() {
+    let dir = std::env::temp_dir().join(format!("wb-api-put-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Arc::new(PresetStore::open(
+        dir.join("presets.json"),
+        &Config::default(),
+    ));
+    let mut list = store.get().presets;
+    list.push(list[0].clone());
+    list[1].name = "Akcia".into();
+    let body = serde_json::json!({ "presets": list }).to_string();
+
+    let (code, _) = put_presets(&store, false, body.clone()).await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+    assert_eq!(store.get().presets.len(), 1);
+
+    let (code, text) = put_presets(&store, true, body).await;
+    assert_eq!(code, StatusCode::OK, "{text}");
+    let app = router(
+        Arc::new(RwLock::new(status())),
+        windows(),
+        store.clone(),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let res = app
+        .oneshot(Request::get("/api/presets").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.headers()["cache-control"], "no-store");
+    let read = res.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&read).unwrap();
+    assert_eq!(v["active"], "SNV");
+    assert_eq!(v["presets"][1]["name"], "Akcia");
+    assert_eq!(v["presets"][0]["outputs"][0]["mode"]["width"], 7680);
+
+    // An invalid list names its fault and changes nothing.
+    let (code, text) = put_presets(&store, true, r#"{"presets":[]}"#.into()).await;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text.contains("NoActive"), "{text}");
+    assert_eq!(store.get().presets.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_damaged_presets_file_answers_409() {
+    let path = std::env::temp_dir().join(format!("wb-api-damaged-{}.json", std::process::id()));
+    std::fs::write(&path, "{").unwrap();
+    let store = Arc::new(PresetStore::open(path.clone(), &Config::default()));
+    let body = serde_json::json!({ "presets": store.get().presets }).to_string();
+    let (code, _) = put_presets(&store, true, body).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
+    let _ = std::fs::remove_file(&path);
 }

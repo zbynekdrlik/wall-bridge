@@ -56,6 +56,10 @@ async fn main() {
         Arc::new(RwLock::new(wb_core::window_log::WindowLog::new(
             wb_core::window_log::WINDOW_LOG_LEN,
         ))),
+        Arc::new(wb_service::presets::PresetStore::open(
+            std::env::temp_dir().join(format!("wb-fixture-{}.json", std::process::id())),
+            &wb_core::config::Config::default(),
+        )),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))

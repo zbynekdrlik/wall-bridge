@@ -1,8 +1,9 @@
 //! `GET /api/status` (JSON), `GET /api/ws` (the same JSON, pushed every second),
 //! `GET /api/windows?since_ms=` (the last hour of 10 s pacing windows, #36), the dashboard
-//! (the Leptos app from `crates/wb-ui`, embedded at build time, #31) and `POST /api/stop`
-//! (loopback only).
+//! (the Leptos app from `crates/wb-ui`, embedded at build time, #31), `GET`/`PUT /api/presets`
+//! (the output presets, #40) and `POST /api/stop` (loopback only).
 
+use crate::presets::{PresetStore, SaveError};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
@@ -15,6 +16,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
+use wb_core::preset::Preset;
 use wb_core::status::Status;
 use wb_core::text_cache::TextCache;
 use wb_core::window_log::{WindowLog, WindowRecord};
@@ -44,6 +46,7 @@ struct Ui;
 struct ApiState {
     status: Shared,
     windows: SharedWindows,
+    presets: Arc<PresetStore>,
     /// Set by `POST /api/stop`; the engine leaves its loop between probes and exits (#20).
     stop: Arc<AtomicBool>,
     /// The status JSON for the sockets, built at most once per [`WS_PUSH`] for all of them,
@@ -55,16 +58,23 @@ struct ApiState {
 
 /// The server must be served with `into_make_service_with_connect_info::<SocketAddr>()`,
 /// so `/api/stop` can tell loopback callers from the LAN.
-pub fn router(status: Shared, windows: SharedWindows, stop: Arc<AtomicBool>) -> Router {
+pub fn router(
+    status: Shared,
+    windows: SharedWindows,
+    presets: Arc<PresetStore>,
+    stop: Arc<AtomicBool>,
+) -> Router {
     Router::new()
         .route("/api/status", get(status_json))
         .route("/api/ws", get(status_ws))
         .route("/api/windows", get(windows_json))
+        .route("/api/presets", get(presets_json).put(save_presets))
         .route("/api/stop", post(stop_engine))
         .fallback(ui_file)
         .with_state(ApiState {
             status,
             windows,
+            presets,
             stop,
             text: Arc::new(Mutex::new(TextCache::new(WS_PUSH.as_millis() as u64))),
             sockets: Arc::new(Semaphore::new(MAX_SOCKETS)),
@@ -113,6 +123,48 @@ async fn windows_json(
         [(header::CACHE_CONTROL, "no-store")],
         Json(WindowsBody { windows }),
     )
+}
+
+/// Header a change of the presets must carry; see [`STOP_HEADER`] for why it keeps other web
+/// pages out. The page is used from the LAN, so there is no loopback check.
+pub const EDIT_HEADER: &str = "X-WallBridge-Edit";
+
+async fn presets_json(State(s): State<ApiState>) -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-store")], Json(s.presets.get()))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PresetList {
+    presets: Vec<Preset>,
+}
+
+/// Saves the list of presets. The outputs do not change.
+async fn save_presets(
+    State(s): State<ApiState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<PresetList>,
+) -> Response {
+    if headers.get(EDIT_HEADER).and_then(|v| v.to_str().ok()) != Some("1") {
+        warn!(%peer, "preset change refused: no {EDIT_HEADER} header");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match s.presets.save(body.presets) {
+        Ok(file) => {
+            info!(%peer, "presets changed on the page");
+            Json(file).into_response()
+        }
+        Err(e) => {
+            warn!(%peer, err = ?e, "presets not saved");
+            let code = match e {
+                SaveError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                SaveError::Damaged(_) => StatusCode::CONFLICT,
+                SaveError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            (code, format!("{e:?}")).into_response()
+        }
+    }
 }
 
 async fn status_ws(

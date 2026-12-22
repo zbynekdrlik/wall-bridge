@@ -3,6 +3,7 @@
 pub mod api;
 pub mod crash_keep;
 pub mod logging;
+pub mod presets;
 
 #[cfg(windows)]
 pub mod engine;
