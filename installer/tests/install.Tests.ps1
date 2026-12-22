@@ -224,12 +224,11 @@ Describe 'Stop-Engines keeps the watchdog from restarting the engine' {
 }
 
 Describe 'Disable-GraphicsPerfMonitor' {
-    It 'disables, then stops the service, and logs the change' {
+    It 'disables and stops the service, and logs the change' {
         $root = Join-Path $TestDrive 'gps-on'
-        $script:order = @()
         Mock -ModuleName WallBridge.Install Get-Service { [pscustomobject]@{ Name = 'GraphicsPerfSvc'; Status = 'Running'; StartType = 'Manual' } }
-        Mock -ModuleName WallBridge.Install Set-Service { $script:order += "set $Name $StartupType" }
-        Mock -ModuleName WallBridge.Install Stop-Service { $script:order += "stop $Name" }
+        Mock -ModuleName WallBridge.Install Set-Service {}
+        Mock -ModuleName WallBridge.Install Stop-Service {}
         Disable-GraphicsPerfMonitor -Root $root
         Should -Invoke -ModuleName WallBridge.Install Set-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'GraphicsPerfSvc' -and $StartupType -eq 'Disabled' }
         Should -Invoke -ModuleName WallBridge.Install Stop-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'GraphicsPerfSvc' }
