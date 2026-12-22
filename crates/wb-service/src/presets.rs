@@ -13,6 +13,8 @@ pub enum SaveError {
     Invalid(PresetError),
     /// `presets.json` was unreadable at start; it is not overwritten.
     Damaged(String),
+    /// No preset has this name.
+    Unknown(String),
     Io(io::Error),
 }
 
@@ -69,9 +71,29 @@ impl PresetStore {
             active: inner.file.active.clone(),
             presets,
         };
+        self.store(&mut inner, file)
+    }
+
+    /// Makes the preset `name` the active one.
+    pub fn activate(&self, name: &str) -> Result<PresetFile, SaveError> {
+        let mut inner = self.inner.lock().expect("presets lock poisoned");
+        if let Some(e) = &inner.damaged {
+            return Err(SaveError::Damaged(e.clone()));
+        }
+        if !inner.file.presets.iter().any(|p| p.name == name) {
+            return Err(SaveError::Unknown(name.to_string()));
+        }
+        let file = PresetFile {
+            active: name.to_string(),
+            presets: inner.file.presets.clone(),
+        };
+        self.store(&mut inner, file)
+    }
+
+    fn store(&self, inner: &mut Inner, file: PresetFile) -> Result<PresetFile, SaveError> {
         file.validate().map_err(SaveError::Invalid)?;
         write_atomic(&self.path, &file).map_err(SaveError::Io)?;
-        info!(path = %self.path.display(), presets = file.presets.len(), "presets saved");
+        info!(path = %self.path.display(), active = %file.active, presets = file.presets.len(), "presets saved");
         inner.file = file.clone();
         Ok(file)
     }

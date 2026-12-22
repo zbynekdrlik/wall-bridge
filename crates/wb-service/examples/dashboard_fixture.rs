@@ -60,6 +60,7 @@ async fn main() {
             std::env::temp_dir().join(format!("wb-fixture-{}.json", std::process::id())),
             &wb_core::config::Config::default(),
         )),
+        Arc::new(RwLock::new(inventory())),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
@@ -72,4 +73,51 @@ async fn main() {
     )
     .await
     .expect("serve");
+}
+
+/// Made-up displays and Spout senders for the preset page (#40).
+fn inventory() -> wb_core::preset_edit::Inventory {
+    use wb_core::preset::{Mode, PresetFile};
+    use wb_core::preset_edit::{DisplayInfo, Inventory, SenderInfo};
+    let mode = |width, height, hz_milli| Mode {
+        width,
+        height,
+        hz_milli,
+    };
+    let mut wide =
+        PresetFile::from_config(&wb_core::config::Config::default()).presets[0].outputs[0].clone();
+    wide.source = None;
+    let mut senders = vec![
+        SenderInfo {
+            name: "Arena - Screen 2".into(),
+            width: 7680,
+            height: 1080,
+        },
+        SenderInfo {
+            name: "Arena - 4K".into(),
+            width: 3840,
+            height: 2160,
+        },
+    ];
+    senders.extend((1..=4).map(|i| SenderInfo {
+        name: format!("Arena - LED {i}"),
+        width: 1920,
+        height: 1080,
+    }));
+    Inventory {
+        displays: (1..=4)
+            .map(|i| DisplayInfo {
+                monitor: format!("LED000{i}_1C_07E8_{i}"),
+                name: format!("LED procesor {i}"),
+                modes: vec![
+                    mode(1920, 1080, 60_000),
+                    mode(1920, 1080, 59_940),
+                    mode(1920, 1080, 50_000),
+                    mode(3840, 2160, 60_000),
+                ],
+            })
+            .collect(),
+        senders,
+        surround: Some(wide),
+    }
 }

@@ -129,6 +129,7 @@ fn main() {
     )));
     let api_windows = windows.clone();
     let api_status = status.clone();
+    let inventory = wb_service::api::SharedInventory::default();
     let presets = Arc::new(wb_service::presets::PresetStore::open(
         PathBuf::from(ROOT).join("presets.json"),
         &cfg,
@@ -143,8 +144,14 @@ fn main() {
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(l) => {
                     info!(%addr, "status api listening");
-                    let app = wb_service::api::router(api_status, api_windows, presets, api_stop)
-                        .into_make_service_with_connect_info::<std::net::SocketAddr>();
+                    let app = wb_service::api::router(
+                        api_status,
+                        api_windows,
+                        presets,
+                        inventory,
+                        api_stop,
+                    )
+                    .into_make_service_with_connect_info::<std::net::SocketAddr>();
                     if let Err(e) = axum::serve(l, app).await {
                         error!(err = ?e, "status api stopped");
                     }

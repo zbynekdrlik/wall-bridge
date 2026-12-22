@@ -9,10 +9,11 @@ use tower::ServiceExt;
 use wb_core::config::Config;
 use wb_core::health::State;
 use wb_core::pacing::PacingWindow;
+use wb_core::preset_edit::{Inventory, SenderInfo};
 use wb_core::sender::SenderState;
 use wb_core::status::{DisplayState, Status, TopologyState};
 use wb_core::window_log::{WindowLog, WindowRecord, WINDOW_LOG_LEN};
-use wb_service::api::{router, SharedWindows};
+use wb_service::api::{router, SharedInventory, SharedWindows};
 use wb_service::presets::PresetStore;
 
 /// An empty window log, as at engine start.
@@ -55,6 +56,7 @@ async fn get_windows(path: &str) -> (StatusCode, String, String) {
         Arc::new(RwLock::new(status())),
         windows_filled(),
         presets(),
+        SharedInventory::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -149,6 +151,7 @@ async fn get(path: &str) -> (StatusCode, String) {
         Arc::new(RwLock::new(status())),
         windows(),
         presets(),
+        SharedInventory::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -176,6 +179,7 @@ async fn get_typed(path: &str) -> (StatusCode, String, Vec<u8>) {
         Arc::new(RwLock::new(status())),
         windows(),
         presets(),
+        SharedInventory::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -241,6 +245,7 @@ async fn ws_pushes_the_status() {
         Arc::new(RwLock::new(status())),
         windows(),
         presets(),
+        SharedInventory::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -285,6 +290,7 @@ async fn stop_with(peer: &str, header: bool) -> (StatusCode, bool) {
         Arc::new(RwLock::new(status())),
         windows(),
         presets(),
+        SharedInventory::default(),
         stop.clone(),
     );
     let mut b = Request::post("/api/stop");
@@ -345,6 +351,7 @@ async fn only_hashed_assets_are_cached_forever() {
             Arc::new(RwLock::new(status())),
             windows(),
             presets(),
+            SharedInventory::default(),
             Arc::new(AtomicBool::new(false)),
         );
         let res = app
@@ -365,6 +372,7 @@ async fn ws_connections_are_capped() {
         Arc::new(RwLock::new(status())),
         windows(),
         presets(),
+        SharedInventory::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -403,6 +411,7 @@ async fn ws_answers_a_client_close() {
         Arc::new(RwLock::new(status())),
         windows(),
         presets(),
+        SharedInventory::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -437,15 +446,36 @@ async fn ws_answers_a_client_close() {
     assert_eq!(answered, Ok(true), "no Close from the server within 3 s");
 }
 
-/// `PUT /api/presets` from a LAN host, with or without the edit header.
+fn inventory() -> SharedInventory {
+    Arc::new(RwLock::new(Inventory {
+        senders: vec![SenderInfo {
+            name: "Arena - 4K".into(),
+            width: 3840,
+            height: 2160,
+        }],
+        ..Inventory::default()
+    }))
+}
+
 async fn put_presets(store: &Arc<PresetStore>, header: bool, body: String) -> (StatusCode, String) {
+    send(store, Request::put("/api/presets"), header, body).await
+}
+
+/// A change of the presets from a LAN host, with or without the edit header.
+async fn send(
+    store: &Arc<PresetStore>,
+    b: axum::http::request::Builder,
+    header: bool,
+    body: String,
+) -> (StatusCode, String) {
     let app = router(
         Arc::new(RwLock::new(status())),
         windows(),
         store.clone(),
+        inventory(),
         Arc::new(AtomicBool::new(false)),
     );
-    let mut b = Request::put("/api/presets").header("content-type", "application/json");
+    let mut b = b.header("content-type", "application/json");
     if header {
         b = b.header("X-WallBridge-Edit", "1");
     }
@@ -483,6 +513,7 @@ async fn presets_are_saved_over_the_api_and_read_back() {
         Arc::new(RwLock::new(status())),
         windows(),
         store.clone(),
+        inventory(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -495,6 +526,18 @@ async fn presets_are_saved_over_the_api_and_read_back() {
     assert_eq!(v["active"], "SNV");
     assert_eq!(v["presets"][1]["name"], "Akcia");
     assert_eq!(v["presets"][0]["outputs"][0]["mode"]["width"], 7680);
+
+    // Activation: the header, a known name, then it is the active one.
+    let act = |header, name: &str| {
+        let body = serde_json::json!({ "name": name }).to_string();
+        let store = store.clone();
+        async move { send(&store, Request::post("/api/presets/activate"), header, body).await }
+    };
+    assert_eq!(act(false, "Akcia").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(act(true, "Nie").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(store.get().active, "SNV");
+    assert_eq!(act(true, "Akcia").await.0, StatusCode::OK);
+    assert_eq!(store.get().active, "Akcia");
 
     // An invalid list names its fault and changes nothing.
     let (code, text) = put_presets(&store, true, r#"{"presets":[]}"#.into()).await;
@@ -514,4 +557,23 @@ async fn a_damaged_presets_file_answers_409() {
     assert_eq!(code, StatusCode::CONFLICT);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
     let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn the_inventory_lists_what_is_there() {
+    let app = router(
+        Arc::new(RwLock::new(status())),
+        windows(),
+        presets(),
+        inventory(),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let res = app
+        .oneshot(Request::get("/api/inventory").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let read = res.into_body().collect().await.unwrap().to_bytes();
+    let v: Inventory = serde_json::from_slice(&read).unwrap();
+    assert_eq!(v.senders[0].name, "Arena - 4K");
 }

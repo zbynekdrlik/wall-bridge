@@ -1,7 +1,7 @@
 //! `GET /api/status` (JSON), `GET /api/ws` (the same JSON, pushed every second),
 //! `GET /api/windows?since_ms=` (the last hour of 10 s pacing windows, #36), the dashboard
 //! (the Leptos app from `crates/wb-ui`, embedded at build time, #31), `GET`/`PUT /api/presets`
-//! (the output presets, #40) and `POST /api/stop` (loopback only).
+//! with `POST /api/presets/activate` and `GET /api/inventory` (the output presets, #40) and `POST /api/stop` (loopback only).
 
 use crate::presets::{PresetStore, SaveError};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
-use wb_core::preset::Preset;
+use wb_core::preset::{Preset, PresetFile};
+use wb_core::preset_edit::Inventory;
 use wb_core::status::Status;
 use wb_core::text_cache::TextCache;
 use wb_core::window_log::{WindowLog, WindowRecord};
@@ -24,6 +25,8 @@ use wb_core::window_log::{WindowLog, WindowRecord};
 pub type Shared = Arc<RwLock<Status>>;
 /// The engine's last reporting windows, served on `/api/windows` (#36).
 pub type SharedWindows = Arc<RwLock<WindowLog>>;
+/// The displays and Spout senders there now, for `GET /api/inventory` (#40).
+pub type SharedInventory = Arc<RwLock<Inventory>>;
 
 /// How often `/api/ws` pushes the status.
 pub const WS_PUSH: Duration = Duration::from_secs(1);
@@ -47,6 +50,7 @@ struct ApiState {
     status: Shared,
     windows: SharedWindows,
     presets: Arc<PresetStore>,
+    inventory: SharedInventory,
     /// Set by `POST /api/stop`; the engine leaves its loop between probes and exits (#20).
     stop: Arc<AtomicBool>,
     /// The status JSON for the sockets, built at most once per [`WS_PUSH`] for all of them,
@@ -62,6 +66,7 @@ pub fn router(
     status: Shared,
     windows: SharedWindows,
     presets: Arc<PresetStore>,
+    inventory: SharedInventory,
     stop: Arc<AtomicBool>,
 ) -> Router {
     Router::new()
@@ -69,12 +74,15 @@ pub fn router(
         .route("/api/ws", get(status_ws))
         .route("/api/windows", get(windows_json))
         .route("/api/presets", get(presets_json).put(save_presets))
+        .route("/api/presets/activate", post(activate_preset))
+        .route("/api/inventory", get(inventory_json))
         .route("/api/stop", post(stop_engine))
         .fallback(ui_file)
         .with_state(ApiState {
             status,
             windows,
             presets,
+            inventory,
             stop,
             text: Arc::new(Mutex::new(TextCache::new(WS_PUSH.as_millis() as u64))),
             sockets: Arc::new(Semaphore::new(MAX_SOCKETS)),
@@ -139,6 +147,11 @@ struct PresetList {
     presets: Vec<Preset>,
 }
 
+async fn inventory_json(State(s): State<ApiState>) -> impl IntoResponse {
+    let body = s.inventory.read().expect("inventory lock poisoned").clone();
+    ([(header::CACHE_CONTROL, "no-store")], Json(body))
+}
+
 /// Saves the list of presets. The outputs do not change.
 async fn save_presets(
     State(s): State<ApiState>,
@@ -146,20 +159,48 @@ async fn save_presets(
     headers: HeaderMap,
     Json(body): Json<PresetList>,
 ) -> Response {
+    change(peer, &headers, "save", || s.presets.save(body.presets))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Activate {
+    name: String,
+}
+
+/// Puts a saved preset on the outputs.
+async fn activate_preset(
+    State(s): State<ApiState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Activate>,
+) -> Response {
+    change(peer, &headers, "activate", || {
+        s.presets.activate(&body.name)
+    })
+}
+
+fn change(
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    what: &str,
+    run: impl FnOnce() -> Result<PresetFile, SaveError>,
+) -> Response {
     if headers.get(EDIT_HEADER).and_then(|v| v.to_str().ok()) != Some("1") {
-        warn!(%peer, "preset change refused: no {EDIT_HEADER} header");
+        warn!(%peer, what, "preset change refused: no {EDIT_HEADER} header");
         return StatusCode::FORBIDDEN.into_response();
     }
-    match s.presets.save(body.presets) {
+    match run() {
         Ok(file) => {
-            info!(%peer, "presets changed on the page");
+            info!(%peer, what, active = %file.active, "presets changed on the page");
             Json(file).into_response()
         }
         Err(e) => {
-            warn!(%peer, err = ?e, "presets not saved");
+            warn!(%peer, what, err = ?e, "preset change failed");
             let code = match e {
                 SaveError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
                 SaveError::Damaged(_) => StatusCode::CONFLICT,
+                SaveError::Unknown(_) => StatusCode::NOT_FOUND,
                 SaveError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
             };
             (code, format!("{e:?}")).into_response()

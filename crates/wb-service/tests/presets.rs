@@ -79,6 +79,17 @@ fn a_list_without_the_active_preset_is_refused_and_changes_nothing() {
 }
 
 #[test]
+fn an_activated_preset_is_active_after_a_restart_and_an_unknown_one_is_refused() {
+    let d = Dir::new("activate");
+    let s = d.open();
+    s.save(with_event(&s)).unwrap();
+    assert_eq!(s.activate("Akcia").unwrap().active, "Akcia");
+    assert_eq!(d.open().get().active, "Akcia");
+    assert!(matches!(s.activate("Nie"), Err(SaveError::Unknown(n)) if n == "Nie"));
+    assert_eq!(s.get().active, "Akcia");
+}
+
+#[test]
 fn a_damaged_file_keeps_the_wall_running_and_is_not_overwritten() {
     for (tag, text) in [
         ("half", r#"{"active":"SNV","pres"#),
