@@ -175,15 +175,17 @@ fn a_pruned_crash_whose_source_stays_is_not_copied_again() {
 fn an_old_crash_with_a_fresh_arena_log_never_pushes_out_a_newer_one() {
     let s = Scratch::new("rank");
     write(&s.session("OLD").join("crash.dmp"), b"dump", 2_000);
-    write(&s.paths.arena_log, b"log\n", 9_000);
     pass(&s.paths, 2);
     for (guid, at) in [("MID", 3_000), ("NEW", 4_000)] {
         let dir = s.session(guid);
         write(&dir.join("crash.dmp"), b"dump", at);
+        write(&s.paths.arena_log, b"log\n", at);
         pass(&s.paths, 2);
         // BugSplat posted it; the source of OLD stays.
         fs::remove_dir_all(&dir).unwrap();
     }
+    // Arena runs on and writes its log.
+    write(&s.paths.arena_log, b"log\n", 9_000);
     pass(&s.paths, 2);
     assert!(!s.kept("OLD").exists());
     assert!(s.kept("MID").exists() && s.kept("NEW").exists());
