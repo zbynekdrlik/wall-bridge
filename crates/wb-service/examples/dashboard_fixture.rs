@@ -50,6 +50,8 @@ async fn main() {
         warnings: vec![],
         slow_shows: vec![],
         slow_shows_total: 0,
+        preset: Default::default(),
+        outputs: vec![],
     };
     let app = wb_service::api::router(
         Arc::new(RwLock::new(status)),

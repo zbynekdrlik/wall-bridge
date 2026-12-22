@@ -1,4 +1,5 @@
-//! The engine loop: Spout → pacing → Display.Core scanout, on the wall's vblanks.
+//! The loop of one output: Spout → pacing → Display.Core scanout, on the display's vblanks.
+//! `supervisor` runs one for each output of the active preset (#40).
 //!
 //! Recovery without a process restart:
 //! - the display target is lost or cannot be opened → retry with back-off, status `failed`;
@@ -7,14 +8,15 @@
 //! - the sender disappears → hold the last picture, status `degraded`.
 
 use crate::api::{Shared, SharedWindows};
+use crate::scaler::Scaler;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, TryLockError};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tracing::{debug, error, info, warn};
 use wb_core::config::Config;
-use wb_core::health::{evaluate, Inputs};
 use wb_core::miss_diag::{join_labels, Miss, ReportTime, SlowPoll, SLOW_POLL_US};
 use wb_core::pacing::{Pacer, Show};
+use wb_core::plan::OutputPlan;
 use wb_core::region_watch::{
     break_chain, clamp_region, FailAction, FailStreak, GapWatch, MonoMs, RegionWatch, StageRing,
     MAP_FAIL_LIMIT, STAGES,
@@ -22,7 +24,7 @@ use wb_core::region_watch::{
 use wb_core::sender::{SenderAction, SenderWatch};
 use wb_core::slow_show::{SlowShowRing, SLOW_SHOW_RING_LEN};
 use wb_core::spout_wire::Content;
-use wb_core::status::{specialized_from_targets, DisplayState};
+use wb_core::status::{specialized_from_targets, DisplayState, WindowReport};
 use wb_core::timefmt::hms_utc;
 use wb_core::vblank::{missed_between, percentiles_ms};
 use wb_core::window_log::{WindowRecord, WindowSpan};
@@ -291,25 +293,60 @@ impl RegionProbe {
     }
 }
 
-fn publish_state(status: &Shared, display: DisplayState, uptime_s: u64) {
-    let mut st = status.write().expect("status lock");
-    st.display = display;
-    st.uptime_s = uptime_s;
-    st.state = evaluate(&Inputs {
-        display: &st.display,
-        topology: &st.topology,
-        sender: &st.sender,
-        pacing: &st.pacing,
-    });
+/// Asks a worker to end: the whole engine stops, or only the workers of this preset.
+#[derive(Clone)]
+pub struct Halt {
+    pub engine: Arc<AtomicBool>,
+    pub workers: Arc<AtomicBool>,
 }
 
-fn display_state(cfg: &Config, scanout: Option<&Scanout>) -> DisplayState {
+impl Halt {
+    fn now(&self) -> bool {
+        self.engine.load(Ordering::SeqCst) || self.workers.load(Ordering::SeqCst)
+    }
+}
+
+/// What one output's worker is given.
+pub struct Job {
+    pub cfg: Config,
+    /// Its place in the preset and in `Status::outputs`.
+    pub index: usize,
+    pub output: OutputPlan,
+    /// It writes `/api/windows` and runs the region diagnostics.
+    pub lead: bool,
+    pub status: Shared,
+    pub windows: SharedWindows,
+    /// The keeper re-specialized the wall; drop the target and acquire it again.
+    pub reacquire: Arc<AtomicBool>,
+    pub halt: Halt,
+    /// The engine's start.
+    pub started: Instant,
+}
+
+/// One display is opened at a time: applying a mode fails when another output changed the
+/// display state in between.
+static OPENING: Mutex<()> = Mutex::new(());
+
+impl Job {
+    fn publish(&self, scanout: Option<&Scanout>, error: Option<String>) -> DisplayState {
+        let display = display_state(&self.output.monitor, scanout);
+        self.status.write().expect("status lock").set_display(
+            self.index,
+            display.clone(),
+            error,
+            self.started.elapsed().as_secs(),
+        );
+        display
+    }
+}
+
+fn display_state(monitor: &str, scanout: Option<&Scanout>) -> DisplayState {
     let targets = wb_scanout::list_targets().unwrap_or_else(|e| {
         warn!(err = ?e, "list display targets failed");
         vec![]
     });
     DisplayState {
-        specialized: specialized_from_targets(&targets, &cfg.wall.monitor),
+        specialized: specialized_from_targets(&targets, monitor),
         target_acquired: scanout.is_some(),
         width: scanout.map(|s| s.width).unwrap_or(0),
         height: scanout.map(|s| s.height).unwrap_or(0),
@@ -318,17 +355,17 @@ fn display_state(cfg: &Config, scanout: Option<&Scanout>) -> DisplayState {
 }
 
 /// Only a broken D3D device at startup returns an error.
-/// `reacquire`: the keeper re-specialized the wall; drop the target and acquire it again.
-/// Runs until `stop` is set (graceful stop, `POST /api/stop`), then returns `Ok(())` with the
-/// Spout texture closed and the display target dropped; never inside a probe, so Arena's
+/// Runs until `halt` (graceful stop, `POST /api/stop`, or another preset), then returns `Ok(())`
+/// with the Spout texture closed and the display target dropped; never inside a probe, so Arena's
 /// SpoutAccessMutex is never held at exit (#20).
-pub fn run(
-    cfg: Config,
-    status: Shared,
-    windows: SharedWindows,
-    reacquire: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-) -> Result<()> {
+pub fn run(job: Job) -> Result<()> {
+    let (cfg, halt, started) = (&job.cfg, &job.halt, job.started);
+    // A black output has no sender: nothing is looked up, and its name stays empty.
+    let black = job.output.source.is_none();
+    let (sender_name, crop) = match &job.output.source {
+        Some(s) => (s.sender.as_str(), s.crop),
+        None => ("", None),
+    };
     unsafe {
         timeBeginPeriod(1);
     }
@@ -339,11 +376,10 @@ pub fn run(
     info!(class, vblank_thread = thread, tid, "scheduling priority");
     let (mut device, mut ctx, adapter) = create_device()?;
     info!(adapter = %adapter, "d3d11 device created");
-    let mut reader = Reader::new(&device, &cfg.sender.name, None)?;
-    let mut watch = SenderWatch::new(&cfg.sender.name);
+    let mut reader = Reader::new(&device, sender_name, crop)?;
+    let mut watch = SenderWatch::new(sender_name);
     // Last listed state of a readable sender, to log each change once (#29).
     let mut was_listed: Option<bool> = None;
-    let started = Instant::now();
     // Every present of 8 ms or more, read on /api/status (#22). Kept across re-acquires;
     // `present` restarts at 1 with each acquire.
     let mut slow_ring = SlowShowRing::new(SLOW_SHOW_RING_LEN);
@@ -357,7 +393,7 @@ pub fn run(
     let mut attempt = 0usize;
 
     loop {
-        if stop.load(Ordering::SeqCst) {
+        if halt.now() {
             reader.close();
             info!("graceful stop: before acquiring the wall");
             return Ok(());
@@ -365,9 +401,8 @@ pub fn run(
         // A driver reset kills the device for good (0x887A0005): make a new one (#38).
         if let Err(lost) = unsafe { device.GetDeviceRemovedReason() } {
             reader.close();
-            let made = create_device().and_then(|(d, c, name)| {
-                Ok((Reader::new(&d, &cfg.sender.name, None)?, d, c, name))
-            });
+            let made = create_device()
+                .and_then(|(d, c, name)| Ok((Reader::new(&d, sender_name, crop)?, d, c, name)));
             match made {
                 Ok((r, d, c, adapter)) => {
                     warn!(reason = ?lost, adapter = %adapter, "graphics device was lost, made a new one");
@@ -378,18 +413,18 @@ pub fn run(
                     let wait = REOPEN_BACKOFF_S[attempt.min(REOPEN_BACKOFF_S.len() - 1)];
                     error!(reason = ?lost, err = ?e, retry_s = wait, "graphics device lost, no new one yet");
                     attempt += 1;
-                    publish_state(
-                        &status,
-                        display_state(&cfg, None),
-                        started.elapsed().as_secs(),
-                    );
-                    sleep_unless_stopped(&stop, wait);
+                    job.publish(None, Some(format!("grafická karta sa resetovala: {e}")));
+                    sleep_unless_stopped(halt, wait);
                     continue;
                 }
             }
         }
         // 1) Acquire the wall.
-        let mut scanout = match wb_scanout::open(&cfg.wall.monitor, None, &device) {
+        let opened = {
+            let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+            wb_scanout::open(&job.output.monitor, job.output.mode, &device)
+        };
+        let mut scanout = match opened {
             Ok(s) => {
                 info!(
                     w = s.width,
@@ -402,14 +437,10 @@ pub fn run(
             }
             Err(e) => {
                 let wait = REOPEN_BACKOFF_S[attempt.min(REOPEN_BACKOFF_S.len() - 1)];
-                error!(err = ?e, monitor = %cfg.wall.monitor, retry_s = wait, "display target not acquired");
+                error!(err = ?e, monitor = %job.output.monitor, retry_s = wait, "display target not acquired");
                 attempt += 1;
-                publish_state(
-                    &status,
-                    display_state(&cfg, None),
-                    started.elapsed().as_secs(),
-                );
-                sleep_unless_stopped(&stop, wait);
+                job.publish(None, Some(e.message()));
+                sleep_unless_stopped(halt, wait);
                 continue;
             }
         };
@@ -420,7 +451,7 @@ pub fn run(
             Ok(s) => s,
             Err(e) => {
                 error!(err = ?e, "ring allocation failed, re-acquiring");
-                sleep_unless_stopped(&stop, REOPEN_BACKOFF_S[1]);
+                sleep_unless_stopped(halt, REOPEN_BACKOFF_S[1]);
                 continue;
             }
         };
@@ -430,10 +461,35 @@ pub fn run(
             ms = ring_t.elapsed().as_millis() as u64,
             "picture ring allocated and cleared"
         );
+        // Only presets that scale: today's wall has no scaler and no pass (#40).
+        let (mut scaler, scaler_error) = match job
+            .output
+            .scale
+            .then(|| Scaler::new(&device, &slots))
+            .transpose()
+        {
+            Ok(s) => (s, None),
+            Err(e) => {
+                error!(err = ?e, "scaling not available, a picture of another size is cropped");
+                (None, Some(format!("obraz sa nedá prispôsobiť: {e}")))
+            }
+        };
+        if black {
+            if let Err(e) = scanout.show(&ctx, &slots[0]) {
+                error!(err = ?e, "black picture not shown, re-acquiring the display");
+                drop(scanout);
+                job.publish(None, Some(e.message()));
+                sleep_unless_stopped(halt, 1);
+                continue;
+            }
+        }
         let mut pacer = Pacer::new(cfg.pacing.ring);
-        let display = display_state(&cfg, Some(&scanout));
         // Publish at once: the keeper and the updater's health check read it.
-        publish_state(&status, display.clone(), started.elapsed().as_secs());
+        let display = job.publish(Some(&scanout), scaler_error);
+        // The sender may still be open from before a re-acquire.
+        if let Some(s) = scaler.as_mut() {
+            s.fit(&device, reader.size());
+        }
         let mut arrivals: Vec<u64> = vec![];
         // Holds of LONG_HOLD_VB+ vblanks in this window: (Unix ms the new picture ended it,
         // length in vblanks). Preallocated: no allocation on the vblank path (#15).
@@ -472,7 +528,7 @@ pub fn run(
         span.restart(now_ms());
         // Gaps of 45 ms or more between Arena's new pictures (a late publish, #24).
         let mut gaps = GapWatch::new();
-        let mut region = cfg.diag.region.and_then(|r| {
+        let mut region = cfg.diag.region.filter(|_| job.lead).and_then(|r| {
             let Some(c) = clamp_region(r, scanout.width, scanout.height) else {
                 warn!(region = ?r, w = scanout.width, h = scanout.height, "diag region is outside the picture, off");
                 return None;
@@ -492,7 +548,7 @@ pub fn run(
         // 2) Run on the wall's vblanks until the target is lost.
         loop {
             // Between probes: Arena's mutex is not held here.
-            if stop.load(Ordering::SeqCst) {
+            if halt.now() {
                 reader.close();
                 info!(presents, "graceful stop: Spout closed, releasing the wall");
                 return Ok(());
@@ -564,7 +620,7 @@ pub fn run(
                 .is_multiple_of(cfg.sender.check_every_vb.max(1))
             {
                 let t = Instant::now();
-                if reacquire.swap(false, Ordering::SeqCst) {
+                if job.reacquire.swap(false, Ordering::SeqCst) {
                     warn!("the keeper re-specialized the wall, re-acquiring the display");
                     break;
                 }
@@ -572,13 +628,13 @@ pub fn run(
                     error!(err = ?e, "graphics device lost, starting over with a new one");
                     break;
                 }
-                let seen = reader.seen();
+                let seen = if black { None } else { reader.seen() };
                 let listed_now = seen.map(|s| s.listed);
                 if listed_now.is_some() && listed_now != was_listed && was_listed.is_some() {
                     if listed_now == Some(false) {
-                        warn!(sender = %cfg.sender.name, "sender unlisted in SpoutSenderNames, reading it by its mapping");
+                        warn!(sender = %sender_name, "sender unlisted in SpoutSenderNames, reading it by its mapping");
                     } else {
-                        info!(sender = %cfg.sender.name, "sender listed again");
+                        info!(sender = %sender_name, "sender listed again");
                     }
                 }
                 if listed_now.is_some() {
@@ -601,7 +657,11 @@ pub fn run(
                                     "sender opened"
                                 );
                                 break_chain(&mut gaps, region.as_mut().map(|rp| &mut rp.ring));
-                                if reader.size() != Some((display.width, display.height)) {
+                                let scaled = scaler
+                                    .as_mut()
+                                    .is_some_and(|s| s.fit(&device, reader.size()));
+                                if !scaled && reader.size() != Some((display.width, display.height))
+                                {
                                     clear(&device, &ctx, &slots);
                                     slot_content.fill(Content::Unknown);
                                 }
@@ -624,7 +684,7 @@ pub fn run(
                     SenderAction::Hold => {
                         break_chain(&mut gaps, region.as_mut().map(|rp| &mut rp.ring));
                         if reader.open_handle().is_some() {
-                            warn!(sender = %cfg.sender.name, "sender lost, holding the last picture");
+                            warn!(sender = %sender_name, "sender lost, holding the last picture");
                             reader.close();
                         }
                     }
@@ -645,7 +705,10 @@ pub fn run(
                     arrived_off_us = Some(off_us);
                     let slot = pacer.arrive(off_us as f64 / period_us as f64);
                     arrived_slot = Some(slot);
-                    slots[slot].clone()
+                    match scaler.as_ref().and_then(Scaler::input) {
+                        Some(input) => input.clone(),
+                        None => slots[slot].clone(),
+                    }
                 });
                 let us = t.elapsed().as_micros() as u64;
                 probe_us_max = probe_us_max.max(us);
@@ -671,6 +734,9 @@ pub fn run(
                         watch.picture(at);
                         gaps.picture(MonoMs::since(started), at);
                         if let Some(s) = arrived_slot {
+                            if let Some(sc) = &scaler {
+                                sc.draw(&ctx, s);
+                            }
                             slot_content[s] = reader.last_content();
                             if let Some(rp) = region.as_mut() {
                                 rp.queue(&ctx, &slots[s], now_ms());
@@ -702,7 +768,9 @@ pub fn run(
                 let mut w = pacer.window();
                 w.missed_vblanks = missed;
                 (w.arrival_ms_p50, w.arrival_ms_p90) = percentiles_ms(&mut arrivals);
-                let sender = watch.state(now_ms());
+                let mut sender = watch.state(now_ms());
+                // A slice that lies outside the open picture shows nothing (never the whole one).
+                sender.connected &= reader.open_handle().is_none() || reader.size().is_some();
                 // Each hold as "<start>-<end>/<vblanks>/<black|solid|image>" in UTC; start = end -
                 // length; the content says whether a still picture explains it (#15). Both are
                 // wall times; Arena's own pictures came ~SHOW_DELAY (2 vblanks) earlier.
@@ -794,51 +862,49 @@ pub fn run(
                 misses.clear();
                 misses_dropped = 0;
                 let (start_ms, end_ms) = span.close(now_ms());
-                if unsent.len() == MAX_UNSENT {
-                    unsent.remove(0);
-                    warn!(
-                        MAX_UNSENT,
-                        "window log busy for a minute, dropping its oldest window"
-                    );
-                }
-                unsent.push(WindowRecord {
-                    start_ms,
-                    end_ms,
-                    pacing: w.clone(),
-                    lock_timeouts,
-                    show_us_max,
-                });
-                // Never wait here for an API read of the log (this thread runs TIME_CRITICAL,
-                // the API's BELOW_NORMAL): a busy log takes the window with the next one.
-                match windows.try_write() {
-                    Ok(mut log) => unsent.drain(..).for_each(|r| log.push(r)),
-                    Err(TryLockError::WouldBlock) => {
-                        debug!(
-                            unsent = unsent.len(),
-                            "window log busy, window kept for the next"
+                // `/api/windows` describes the lead output only.
+                if job.lead {
+                    if unsent.len() == MAX_UNSENT {
+                        unsent.remove(0);
+                        warn!(
+                            MAX_UNSENT,
+                            "window log busy for a minute, dropping its oldest window"
                         );
                     }
-                    Err(TryLockError::Poisoned(_)) => panic!("window log lock poisoned"),
+                    unsent.push(WindowRecord {
+                        start_ms,
+                        end_ms,
+                        pacing: w.clone(),
+                        lock_timeouts,
+                        show_us_max,
+                    });
+                    // Never wait here for an API read of the log (this thread runs TIME_CRITICAL,
+                    // the API's BELOW_NORMAL): a busy log takes the window with the next one.
+                    match job.windows.try_write() {
+                        Ok(mut log) => unsent.drain(..).for_each(|r| log.push(r)),
+                        Err(TryLockError::WouldBlock) => {
+                            debug!(
+                                unsent = unsent.len(),
+                                "window log busy, window kept for the next"
+                            );
+                        }
+                        Err(TryLockError::Poisoned(_)) => panic!("window log lock poisoned"),
+                    }
                 }
                 let lock_t = Instant::now();
-                let mut st = status.write().expect("status lock");
+                let mut st = job.status.write().expect("status lock");
                 let status_lock_us = lock_t.elapsed().as_micros() as u64;
-                // The keeper owns `specialized`: it reads the live target list.
-                st.display = DisplayState {
-                    specialized: st.display.specialized,
-                    ..display.clone()
-                };
-                st.sender = sender;
-                st.pacing = w;
-                st.slow_shows = slow_ring.snapshot();
-                st.slow_shows_total = slow_ring.total();
-                st.uptime_s = started.elapsed().as_secs();
-                st.state = evaluate(&Inputs {
-                    display: &st.display,
-                    topology: &st.topology,
-                    sender: &st.sender,
-                    pacing: &st.pacing,
-                });
+                st.set_window(
+                    job.index,
+                    WindowReport {
+                        display: display.clone(),
+                        sender,
+                        pacing: w,
+                        slow_shows: slow_ring.snapshot(),
+                        slow_shows_total: slow_ring.total(),
+                        uptime_s: started.elapsed().as_secs(),
+                    },
+                );
                 drop(st);
                 arrivals.clear();
                 missed = 0;
@@ -855,11 +921,7 @@ pub fn run(
             }
         }
         drop(scanout);
-        publish_state(
-            &status,
-            display_state(&cfg, None),
-            started.elapsed().as_secs(),
-        );
+        job.publish(None, None);
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
 }
@@ -877,9 +939,9 @@ fn poll_outcome(p: &Result<Probe>) -> &'static str {
 
 /// Sleeps `secs`, in 100 ms steps, returning early when a graceful stop is requested, so the
 /// installer's 10 s grace is enough while the wall is not acquired (TVs off, #20).
-fn sleep_unless_stopped(stop: &AtomicBool, secs: u64) {
+fn sleep_unless_stopped(halt: &Halt, secs: u64) {
     let end = Instant::now() + std::time::Duration::from_secs(secs);
-    while Instant::now() < end && !stop.load(Ordering::SeqCst) {
+    while Instant::now() < end && !halt.now() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }

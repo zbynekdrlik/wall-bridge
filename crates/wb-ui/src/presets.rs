@@ -31,7 +31,11 @@ async fn read<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
 async fn body<T: serde::de::DeserializeOwned>(r: Response) -> Result<T, String> {
     if !r.ok() {
         let text = r.text().await.unwrap_or_default();
-        return Err(format!("{} {text}", r.status()));
+        // 409 is the engine's own sentence: why the preset is not on the outputs.
+        return Err(match r.status() {
+            409 => text,
+            code => format!("{code} {text}"),
+        });
     }
     r.json().await.map_err(|e| e.to_string())
 }
@@ -157,6 +161,8 @@ impl Page {
                 self.say(true, "Uložené. Výstupy sa nezmenili.");
                 return;
             }
+            // Answered once the outputs run, or the previous preset is back.
+            self.say(true, "Preset sa zapína…");
             let sent = Request::post("/api/presets/activate")
                 .header(EDIT_HEADER, "1")
                 .json(&serde_json::json!({ "name": preset.name }));

@@ -45,6 +45,8 @@ fn status(state: State) -> Status {
         warnings: vec![],
         slow_shows: vec![],
         slow_shows_total: 0,
+        preset: Default::default(),
+        outputs: vec![],
     }
 }
 
@@ -157,5 +159,45 @@ fn rows_keep_their_order() {
             "Surround",
             "Beží",
         ]
+    );
+}
+
+#[test]
+fn several_outputs_get_a_row_with_a_line_each() {
+    use wb_core::status::OutputStatus;
+    let mut s = status(State::Ok);
+    let output = |monitor: &str, on: bool, sender: Option<SenderState>| OutputStatus {
+        monitor: monitor.into(),
+        lead: false,
+        state: State::Ok,
+        error: None,
+        display: DisplayState {
+            target_acquired: on,
+            width: 1920,
+            ..s.display.clone()
+        },
+        sender,
+        pacing: PacingWindow::default(),
+    };
+    let mut lost = s.sender.clone();
+    lost.connected = false;
+    let mut outputs = vec![
+        output("LED1", true, Some(s.sender.clone())),
+        output("LED2", true, Some(lost)),
+        output("LED3", true, None),
+        output("LED4", false, None),
+    ];
+    outputs[3].error = Some("nie je tam".into());
+    s.outputs = outputs[..1].to_vec();
+    // One output is what the other rows describe.
+    assert!(!rows(&view(&s)).iter().any(|(l, _)| l == "Výstupy"));
+    s.outputs = outputs;
+    let r = rows(&view(&s));
+    assert_eq!(
+        value(&r, "Výstupy"),
+        "1. LED1: 1920×1080 @ 59.978 Hz, Arena - Screen 2\n\
+         2. LED2: 1920×1080 @ 59.978 Hz, Arena - Screen 2 chýba\n\
+         3. LED3: 1920×1080 @ 59.978 Hz, čierna\n\
+         4. LED4: nezískaný (nie je tam)"
     );
 }

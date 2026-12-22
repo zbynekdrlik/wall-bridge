@@ -19,3 +19,7 @@ pub mod instance;
 pub mod keeper;
 #[cfg(windows)]
 pub mod priority;
+#[cfg(windows)]
+pub mod scaler;
+#[cfg(windows)]
+pub mod supervisor;

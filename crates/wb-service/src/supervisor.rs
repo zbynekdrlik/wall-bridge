@@ -1,0 +1,286 @@
+//! Runs the active preset (#40): one worker thread for each output, the change to another
+//! preset, and the way back when that one does not come up. `wb_core::switcher` decides, this
+//! module starts and stops.
+
+use crate::api::{Shared, SharedWindows};
+use crate::engine::{self, Halt, Job};
+use crate::presets::{PresetStore, SwitchRequest};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, TryLockError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use tracing::{error, info, info_span, warn};
+use wb_core::config::Config;
+use wb_core::plan::{plan, Plan};
+use wb_core::switcher::{not_on, Action, Answer, OutputFact, Switcher};
+
+/// How soon a stop, an ended worker or a request of the page is noticed.
+const TICK: Duration = Duration::from_millis(20);
+/// The workers' state is read this often, and only while a new preset is tried: each read
+/// takes the status lock, which the vblank threads write under.
+const TRIAL_LOOK: Duration = Duration::from_millis(250);
+/// A worker leaves its loop within a vblank, or after an acquire (~1.7 s) in progress.
+const WORKER_END: Duration = Duration::from_secs(15);
+
+/// Whether the keeper holds the Surround. The keeper keeps it locked during each check and
+/// restore, so it never changes in the middle of one.
+pub type KeepSurround = Arc<Mutex<bool>>;
+
+pub struct Engine {
+    pub cfg: Config,
+    pub status: Shared,
+    pub windows: SharedWindows,
+    pub reacquire: Arc<AtomicBool>,
+    pub stop: Arc<AtomicBool>,
+    pub keep: KeepSurround,
+    pub presets: Arc<PresetStore>,
+    pub requests: Receiver<SwitchRequest>,
+}
+
+struct Workers {
+    halt: Halt,
+    threads: Vec<JoinHandle<windows::core::Result<()>>>,
+}
+
+impl Workers {
+    /// Ends every worker and waits for them. `false` = one hangs in a driver call.
+    fn end(self) -> bool {
+        self.halt.workers.store(true, Ordering::SeqCst);
+        let until = Instant::now() + WORKER_END;
+        for t in self.threads {
+            while !t.is_finished() {
+                if Instant::now() >= until {
+                    error!(thread = ?t.thread().name(), "output worker does not end");
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            match t.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => error!(err = ?e, "output worker failed"),
+                Err(_) => error!("output worker panicked"),
+            }
+        }
+        true
+    }
+}
+
+impl Engine {
+    /// Runs `boot` and then what the page asks for, until a graceful stop (`Ok`). An error means
+    /// that the process has to start again: a worker is gone or hangs.
+    pub fn run(self, boot: Plan) -> Result<(), String> {
+        let started = Instant::now();
+        let mut sw = Switcher::new(boot);
+        let mut workers = self.start(sw.running(), started)?;
+        let mut waiting: Option<SwitchRequest> = None;
+        let mut looked = Instant::now();
+        loop {
+            // Before `stop` is read: a worker that ended because of it is not a fault.
+            let ended: Vec<bool> = workers.threads.iter().map(|t| t.is_finished()).collect();
+            if self.stop.load(Ordering::SeqCst) {
+                return self.end(workers);
+            }
+            let now_ms = started.elapsed().as_millis() as u64;
+            let action = if sw.on_trial() {
+                if looked.elapsed() >= TRIAL_LOOK || ended.contains(&true) {
+                    looked = Instant::now();
+                    sw.tick(now_ms, &self.facts(&ended))
+                } else {
+                    Action::None
+                }
+            } else {
+                let fact = |ended| OutputFact {
+                    ended,
+                    ..Default::default()
+                };
+                sw.tick(now_ms, &ended.into_iter().map(fact).collect::<Vec<_>>())
+            };
+            match action {
+                Action::None => {}
+                Action::Confirm => {
+                    self.status.write().expect("status lock").preset.switching = false;
+                    info!(preset = %sw.running().name, "preset is up");
+                    if let Some(r) = waiting.take() {
+                        self.save(r);
+                    }
+                }
+                Action::RollBack(why) => {
+                    let running = sw.running().clone();
+                    let wanted = waiting.as_ref().map_or("", |r| r.preset.name.as_str());
+                    let text = not_on(wanted, &running.name, &why);
+                    error!(wanted, running = %running.name, %why, "preset did not come up, going back");
+                    self.tell(Some(text));
+                    if let Some(r) = waiting.take() {
+                        let _ = r.reply.send(Err(why));
+                    }
+                    let Some(w) = self.replace(workers, &running, false, started)? else {
+                        return Ok(());
+                    };
+                    workers = w;
+                    sw.started(started.elapsed().as_millis() as u64);
+                }
+                Action::Quit => {
+                    workers.end();
+                    return Err("an output worker ended".into());
+                }
+            }
+
+            let Ok(request) = self.requests.recv_timeout(TICK) else {
+                continue;
+            };
+            let name = request.preset.name.clone();
+            let targets = wb_scanout::list_targets().unwrap_or_else(|e| {
+                warn!(err = ?e, "list display targets failed");
+                Vec::new()
+            });
+            let before = sw.running().name.clone();
+            match sw.request(plan(&request.preset, &self.cfg), &targets) {
+                Answer::Refuse(why) => {
+                    warn!(preset = %name, %why, ?targets, "preset refused, the outputs stay");
+                    self.tell(Some(not_on(&name, &before, &why)));
+                    let _ = request.reply.send(Err(why));
+                }
+                Answer::AlreadyOn => {
+                    self.tell(None);
+                    self.status.write().expect("status lock").preset.running = name;
+                    self.save(request);
+                }
+                Answer::Switch => {
+                    info!(from = %before, to = %name, "switching presets");
+                    self.tell(None);
+                    waiting = Some(request);
+                    let next = sw.running().clone();
+                    let Some(w) = self.replace(workers, &next, true, started)? else {
+                        return Ok(());
+                    };
+                    workers = w;
+                    sw.started(started.elapsed().as_millis() as u64);
+                }
+            }
+        }
+    }
+
+    fn end(&self, workers: Workers) -> Result<(), String> {
+        if workers.end() {
+            Ok(())
+        } else {
+            Err("an output worker hangs".into())
+        }
+    }
+
+    fn tell(&self, error: Option<String>) {
+        self.status.write().expect("status lock").preset.error = error;
+    }
+
+    /// The preset runs: only now is it the active one on disk, so a crash while it was tried
+    /// starts the previous one.
+    fn save(&self, r: SwitchRequest) {
+        let saved = self.presets.activate(&r.preset.name);
+        let answer = saved.map(|_| ()).map_err(|e| {
+            error!(preset = %r.preset.name, err = ?e, "running preset not saved as the active one");
+            let text = format!(
+                "Preset „{}“ beží, ale neuložil sa ako zapnutý: po reštarte pobeží predošlý. ({e:?})",
+                r.preset.name
+            );
+            self.tell(Some(text.clone()));
+            text
+        });
+        let _ = r.reply.send(answer);
+    }
+
+    fn facts(&self, ended: &[bool]) -> Vec<OutputFact> {
+        let st = self.status.read().expect("status lock");
+        st.outputs
+            .iter()
+            .zip(ended)
+            .map(|(o, &ended)| OutputFact {
+                acquired: o.display.target_acquired,
+                ended,
+                error: o.error.clone(),
+            })
+            .collect()
+    }
+
+    /// Hands the Surround over to the keeper (or takes it), ends the old workers and starts
+    /// those of `next`. `None` = a graceful stop came meanwhile and the workers have ended.
+    fn replace(
+        &self,
+        old: Workers,
+        next: &Plan,
+        switching: bool,
+        started: Instant,
+    ) -> Result<Option<Workers>, String> {
+        // The old outputs still show their picture while the keeper finishes a restore.
+        while !self.set_keep(next.surround) {
+            if self.stop.load(Ordering::SeqCst) {
+                return self.end(old).map(|()| None);
+            }
+            std::thread::sleep(TICK);
+        }
+        self.end(old)?;
+        if self.stop.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        // Meant for the workers that are gone.
+        self.reacquire.store(false, Ordering::SeqCst);
+        self.status
+            .write()
+            .expect("status lock")
+            .begin(next, switching);
+        self.start(next, started).map(Some)
+    }
+
+    fn set_keep(&self, on: bool) -> bool {
+        match self.keep.try_lock() {
+            Ok(mut k) => {
+                *k = on;
+                true
+            }
+            Err(TryLockError::WouldBlock) => false,
+            // The keeper panicked: there is none to wait for.
+            Err(TryLockError::Poisoned(_)) => true,
+        }
+    }
+
+    fn start(&self, plan: &Plan, started: Instant) -> Result<Workers, String> {
+        info!(?plan, "starting the outputs of the preset");
+        let mut workers = Workers {
+            halt: Halt {
+                engine: self.stop.clone(),
+                workers: Arc::new(AtomicBool::new(false)),
+            },
+            threads: vec![],
+        };
+        let many = plan.outputs.len() > 1;
+        for (index, output) in plan.outputs.iter().enumerate() {
+            let job = Job {
+                cfg: self.cfg.clone(),
+                index,
+                output: output.clone(),
+                lead: index == plan.lead(),
+                status: self.status.clone(),
+                windows: self.windows.clone(),
+                reacquire: self.reacquire.clone(),
+                halt: workers.halt.clone(),
+                started,
+            };
+            let n = index + 1;
+            let made = std::thread::Builder::new()
+                .name(format!("output-{n}"))
+                .spawn(move || {
+                    // Log lines name their output only when there are several.
+                    let _span = many.then(|| info_span!("output", n).entered());
+                    engine::run(job)
+                });
+            match made {
+                Ok(t) => workers.threads.push(t),
+                Err(e) => {
+                    workers.end();
+                    return Err(format!("output thread {n}: {e}"));
+                }
+            }
+        }
+        Ok(workers)
+    }
+}

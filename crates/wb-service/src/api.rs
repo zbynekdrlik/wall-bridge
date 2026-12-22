@@ -11,6 +11,7 @@ use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -159,7 +160,10 @@ async fn save_presets(
     headers: HeaderMap,
     Json(body): Json<PresetList>,
 ) -> Response {
-    change(peer, &headers, "save", || s.presets.save(body.presets))
+    change(peer, &headers, "save", async {
+        s.presets.save(body.presets)
+    })
+    .await
 }
 
 #[derive(serde::Deserialize)]
@@ -168,29 +172,28 @@ struct Activate {
     name: String,
 }
 
-/// Puts a saved preset on the outputs.
+/// Puts a saved preset on the outputs. Answers when they run, or 409 with the reason when the
+/// previous preset stays.
 async fn activate_preset(
     State(s): State<ApiState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(body): Json<Activate>,
 ) -> Response {
-    change(peer, &headers, "activate", || {
-        s.presets.activate(&body.name)
-    })
+    change(peer, &headers, "activate", s.presets.switch(&body.name)).await
 }
 
-fn change(
+async fn change(
     peer: SocketAddr,
     headers: &HeaderMap,
     what: &str,
-    run: impl FnOnce() -> Result<PresetFile, SaveError>,
+    run: impl Future<Output = Result<PresetFile, SaveError>>,
 ) -> Response {
     if headers.get(EDIT_HEADER).and_then(|v| v.to_str().ok()) != Some("1") {
         warn!(%peer, what, "preset change refused: no {EDIT_HEADER} header");
         return StatusCode::FORBIDDEN.into_response();
     }
-    match run() {
+    match run.await {
         Ok(file) => {
             info!(%peer, what, active = %file.active, "presets changed on the page");
             Json(file).into_response()
@@ -198,6 +201,7 @@ fn change(
         Err(e) => {
             warn!(%peer, what, err = ?e, "preset change failed");
             let code = match e {
+                SaveError::Refused(why) => return (StatusCode::CONFLICT, why).into_response(),
                 SaveError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
                 SaveError::Damaged(_) => StatusCode::CONFLICT,
                 SaveError::Unknown(_) => StatusCode::NOT_FOUND,

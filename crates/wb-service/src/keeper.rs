@@ -3,6 +3,7 @@
 //! into the status. It never touches a layout that matches the definition.
 
 use crate::api::Shared;
+use crate::supervisor::KeepSurround;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -190,7 +191,8 @@ fn restore(
 }
 
 /// `reacquire`: set after a re-specialization, so the engine drops its stale target.
-pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>) {
+/// `keep`: the running preset has a Surround; without one the layout is neither read nor changed.
+pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>, keep: KeepSurround) {
     let def = cfg.topology.wall_def();
     let pinned = RawGrid::from_bytes(PINNED).expect("pinned grid blob");
     let script = std::env::current_exe()
@@ -203,7 +205,29 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>) {
     let os = os_build();
     info!(?def, os_build = ?os, script = %script.display(), "surround keeper starting");
 
+    let every = Duration::from_secs(cfg.topology.check_every_s.max(1));
+    let mut was_kept = true;
     loop {
+        // Held until this check is done, so a preset never changes in the middle of a restore.
+        let kept = keep.lock().expect("keep lock");
+        if was_kept != *kept {
+            was_kept = *kept;
+            info!(kept = was_kept, "surround of the running preset");
+        }
+        if !*kept {
+            h.not_kept();
+            let live_targets = targets();
+            let mut st = status.write().expect("status lock");
+            st.set_specialized(&live_targets);
+            st.topology.matches = h.matches;
+            st.topology.failures = 0;
+            st.topology.gave_up = h.gave_up;
+            st.warnings.clear();
+            drop(st);
+            drop(kept);
+            std::thread::sleep(every);
+            continue;
+        }
         if nv.is_none() {
             match Nvapi::load() {
                 Ok(n) => nv = Some(n),
@@ -301,13 +325,14 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<AtomicBool>) {
             ));
         }
         let mut st = status.write().expect("status lock");
-        st.display.specialized = specialized;
+        st.set_specialized(&live_targets);
         st.topology.matches = h.matches;
         st.topology.last_restore_ms = h.last_restore_ms;
         st.topology.failures = h.failures(now_ms()) as u32;
         st.topology.gave_up = h.gave_up;
         st.warnings = warnings;
         drop(st);
-        std::thread::sleep(Duration::from_secs(cfg.topology.check_every_s.max(1)));
+        drop(kept);
+        std::thread::sleep(every);
     }
 }

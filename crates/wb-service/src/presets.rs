@@ -4,7 +4,8 @@ use crate::atomic::write_atomic;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
+use tokio::sync::oneshot;
 use tracing::{error, info};
 use wb_core::config::Config;
 use wb_core::preset::{Preset, PresetError, PresetFile};
@@ -17,6 +18,15 @@ pub enum SaveError {
     /// No preset has this name.
     Unknown(String),
     Io(io::Error),
+    /// The engine did not put it on the outputs; the text says why (for the page).
+    Refused(String),
+}
+
+/// A preset the page wants on the outputs. The engine answers once it runs or was given up, and
+/// makes it the active one itself ([`PresetStore::activate`]).
+pub struct SwitchRequest {
+    pub preset: Preset,
+    pub reply: oneshot::Sender<Result<(), String>>,
 }
 
 struct Inner {
@@ -27,6 +37,8 @@ struct Inner {
 pub struct PresetStore {
     path: PathBuf,
     inner: Mutex<Inner>,
+    /// To the engine that runs the presets; `None` where none does (tests, the fixture).
+    engine: Mutex<Option<mpsc::Sender<SwitchRequest>>>,
 }
 
 impl PresetStore {
@@ -51,6 +63,7 @@ impl PresetStore {
         PresetStore {
             path,
             inner: Mutex::new(Inner { file, damaged }),
+            engine: Mutex::new(None),
         }
     }
 
@@ -73,6 +86,42 @@ impl PresetStore {
             presets,
         };
         self.store(&mut inner, file)
+    }
+
+    /// From now on [`PresetStore::switch`] asks the holder of the returned end.
+    pub fn connect_engine(&self) -> mpsc::Receiver<SwitchRequest> {
+        let (tx, rx) = mpsc::channel();
+        *self.engine.lock().expect("presets lock poisoned") = Some(tx);
+        rx
+    }
+
+    /// Puts the saved preset `name` on the outputs and makes it the active one. Takes as long as
+    /// the outputs need to come up, or to come back (minutes when the displays are joined first).
+    pub async fn switch(&self, name: &str) -> Result<PresetFile, SaveError> {
+        let engine = self.engine.lock().expect("presets lock poisoned").clone();
+        let Some(engine) = engine else {
+            return self.activate(name);
+        };
+        let preset = {
+            let inner = self.inner.lock().expect("presets lock poisoned");
+            if let Some(e) = &inner.damaged {
+                return Err(SaveError::Damaged(e.clone()));
+            }
+            let found = inner.file.presets.iter().find(|p| p.name == name);
+            found
+                .cloned()
+                .ok_or_else(|| SaveError::Unknown(name.to_string()))?
+        };
+        let (reply, answer) = oneshot::channel();
+        let gone = |_| SaveError::Refused("Služba sa práve vypína.".into());
+        engine
+            .send(SwitchRequest { preset, reply })
+            .map_err(|_| gone(()))?;
+        match answer.await {
+            Ok(Ok(())) => Ok(self.get()),
+            Ok(Err(why)) => Err(SaveError::Refused(why)),
+            Err(_) => Err(gone(())),
+        }
     }
 
     /// Makes the preset `name` the active one.

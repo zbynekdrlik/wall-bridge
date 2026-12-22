@@ -1,0 +1,131 @@
+//! Runs on Windows (CI windows-latest, WARP device): a picture of another size covers the whole
+//! ring slot (#40).
+#![cfg(windows)]
+
+use wb_service::scaler::Scaler;
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct3D::*;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+
+const RED: [u8; 4] = [0, 0, 255, 255];
+const BLUE: [u8; 4] = [255, 0, 0, 255];
+
+fn device() -> (ID3D11Device, ID3D11DeviceContext) {
+    let (mut d, mut c) = (None, None);
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_WARP,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut d),
+            None,
+            Some(&mut c),
+        )
+        .unwrap();
+    }
+    (d.unwrap(), c.unwrap())
+}
+
+fn texture(dev: &ID3D11Device, w: u32, h: u32, staging: bool) -> ID3D11Texture2D {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: if staging {
+            D3D11_USAGE_STAGING
+        } else {
+            D3D11_USAGE_DEFAULT
+        },
+        BindFlags: if staging {
+            0
+        } else {
+            D3D11_BIND_RENDER_TARGET.0 as u32
+        },
+        CPUAccessFlags: if staging {
+            D3D11_CPU_ACCESS_READ.0 as u32
+        } else {
+            0
+        },
+        MiscFlags: 0,
+    };
+    let mut t = None;
+    unsafe { dev.CreateTexture2D(&desc, None, Some(&mut t)).unwrap() };
+    t.unwrap()
+}
+
+/// The pixel (x, y) of `tex` as BGRA.
+fn pixel(
+    dev: &ID3D11Device,
+    ctx: &ID3D11DeviceContext,
+    tex: &ID3D11Texture2D,
+    (w, h): (u32, u32),
+    (x, y): (u32, u32),
+) -> [u8; 4] {
+    let read = texture(dev, w, h, true);
+    let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+    unsafe {
+        ctx.CopyResource(&read, tex);
+        ctx.Map(&read, 0, D3D11_MAP_READ, 0, Some(&mut m)).unwrap();
+        let p = (m.pData as *const u8).add((y * m.RowPitch + x * 4) as usize);
+        let out = std::slice::from_raw_parts(p, 4).try_into().unwrap();
+        ctx.Unmap(&read, 0);
+        out
+    }
+}
+
+#[test]
+fn a_smaller_picture_covers_the_slot_the_right_way_up() {
+    let (dev, ctx) = device();
+    let slots = [texture(&dev, 64, 32, false), texture(&dev, 64, 32, false)];
+    let mut s = Scaler::new(&dev, &slots).unwrap();
+    assert!(s.input().is_none());
+    assert!(s.fit(&dev, Some((16, 16))));
+
+    // Red, with a blue top left quarter.
+    let data: Vec<u8> = (0..16 * 16)
+        .flat_map(|i| {
+            let (x, y) = (i % 16, i / 16);
+            if x < 8 && y < 8 {
+                BLUE
+            } else {
+                RED
+            }
+        })
+        .collect();
+    unsafe {
+        ctx.UpdateSubresource(s.input().unwrap(), 0, None, data.as_ptr() as _, 16 * 4, 0);
+    }
+    s.draw(&ctx, 1);
+    let at = |x, y| pixel(&dev, &ctx, &slots[1], (64, 32), (x, y));
+    assert_eq!(at(0, 0), BLUE);
+    assert_eq!(at(24, 10), BLUE);
+    assert_eq!(at(63, 0), RED);
+    assert_eq!(at(0, 31), RED);
+    assert_eq!(at(63, 31), RED);
+    // Only the asked slot is drawn.
+    assert_ne!(pixel(&dev, &ctx, &slots[0], (64, 32), (0, 0)), BLUE);
+}
+
+#[test]
+fn a_picture_of_the_outputs_size_needs_no_pass() {
+    let (dev, _ctx) = device();
+    let slots = [texture(&dev, 64, 32, false)];
+    let mut s = Scaler::new(&dev, &slots).unwrap();
+    assert!(!s.fit(&dev, Some((64, 32))));
+    assert!(s.input().is_none());
+    assert!(s.fit(&dev, Some((64, 16))));
+    assert!(s.input().is_some());
+    // The sender is gone, or grew to the output's size.
+    assert!(!s.fit(&dev, None));
+    assert!(s.input().is_none());
+}

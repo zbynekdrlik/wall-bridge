@@ -122,6 +122,8 @@ fn status_json_shape() {
             present: 4,
         }],
         slow_shows_total: 3,
+        preset: Default::default(),
+        outputs: vec![],
     };
     let v: serde_json::Value = serde_json::to_value(&st).unwrap();
     // JSON object key order carries no meaning: compare the key set.
@@ -131,7 +133,9 @@ fn status_json_shape() {
         keys,
         vec![
             "display",
+            "outputs",
             "pacing",
+            "preset",
             "reasons",
             "sender",
             "slow_shows",

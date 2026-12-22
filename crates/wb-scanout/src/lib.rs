@@ -4,6 +4,7 @@
 #![cfg(windows)]
 
 use wb_core::preset::{pick_mode, Mode};
+use wb_core::preset_edit::rate_text;
 use windows::core::{Interface, HSTRING};
 use windows::Devices::Display::Core::*;
 use windows::Devices::Display::DisplayMonitorUsageKind;
@@ -176,7 +177,12 @@ fn exact_mode(path: &DisplayPath, want: Mode) -> windows::core::Result<(DisplayM
     let mut modes = plain_modes(path, DisplayModeQueryOptions::None)?;
     let offered: Vec<Mode> = modes.iter().map(|(_, m)| *m).collect();
     let i = pick_mode(&offered, want).ok_or_else(|| {
-        windows::core::Error::new(E_FAIL, format!("the display does not offer {want:?}"))
+        // Shown on the page as the reason a preset did not come up.
+        let rate = rate_text(want.hz_milli);
+        windows::core::Error::new(
+            E_FAIL,
+            format!("displej neponúka {} × {}, {rate}", want.width, want.height),
+        )
     })?;
     let (info, m) = modes.swap_remove(i);
     Ok((info, m.hz_milli))

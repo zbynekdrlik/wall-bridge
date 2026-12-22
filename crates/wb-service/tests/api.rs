@@ -145,6 +145,8 @@ fn status() -> Status {
         warnings: vec![],
         slow_shows: vec![],
         slow_shows_total: 0,
+        preset: Default::default(),
+        outputs: vec![],
     }
 }
 
@@ -594,4 +596,68 @@ async fn the_inventory_lists_what_is_there() {
     let read = res.into_body().collect().await.unwrap().to_bytes();
     let v: Inventory = serde_json::from_slice(&read).unwrap();
     assert_eq!(v.senders[0].name, "Arena - 4K");
+}
+
+/// With an engine an activation is answered when the engine has decided, and only the engine
+/// makes the preset the active one on disk (#40).
+#[tokio::test]
+async fn an_activation_waits_for_the_engine_and_tells_why_it_was_refused() {
+    let dir = std::env::temp_dir().join(format!("wb-api-switch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Arc::new(PresetStore::open(
+        dir.join("presets.json"),
+        &Config::default(),
+    ));
+    let mut list = store.get().presets;
+    list.push(list[0].clone());
+    list[1].name = "Akcia".into();
+    store.save(list).unwrap();
+    let requests = store.connect_engine();
+    let post = |name: &str| {
+        let store = store.clone();
+        let body = serde_json::json!({ "name": name }).to_string();
+        tokio::spawn(async move {
+            send(&store, Request::post("/api/presets/activate"), true, body).await
+        })
+    };
+    let next = || async {
+        loop {
+            match requests.try_recv() {
+                Ok(r) => return r,
+                Err(_) => tokio::task::yield_now().await,
+            }
+        }
+    };
+
+    let answer = post("Akcia");
+    let r = next().await;
+    assert_eq!(r.preset.name, "Akcia");
+    assert!(!answer.is_finished());
+    r.reply
+        .send(Err("Displej LED1 nie je pripojený.".into()))
+        .unwrap();
+    let (code, text) = answer.await.unwrap();
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert_eq!(text, "Displej LED1 nie je pripojený.");
+    assert_eq!(store.get().active, "SNV");
+
+    let answer = post("Akcia");
+    let r = next().await;
+    store.activate(&r.preset.name).unwrap();
+    r.reply.send(Ok(())).unwrap();
+    let (code, text) = answer.await.unwrap();
+    assert_eq!(code, StatusCode::OK);
+    assert!(text.contains(r#""active":"Akcia""#), "{text}");
+
+    // An unknown name never reaches the engine; one that stops answers too.
+    assert_eq!(post("Nie").await.unwrap().0, StatusCode::NOT_FOUND);
+    let answer = post("SNV");
+    drop(next().await);
+    assert_eq!(answer.await.unwrap().0, StatusCode::CONFLICT);
+    assert!(requests.try_recv().is_err());
+    drop(requests);
+    assert_eq!(post("SNV").await.unwrap().0, StatusCode::CONFLICT);
+    assert_eq!(store.get().active, "Akcia");
+    let _ = std::fs::remove_dir_all(&dir);
 }
