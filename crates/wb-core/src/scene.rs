@@ -3,7 +3,7 @@
 //! A scene is a set of connected clips, at most one per layer. [`Tracker`] learns it one small
 //! read at a time, because reading the whole composition stops Arena's output for seconds.
 //! [`judge`] and [`decide`] say what a new Arena process means: only after a crash, and only
-//! while nobody has connected a clip yet, the remembered scene is connected again. Every doubt
+//! while nobody has connected another clip yet, the remembered scene is connected again. Every doubt
 //! ends in [`Why`], which connects nothing.
 
 use serde::{Deserialize, Serialize};
@@ -24,12 +24,11 @@ pub const RELAUNCH_WITHIN_MS: u64 = 10 * 60_000;
 pub const MAX_LAYERS: u32 = 200;
 
 /// Lines Arena writes to its log only while it quits (SNV, 22.12.2026; the typo is Arena's).
-pub const QUIT_LINES: [&str; 4] = [
-    "Save Extensions Manager settings",
-    "Save Mixers Manager settings",
-    "Clean up UI",
-    "Clean up Compositon",
-];
+/// Its "Save ... settings" lines are no sign of a quit: every save of the composition writes them.
+pub const QUIT_LINES: [&str; 3] = ["Clean up renderer", "Clean up UI", "Clean up Compositon"];
+
+/// Arena appends to one log over several runs. A quit line before this one is an earlier run's.
+const STARTED_LINE: &str = "Application successfully initialized";
 
 /// One run of Arena. The start time tells two processes with the same pid apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +202,17 @@ pub struct LogTail {
     pub modified_ms: u64,
 }
 
+impl LogTail {
+    /// The run that wrote the end of this log was quitting.
+    fn quitting(&self) -> bool {
+        let run = self
+            .text
+            .rsplit_once(STARTED_LINE)
+            .map_or(self.text.as_str(), |(_, run)| run);
+        QUIT_LINES.iter().any(|q| run.contains(q))
+    }
+}
+
 /// A crash in the archive that was not there before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Crash {
@@ -253,7 +263,7 @@ impl fmt::Display for Why {
             Why::NotSettled => "the scene was changing shortly before the crash",
             Why::NothingPlayed => "no clip was connected before the crash",
             Why::NotLoaded => "the remembered clips did not all show up in time",
-            Why::ClipConnected => "a clip is already connected",
+            Why::ClipConnected => "another clip is already connected",
         })
     }
 }
@@ -285,10 +295,7 @@ pub fn judge(m: &Memory, now: ArenaId, ev: &Evidence) -> Result<(), Why> {
     if logs.is_empty() {
         return Err(Why::NoLog);
     }
-    if logs
-        .iter()
-        .any(|l| QUIT_LINES.iter().any(|q| l.text.contains(q)))
-    {
+    if logs.iter().any(|l| l.quitting()) {
         return Err(Why::QuitCrash);
     }
     let ended_ms = [m.gone_ms, crash.map(|c| c.at_ms)]
@@ -345,6 +352,7 @@ pub fn decide(
     for layer in 1..=m.scene.layers {
         match api.active(layer) {
             LayerRead::Empty => {}
+            LayerRead::Connected(c) if m.scene.clips.get(&layer) == Some(&c) => {}
             LayerRead::Connected(_) => return Decision::Nothing(Why::ClipConnected),
             LayerRead::Failed => return Decision::Wait,
         }
@@ -361,11 +369,13 @@ pub struct Reconnected {
     pub stopped_at: Option<u32>,
 }
 
-/// Connects the scene, once. Each layer is read again right before its clip.
+/// Connects the scene, once. Each layer is read again right before its clip; one that already
+/// plays it is left as it is.
 pub fn reconnect(scene: &Scene, api: &mut impl ArenaApi) -> Reconnected {
     let mut out = Reconnected::default();
     for (&layer, &clip) in &scene.clips {
         match api.active(layer) {
+            LayerRead::Connected(c) if c == clip => {}
             LayerRead::Connected(_) => {
                 out.stopped_at = Some(layer);
                 break;

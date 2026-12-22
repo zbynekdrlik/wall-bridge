@@ -105,10 +105,16 @@ fn log(text: &str) -> Option<LogTail> {
 }
 
 const SHOW_LOG: &str = "[2026-12-19T05:14:11.100+01:00]   INFO: NDI source found";
-const QUIT_LOG: &str = "[2026-12-22T11:53:25.482+01:00]   INFO: Save Extensions Manager settings
-[2026-12-22T11:53:25.483+01:00]   INFO: Save Mixers Manager settings
-[2026-12-22T11:53:25.500+01:00]   INFO: Clean up UI
-[2026-12-22T11:53:26.288+01:00]   INFO: Clean up Compositon";
+const QUIT_LOG: &str = "[2026-12-22T12:31:44.453+01:00]   INFO: Clean up renderer
+[2026-12-22T12:31:44.470+01:00]   INFO: Clean up UI
+[2026-12-22T12:31:45.125+01:00]   INFO: Clean up Compositon";
+/// Every save of the composition writes these too (SNV, 22.12.2026 13:54).
+const SAVE_LOG: &str = "[2026-12-22T13:54:28.561+01:00]   INFO: Composition writing is done
+[2026-12-22T13:54:28.823+01:00]   INFO: Save Extensions Manager settings
+[2026-12-22T13:54:28.824+01:00]   INFO: Save Mixers Manager settings
+[2026-12-22T13:54:28.842+01:00]   INFO: Save MIDI preferences";
+const START_LOG: &str =
+    "[2026-12-22T12:33:51.300+01:00]   INFO: Application successfully initialized";
 
 fn crash(text: &str) -> Evidence {
     Evidence {
@@ -330,6 +336,20 @@ fn a_crash_on_the_way_out_of_save_and_quit_is_a_normal_quit() {
     }
 }
 
+/// The trial of 22.12.2026: the composition was saved 3 minutes before the crash, and the log
+/// still held the quit of the Arena before.
+#[test]
+fn a_save_or_an_earlier_quit_in_the_log_is_not_a_quit() {
+    for text in [
+        SAVE_LOG.to_string(),
+        format!("{QUIT_LOG}\n{START_LOG}\n{SAVE_LOG}"),
+    ] {
+        assert_eq!(judge(&memory(), NEW, &crash(&text)), Ok(()), "{text}");
+    }
+    let text = format!("{QUIT_LOG}\n{START_LOG}\n{SAVE_LOG}\n{QUIT_LOG}");
+    assert_eq!(judge(&memory(), NEW, &crash(&text)), Err(Why::QuitCrash));
+}
+
 #[test]
 fn a_hang_that_songplayer_ended_counts_as_a_crash() {
     let ends = |guard_ends, text| Evidence {
@@ -459,6 +479,26 @@ fn a_person_who_was_faster_wins_on_any_layer() {
     let mut api = relaunched();
     api.broken = [2].into();
     assert_eq!(decide(&m, NEW, OK_AGE, &ev, &mut api), Decision::Wait);
+}
+
+/// 22.12.2026: 30 s after the relaunch 7 layers already played what they had played before.
+#[test]
+fn a_layer_that_already_plays_its_clip_does_not_stop_the_rest() {
+    let m = memory();
+    let mut api = relaunched();
+    api.active.insert(3, 33);
+    assert_eq!(
+        decide(&m, NEW, OK_AGE, &crash(SHOW_LOG), &mut api),
+        Decision::Reconnect
+    );
+    assert_eq!(
+        reconnect(&m.scene, &mut api),
+        Reconnected {
+            connected: vec![1, 5],
+            ..Default::default()
+        }
+    );
+    assert_eq!(api.connects, [11, 55]);
 }
 
 #[test]
