@@ -150,12 +150,13 @@ fn a_dump_still_being_written_is_copied_again_until_complete() {
 #[test]
 fn only_the_newest_crash_copies_stay() {
     let s = Scratch::new("prune");
-    for (guid, at) in [("OLD", 2_000), ("MID", 3_000), ("NEW", 4_000)] {
-        let dir = s.session(guid);
-        write(&dir.join("crash.dmp"), b"dump", at);
-    }
+    let crash = |guid: &str, at| write(&s.session(guid).join("crash.dmp"), b"dump", at);
+    crash("OLD", 2_000);
+    crash("MID", 3_000);
+    assert_eq!(pass(&s.paths, 2).new_crashes.len(), 2);
+    crash("NEW", 4_000);
     let p = pass(&s.paths, 2);
-    assert_eq!(p.new_crashes.len(), 3);
+    assert_eq!(p.new_crashes, ["Arena-7.28.1.26535/NEW"]);
     assert_eq!(p.pruned, ["Arena-7.28.1.26535/OLD"]);
     assert!(!s.kept("OLD").exists());
     assert!(s.kept("MID").exists() && s.kept("NEW").exists());
