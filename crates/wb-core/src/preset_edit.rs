@@ -126,7 +126,8 @@ pub enum Side {
     Height,
 }
 
-fn same_display(a: &str, b: &str) -> bool {
+/// Whether two monitor ids, one maybe only a part, mean the same display.
+pub(crate) fn same_display(a: &str, b: &str) -> bool {
     a.contains(b) || b.contains(a)
 }
 

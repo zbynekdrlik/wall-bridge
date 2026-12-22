@@ -4,6 +4,7 @@ pub mod crash_keep;
 pub mod dashboard;
 pub mod health;
 pub mod miss_diag;
+pub mod numbers;
 pub mod pacing;
 pub mod plan;
 pub mod preset;
