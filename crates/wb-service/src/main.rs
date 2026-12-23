@@ -166,7 +166,7 @@ fn main() {
             inventory
         }
         Err(e) => {
-            error!(err = %e, "the card's sockets cannot be read");
+            error!(err = %e, "the card's sockets cannot be read, not tried again before the next start");
             Arc::new(inventory)
         }
     };

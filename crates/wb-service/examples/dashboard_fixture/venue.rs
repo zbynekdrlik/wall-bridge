@@ -98,6 +98,7 @@ fn display(id: u32, key: &str, name: &str, modes: [(u32, u32, u32); 2]) -> Displ
     });
     Display {
         id,
+        answered: true,
         edid: Some(Edid {
             key: key.into(),
             name: Some(name.into()),
@@ -154,6 +155,9 @@ fn lit(o: &OutputPlan, size: (u32, u32), sender: (&str, u32, u32)) -> OutputStat
             height: sender.2,
             last_picture_age_ms: Some(20),
         }),
-        pacing: PacingWindow::default(),
+        pacing: PacingWindow {
+            vblanks: 600,
+            ..Default::default()
+        },
     }
 }

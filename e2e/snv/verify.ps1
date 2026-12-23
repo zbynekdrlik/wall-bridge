@@ -122,6 +122,15 @@ if ($gps -and ($gps.StartType -ne 'Disabled' -or $gps.Status -ne 'Stopped')) {
 }
 Step 'GraphicsPerfSvc off'
 
+# 4f. The driver names the card's sockets (#47); the call for the names is undocumented.
+$sockets = Invoke-RestMethod 'http://127.0.0.1:8930/api/sockets' -TimeoutSec 5
+if (-not $sockets.answers) { throw '/api/sockets: the card does not answer' }
+$connected = @($sockets.cards | Where-Object { $_.socket -and $_.display })
+if ($sockets.sockets -ne 4 -or $connected.Count -lt 1) {
+    throw "/api/sockets: expected 4 named sockets with a display: $($sockets | ConvertTo-Json -Depth 6 -Compress)"
+}
+Step "sockets: $($connected.Count) of $($sockets.sockets) with a display"
+
 # 5. The tray runs from this version's folder and its icon is promoted to the taskbar.
 $trayExe = Join-Path $app 'wall-bridge-tray.exe'
 $tray = @(Get-Process wall-bridge-tray -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $trayExe })

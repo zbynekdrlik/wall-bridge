@@ -9,7 +9,7 @@ use crate::edid::Edid;
 use crate::plan::{OutputPlan, Plan};
 use crate::preset::{Crop, Mode};
 use crate::preset_edit::{rate_text, same_display, DisplayInfo, SeenDisplay};
-use crate::status::OutputStatus;
+use crate::status::{same_make, OutputStatus};
 use serde::{Deserialize, Serialize};
 
 /// A display id of the driver. A DisplayPort socket has two, one for each kind of signal.
@@ -20,10 +20,13 @@ pub struct OutputId {
     pub connector: Option<(u32, u32)>,
 }
 
-/// A display that the card sees.
+/// A display that the card sees, or an id that gave no usable answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Display {
     pub id: u32,
+    /// `false` = the driver answered this id with an error, so nobody knows whether a display
+    /// is there.
+    pub answered: bool,
     /// `None` = it answers, but not with a valid EDID.
     pub edid: Option<Edid>,
     /// What it is driven with now; `None` = not read.
@@ -70,12 +73,17 @@ fn sockets(ids: &[OutputId]) -> Vec<Socket> {
     out
 }
 
+/// So many reads in a row that differ from the one before are no bouncing plug.
+const RESTLESS: u32 = 4;
+
 /// Follows what hangs on the card.
 pub struct SocketWatch {
     sockets: Vec<Socket>,
     /// The ids of the joined wall's panels, left to right (`[topology].ids`).
     panels: Vec<u32>,
     last: Option<Read>,
+    /// Reads in a row that were not told because they differed.
+    differing: u32,
     told: Option<Read>,
     /// Where each display was last seen since the start, the newest last.
     seen: Vec<(u32, Edid)>,
@@ -87,17 +95,20 @@ impl SocketWatch {
             sockets: sockets(ids),
             panels,
             last: None,
+            differing: 0,
             told: None,
             seen: vec![],
         }
     }
 
     /// Takes a read of the card; `true` = the overview changed. The first one counts at once.
-    /// After it two must agree, because a plug event comes and goes a few times.
+    /// After it two must agree, because a plug event comes and goes a few times; when reads keep
+    /// differing the newest one counts, so nothing old stays for good.
     pub fn look(&mut self, read: Read) -> bool {
         let steady = self.told.is_none() || self.last.as_ref() == Some(&read);
         self.last = Some(read);
-        if !steady || self.told == self.last {
+        self.differing = if steady { 0 } else { self.differing + 1 };
+        if !self.differing.is_multiple_of(RESTLESS) || self.told == self.last {
             return false;
         }
         self.told = self.last.clone();
@@ -144,11 +155,18 @@ impl SocketWatch {
             panels: &self.panels,
             displays,
         };
+        let all_named = self.sockets.iter().all(|s| s.name.is_some());
         let mut cards: Vec<Card> = vec![];
         for s in &self.sockets {
-            let here: Vec<_> = displays.iter().filter(|d| s.ids.contains(&d.id)).collect();
+            let (here, silent): (Vec<_>, Vec<_>) = displays
+                .iter()
+                .filter(|d| s.ids.contains(&d.id))
+                .partition(|d| d.answered);
             if here.is_empty() && s.name.is_some() {
-                cards.push(Card::empty(s.name));
+                cards.push(Card {
+                    unknown: !silent.is_empty(),
+                    ..Card::empty(s.name)
+                });
             }
             cards.extend(here.into_iter().map(|d| Card {
                 display: Some(run.shown(d)),
@@ -168,6 +186,7 @@ impl SocketWatch {
         }
         Overview {
             answers: true,
+            sockets: all_named.then_some(self.sockets.len()),
             cards,
         }
     }
@@ -181,12 +200,17 @@ impl SocketWatch {
             role,
         };
         if run.plan.surround {
+            // What else hung on the socket is no panel: those are of the joined wall's make.
+            let wall = run.plan.outputs.first().map_or("", |o| &o.monitor);
             let gone = |id: &u32| !run.displays.iter().any(|d| d.id == *id);
             let panels = self.panels.iter().enumerate();
             return panels
                 .filter(|(_, id)| gone(id))
                 .map(|(i, id)| {
-                    let last = self.seen.iter().rfind(|(at, _)| at == id);
+                    let last = self
+                        .seen
+                        .iter()
+                        .rfind(|(at, e)| at == id && same_make(&e.key, wall));
                     let name = last.and_then(|(_, e)| e.name.clone());
                     (self.socket_of(*id), missing(Role::Joined(i + 1), name))
                 })
@@ -320,6 +344,10 @@ impl Run<'_> {
         };
         let sender = source.sender.clone();
         let live = s.sender.as_ref().filter(|x| x.connected);
+        // The sender is reported with the first window; before it nothing is known.
+        if s.pacing.vblanks == 0 {
+            return None;
+        }
         let part = live.and_then(|x| {
             // Unscaled, the output shows as many pixels of the picture as it has.
             let area = match o.scale {
@@ -418,7 +446,7 @@ pub struct Shown {
     /// Its preferred size at the highest rate it lists for it.
     pub best: Option<Mode>,
     pub role: Option<Role>,
-    /// `None` = nothing from the engine, or its role is not known.
+    /// `None` = nothing from the engine, or not known (yet).
     pub picture: Option<Picture>,
 }
 
@@ -490,6 +518,8 @@ pub struct Card {
     pub socket: Option<Connector>,
     pub display: Option<Shown>,
     pub missing: Option<Missing>,
+    /// The driver did not say whether a display is there.
+    pub unknown: bool,
 }
 
 impl Card {
@@ -498,6 +528,7 @@ impl Card {
             socket,
             display: None,
             missing: None,
+            unknown: false,
         }
     }
 
@@ -510,6 +541,7 @@ impl Card {
         match (&self.missing, &self.display) {
             (Some(_), _) => ("failed", "chýba displej"),
             (None, Some(_)) => ("ok", "pripojený"),
+            (None, None) if self.unknown => ("degraded", UNKNOWN),
             (None, None) => ("free", "voľný"),
         }
     }
@@ -531,6 +563,8 @@ impl Card {
 pub struct Overview {
     /// The card was read; without that there are no cards.
     pub answers: bool,
+    /// How many sockets the card has; `None` = not known, because not every one has a name.
+    pub sockets: Option<usize>,
     pub cards: Vec<Card>,
 }
 
@@ -541,17 +575,14 @@ impl Overview {
             let text = "Karta NVIDIA neodpovedá, zásuvky sa nedajú zistiť.";
             return ("failed", text.into());
         }
-        let connected = self.cards.iter().filter(|c| c.display.is_some());
-        let mut text = format!("Pripojené {}", connected.clone().count());
-        // Of how many is known only when every display has its socket.
-        if connected.clone().all(|c| c.socket.is_some()) {
-            let mut all: Vec<_> = self.cards.iter().filter_map(|c| c.socket).collect();
-            all.dedup();
-            let of = match all.len() {
+        let connected = self.cards.iter().filter(|c| c.display.is_some()).count();
+        let mut text = format!("Pripojené {connected}");
+        if let Some(all) = self.sockets {
+            let of = match all {
                 4 | 6 | 7 => "zo",
                 _ => "z",
             };
-            text.push_str(&format!(" {of} {}", all.len()));
+            text.push_str(&format!(" {of} {all}"));
         }
         let missing = self.cards.iter().filter(|c| c.missing.is_some()).count();
         let words = match missing {

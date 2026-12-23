@@ -21,12 +21,12 @@ use wb_service::numbers::Numbers;
 use wb_service::presets::PresetStore;
 
 /// An empty window log, as at engine start.
-fn windows() -> SharedWindows {
+pub(crate) fn windows() -> SharedWindows {
     Arc::new(RwLock::new(WindowLog::new(WINDOW_LOG_LEN)))
 }
 
 /// A preset store on a file of its own that does not exist yet.
-fn presets() -> Arc<PresetStore> {
+pub(crate) fn presets() -> Arc<PresetStore> {
     static N: AtomicU32 = AtomicU32::new(0);
     let n = N.fetch_add(1, Ordering::SeqCst);
     let path = std::env::temp_dir().join(format!("wb-api-{}-{n}.json", std::process::id()));
@@ -119,7 +119,7 @@ async fn api_windows_rejects_a_since_that_is_not_a_number() {
     assert_eq!(code, StatusCode::BAD_REQUEST);
 }
 
-fn status() -> Status {
+pub(crate) fn status() -> Status {
     Status {
         version: env!("CARGO_PKG_VERSION").into(),
         state: State::Ok,
@@ -468,7 +468,7 @@ async fn ws_answers_a_client_close() {
     assert_eq!(answered, Ok(true), "no Close from the server within 3 s");
 }
 
-fn led(monitor: &str) -> SeenDisplay {
+pub(crate) fn led(monitor: &str) -> SeenDisplay {
     use wb_core::connector::{Connector, ConnectorKind};
     SeenDisplay {
         monitor: monitor.into(),
@@ -1008,86 +1008,4 @@ async fn the_live_picture_is_asked_for_only_with_the_edit_header() {
         assert_eq!(app.oneshot(req).await.unwrap().status(), code);
         assert_eq!(board.live_asked(), asked);
     }
-}
-
-/// The overview of the card's sockets (#47), on what the driver answered on SNV.
-#[tokio::test]
-async fn api_sockets_tells_what_hangs_on_the_card() {
-    use wb_core::edid::Edid;
-    use wb_core::sockets::{Display, OutputId, Overview};
-    let ids = [(0x8006_1083, 0x61, 3), (0x8006_1086, 0x46, 0)].map(|(id, kind, at)| OutputId {
-        id,
-        connector: Some((kind, at)),
-    });
-    let source = Arc::new(
-        InventorySource::new(
-            Config::default(),
-            |_| Some(vec![led("GSM7794575846_01_07EA_8A")]),
-            Vec::new,
-        )
-        .with_sockets(&ids),
-    );
-    let mut st = status();
-    st.begin(&wb_core::plan::config_wall(&Config::default()), false);
-    let app = router(
-        Arc::new(RwLock::new(st)),
-        windows(),
-        Arc::default(),
-        presets(),
-        source.clone(),
-        Default::default(),
-        Arc::new(AtomicBool::new(false)),
-    );
-    let ask = |path: &'static str| {
-        let app = app.clone();
-        async move {
-            let req = Request::get(path).body(Body::empty()).unwrap();
-            let res = app.oneshot(req).await.unwrap();
-            assert_eq!(res.status(), StatusCode::OK);
-            assert_eq!(res.headers()["cache-control"], "no-store");
-            res.into_body().collect().await.unwrap().to_bytes()
-        }
-    };
-    let get = || async { serde_json::from_slice::<Overview>(&ask("/api/sockets").await).unwrap() };
-    let socket = || async {
-        let inv: Inventory = serde_json::from_slice(&ask("/api/inventory").await).unwrap();
-        inv.displays[0].connector.unwrap().label()
-    };
-    // Nothing read yet.
-    assert_eq!(get().await, Overview::default());
-    assert_eq!(socket().await, "HDMI 1");
-
-    let panel = Display {
-        id: 0x8006_1086,
-        edid: Some(Edid {
-            key: "GSM7794575846_01_07EA_".into(),
-            name: Some("LG ULTRAWIDE".into()),
-            best: None,
-        }),
-        now: None,
-    };
-    source.look_at_sockets(Ok(vec![panel]));
-    let o = get().await;
-    assert_eq!(o.cards.len(), 3);
-    let line = |i: usize| (o.cards[i].title(), o.cards[i].state().1);
-    assert_eq!(line(0), ("HDMI 1".into(), "chýba displej"));
-    assert_eq!(line(1), ("DisplayPort 1".into(), "pripojený"));
-    assert_eq!(line(2), ("Neznáma zásuvka".into(), "chýba displej"));
-    let rows = o.cards[1].display.as_ref().unwrap().rows().map(|r| r.1);
-    assert_eq!(
-        rows,
-        [
-            "neznáme",
-            "neznáme",
-            "spojená stena, 1. zľava",
-            "žiadny, výstup nebeží"
-        ]
-    );
-    // The preset page calls its socket the same.
-    assert_eq!(socket().await, "DisplayPort 1");
-
-    for _ in 0..2 {
-        source.look_at_sockets(Err("GetEDID = -1".into()));
-    }
-    assert_eq!(get().await, Overview::default());
 }

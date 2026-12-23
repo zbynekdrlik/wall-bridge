@@ -50,11 +50,12 @@ fn display(d: &Shown) -> impl IntoView {
 
 fn card(c: &Card) -> impl IntoView {
     let (class, state) = c.state();
-    let free = c.display.is_none() && c.missing.is_none();
+    let free = c.display.is_none() && c.missing.is_none() && !c.unknown;
     view! {
         <div class="card socket" class:miss=c.missing.is_some() class:empty=free>
             <div class="top"><strong>{c.title()}</strong><span class=class>{state}</span></div>
             {free.then(|| view! { <p class="what free">"Nič nie je zapojené."</p> })}
+            {c.unknown.then(|| view! { <p class="what">"Karta nepovedala, či je tu displej."</p> })}
             {c.missing_text().map(|t| view! {
                 <p class="what">{t}</p>
                 <p class="hint">"Skontroluj kábel a či je displej zapnutý."</p>

@@ -2,6 +2,7 @@
 use crate::edid::{bytes, lg, LG};
 use wb_core::connector::{Connector, ConnectorKind};
 use wb_core::edid::Edid;
+use wb_core::pacing::PacingWindow;
 use wb_core::plan::{config_wall, OutputPlan, Plan};
 use wb_core::preset::{Crop, Mode, Source};
 use wb_core::preset_edit::{DisplayInfo, SeenDisplay};
@@ -50,6 +51,7 @@ fn mode(width: u32, height: u32, hz_milli: u32) -> Option<Mode> {
 fn display(id: u32, edid: &[u8]) -> Display {
     Display {
         id,
+        answered: true,
         edid: Edid::parse(edid),
         now: mode(2560, 1080, WALL_RATE),
     }
@@ -112,7 +114,10 @@ fn output(
             height,
             last_picture_age_ms: None,
         }),
-        pacing: Default::default(),
+        pacing: PacingWindow {
+            vblanks: 600,
+            ..Default::default()
+        },
         frozen_since_ms: None,
     }
 }
@@ -537,6 +542,7 @@ fn what_was_not_read_is_unknown() {
     let mut w = watch();
     let blind = Display {
         id: PANELS[0],
+        answered: true,
         edid: None,
         now: None,
     };
@@ -702,4 +708,92 @@ fn the_page_reads_the_overview_back() {
     assert_eq!(json["cards"][1]["display"]["role"]["joined"], 1);
     assert_eq!(json["cards"][3]["display"], serde_json::Value::Null);
     assert_eq!(serde_json::from_value::<Overview>(json).unwrap(), o);
+}
+
+#[test]
+fn another_display_never_gives_a_missing_panel_its_name() {
+    let mut w = watch();
+    let text = |w: &SocketWatch| joined(w).cards[2].missing_text().unwrap();
+    // An LED processor hung on the panel's socket for an event.
+    w.look(Ok(vec![led(PANELS[1], 1, 1)]));
+    for _ in 0..2 {
+        w.look(Ok(vec![]));
+    }
+    let unnamed = "V presete SNV tu má byť displej (spojená stena, 2. zľava).";
+    assert_eq!(text(&w), unnamed);
+    // The panel itself was there before it.
+    for read in [panels(), vec![led(PANELS[1], 1, 1)], vec![]] {
+        w.look(Ok(read.clone()));
+        w.look(Ok(read));
+    }
+    assert!(text(&w).contains("LG ULTRAWIDE"));
+}
+
+#[test]
+fn a_picture_is_unknown_before_the_first_window() {
+    let (w, plan, mut outputs) = four();
+    for o in &mut outputs {
+        o.pacing.vblanks = 0;
+    }
+    let o = w.overview(&plan, &outputs, &[]);
+    assert_eq!(shown(&o, 1).picture, None);
+    assert_eq!(shown(&o, 1).rows()[3].1, "neznáme");
+    // A black output is black at once.
+    assert_eq!(shown(&o, 0).picture, Some(Picture::Black));
+}
+
+#[test]
+fn one_id_that_does_not_answer_hides_only_its_own_socket() {
+    let silent = |id| Display {
+        id,
+        answered: false,
+        edid: None,
+        now: None,
+    };
+    let mut w = watch();
+    let mut d = panels();
+    d[1] = silent(PANELS[1]);
+    w.look(Ok(d));
+    let o = joined(&w);
+    assert_eq!(titles(&o), ALL);
+    assert_eq!(states(&o), ["pripojený", "pripojený", "neznáme", "voľný"]);
+    assert_eq!(o.cards[2].state().0, "degraded");
+    // Nobody knows that the panel is missing.
+    assert_eq!(o.summary(), ("ok", "Pripojené 2 zo 4".into()));
+    // The socket's other id has a display.
+    let mut w = watch();
+    w.look(Ok(vec![silent(0x8006_1080), panels().remove(1)]));
+    assert_eq!(joined(&w).cards[2].state().1, "pripojený");
+}
+
+#[test]
+fn reads_that_never_agree_do_not_keep_the_old_cards() {
+    let mut w = watch();
+    w.look(Ok(panels()));
+    let flicker = |i: u32| {
+        let mut d = panels();
+        d[0].now = mode(1920, 1080, 50_000 + i);
+        Ok(d)
+    };
+    let told: Vec<bool> = (0..9).map(|i| w.look(flicker(i))).collect();
+    let want = [false, false, false, true, false, false, false, true, false];
+    assert_eq!(told, want);
+    // Two that agree start the count again.
+    assert!(w.look(flicker(8)));
+    let told: Vec<bool> = (10..14).map(|i| w.look(flicker(i))).collect();
+    assert_eq!(told, [false, false, false, true]);
+}
+
+#[test]
+fn a_card_without_names_does_not_say_of_how_many() {
+    let mut w = SocketWatch::new(
+        &[OutputId {
+            id: 1,
+            connector: None,
+        }],
+        vec![],
+    );
+    w.look(Ok(vec![]));
+    let o = w.overview(&Plan::default(), &[], &[]);
+    assert_eq!(o.summary(), ("ok", "Pripojené 0".into()));
 }

@@ -105,6 +105,14 @@ pub struct PresetState {
     pub plan: Plan,
 }
 
+impl PresetState {
+    /// The same outputs run on under the name of another preset.
+    pub fn rename(&mut self, name: &str) {
+        self.running = name.into();
+        self.plan.name = name.into();
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
     pub version: String,

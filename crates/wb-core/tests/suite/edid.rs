@@ -214,6 +214,9 @@ fn a_timing_counts_its_whole_blanking() {
     let mut empty = [0; 18];
     empty[0] = 1;
     assert_eq!(best(empty), None);
+    for (w, h) in [(0, 1080), (1920, 0)] {
+        assert_eq!(best(detailed(100, w, h, 0x1a)), None);
+    }
 }
 
 #[test]

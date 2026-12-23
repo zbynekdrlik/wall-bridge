@@ -76,12 +76,10 @@ impl InventorySource {
     /// A read of the sockets.
     pub fn look_at_sockets(&self, read: Read) {
         let mut sockets = self.sockets.lock().expect("sockets lock poisoned");
-        let failed = read.as_ref().err().cloned();
-        let what = format!("{read:?}");
-        if sockets.look(read) {
-            match failed {
-                Some(err) => warn!(%err, "the card does not say what hangs on its sockets"),
-                None => info!(displays = %what, "displays on the card's sockets"),
+        if sockets.look(read.clone()) {
+            match read {
+                Err(err) => warn!(%err, "the card does not say what hangs on its sockets"),
+                Ok(displays) => info!(?displays, "displays on the card's sockets"),
             }
         }
     }

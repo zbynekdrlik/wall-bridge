@@ -100,15 +100,18 @@ fn detailed(d: &[u8; DETAILED]) -> Option<Timing> {
         )
     };
     let ((width, h_blank), (height, v_blank)) = (pair(2), pair(5));
+    if width == 0 || height == 0 {
+        return None;
+    }
     let total = u64::from(width + h_blank) * u64::from(height + v_blank);
-    if clock == 0 || total == 0 {
+    if clock == 0 {
         return None;
     }
     Some(Timing {
         mode: Mode {
             width,
             height,
-            hz_milli: (clock * 1000 / total) as u32,
+            hz_milli: u32::try_from(clock * 1000 / total).ok()?,
         },
         interlaced: d[17] & 0x80 != 0,
     })

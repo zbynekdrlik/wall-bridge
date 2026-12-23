@@ -312,17 +312,33 @@ mod nv {
             Ok(info.place())
         }
 
-        /// The displays that are there now.
+        /// The displays that are there now, and the ids that answered with an error. It fails
+        /// when all of them did.
         pub fn read(&self, ids: &[OutputId]) -> Read {
-            let mut out = vec![];
-            for i in ids {
-                if let Some(edid) = self.edid(i.id)? {
-                    out.push(Display {
-                        id: i.id,
+            let (mut out, mut errors) = (vec![], vec![]);
+            for &OutputId { id, .. } in ids {
+                match self.edid(id) {
+                    Ok(None) => {}
+                    Ok(Some(edid)) => out.push(Display {
+                        id,
+                        answered: true,
                         edid: Edid::parse(&edid),
-                        now: self.timing(i.id),
-                    });
+                        now: self.timing(id),
+                    }),
+                    Err(e) => {
+                        tracing::debug!(id, err = %e, "no answer about a socket");
+                        out.push(Display {
+                            id,
+                            answered: false,
+                            edid: None,
+                            now: None,
+                        });
+                        errors.push(e);
+                    }
                 }
+            }
+            if errors.len() == ids.len() {
+                return Err(errors.pop().unwrap_or("the card has no display ids".into()));
             }
             Ok(out)
         }
