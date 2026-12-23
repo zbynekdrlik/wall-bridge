@@ -16,7 +16,7 @@ use wb_core::preset_save::{moved, with_draft, Moved, ACTIVE_CHANGED};
 const COLORS: [&str; 6] = [
     "#0969da", "#bf3989", "#1a7f37", "#bc4c00", "#8250df", "#57606a",
 ];
-const EDIT_HEADER: &str = "X-WallBridge-Edit";
+pub(crate) const EDIT_HEADER: &str = "X-WallBridge-Edit";
 
 /// How long the page shows that something was done.
 const DONE_FOR: Duration = Duration::from_secs(4);
@@ -60,10 +60,10 @@ struct Page {
 }
 
 /// Why the engine did not do it.
-struct Refused {
+pub(crate) struct Refused {
     /// The page's list of presets is old.
     stale: bool,
-    text: String,
+    pub(crate) text: String,
 }
 
 impl From<gloo_net::Error> for Refused {
@@ -455,7 +455,7 @@ impl Page {
     }
 }
 
-async fn send(sent: Result<Request, gloo_net::Error>) -> Result<Response, Refused> {
+pub(crate) async fn send(sent: Result<Request, gloo_net::Error>) -> Result<Response, Refused> {
     accepted(sent?.send().await?).await
 }
 

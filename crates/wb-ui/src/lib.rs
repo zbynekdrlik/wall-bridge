@@ -4,12 +4,14 @@
 
 pub mod presets;
 
+use crate::presets::{send, EDIT_HEADER};
+use gloo_net::http::Request;
 use leptos::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 use wasm_bindgen::prelude::*;
-use wb_core::dashboard::{headline, preset_line, rows, StatusView};
+use wb_core::dashboard::{frozen_line, headline, preset_line, rows, StatusView};
 
 /// The version the page was built with (the same workspace version as the engine).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -40,6 +42,43 @@ pub fn parse(msg: &str) -> Option<StatusView> {
     serde_json::from_str(msg).ok()
 }
 
+/// "14:03:22" in the reader's time zone.
+fn local_time(unix_ms: u64) -> String {
+    let d = js_sys::Date::new(&JsValue::from_f64(unix_ms as f64));
+    let (h, m, s) = (d.get_hours(), d.get_minutes(), d.get_seconds());
+    format!("{h:02}:{m:02}:{s:02}")
+}
+
+/// Shown while an output holds the last picture after an Arena crash (#48), with the button that
+/// ends it.
+#[component]
+fn Frozen(status: ReadSignal<Option<StatusView>>) -> impl IntoView {
+    let failed = RwSignal::new(None::<String>);
+    let line = Memo::new(move |_| status.with(|s| frozen_line(s.as_ref()?, local_time)));
+    let show_live = move |_| {
+        failed.set(None);
+        leptos::task::spawn_local(async move {
+            let asked = Request::post("/api/outputs/live")
+                .header(EDIT_HEADER, "1")
+                .build();
+            if let Err(e) = send(asked).await {
+                failed.set(Some(format!("Živý obraz sa nezapol: {}", e.text)));
+            }
+        });
+    };
+    move || {
+        line.get().map(|text| {
+            view! {
+                <div id="frozen" class="row">
+                    <strong class="degraded">{text}</strong>
+                    <button id="show-live" on:click=show_live>"Ukázať živý obraz hneď"</button>
+                    {move || failed.get().map(|t| view! { <span role="status" class="warn">{t}</span> })}
+                </div>
+            }
+        })
+    }
+}
+
 /// The page for a given status (`None` = the service does not answer).
 #[component]
 pub fn Dashboard(status: ReadSignal<Option<StatusView>>) -> impl IntoView {
@@ -63,6 +102,7 @@ pub fn Dashboard(status: ReadSignal<Option<StatusView>>) -> impl IntoView {
             {why.map(|w| view! { <div id="not-running" class="warn">{w}</div> })}
         })}
         <div id="state" class=move || line().0>{move || line().1}</div>
+        <Frozen status=status/>
         <table id="rows">{table}</table>
     }
 }
