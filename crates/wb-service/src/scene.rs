@@ -4,17 +4,22 @@
 //! While Arena runs, each tick is one small REST read, so the scene is learned at ~2 requests
 //! a second. A new Arena process gets exactly one decision. It is on disk before the first
 //! clip is connected, so an engine that dies in between does not connect again.
+//!
+//! Each look also tells the outputs which Arena runs and how it started (#48).
 
 use crate::arena_api::{ArenaRest, Guard, SongPlayer};
 use crate::atomic::write_atomic;
 use crate::crash_keep::{kept_crashes, log_tail, unix_ms, ARENA_LOG_COPY};
+use crate::freeze::Board;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tracing::{error, info, warn};
 use wb_core::config::SceneCfg;
+use wb_core::freeze::{Start, Word};
 use wb_core::scene::{
     decide, reconnect, ArenaId, Crash, Decision, Event, Evidence, LogTail, Memory, Scene, Seen,
     Tracker,
@@ -57,10 +62,13 @@ pub struct Watch<P> {
     /// What fails right now. A failure is logged when it starts and when it ends, not on
     /// every tick.
     failing: BTreeSet<&'static str>,
+    board: Arc<Board>,
+    /// How the remembered Arena started, as far as this engine knows.
+    start: Start,
 }
 
 impl<P: FnMut() -> Result<Seen, String>> Watch<P> {
-    pub fn new(files: Files, cfg: &SceneCfg, process: P) -> Watch<P> {
+    pub fn new(files: Files, cfg: &SceneCfg, process: P, board: Arc<Board>) -> Watch<P> {
         let memory = match read_memory(&files.memory) {
             Ok(m) => m,
             Err(e) => {
@@ -74,6 +82,7 @@ impl<P: FnMut() -> Result<Seen, String>> Watch<P> {
             }
             None => info!("no remembered scene"),
         }
+        board.watching();
         Watch {
             tracker: Tracker::new(memory.as_ref().map(|m| m.scene.clone()).unwrap_or_default()),
             arena: ArenaRest::new(cfg.arena_port),
@@ -86,10 +95,12 @@ impl<P: FnMut() -> Result<Seen, String>> Watch<P> {
             guard_read_ms: None,
             expect: None,
             failing: BTreeSet::new(),
+            board,
+            start: Start::NoCrash,
         }
     }
 
-    /// One look; returns how long to wait before the next.
+    /// One look, which begins at `now_ms`; returns how long to wait before the next.
     pub fn tick(&mut self, now_ms: u64) -> Duration {
         let seen = (self.process)();
         let Some(seen) = self.checked("arena process", seen) else {
@@ -97,17 +108,24 @@ impl<P: FnMut() -> Result<Seen, String>> Watch<P> {
         };
         self.note_exit(&seen);
         match (seen.running, self.memory.as_ref().map(|m| m.arena)) {
-            (None, None) => PENDING_TICK,
+            (None, None) => {
+                self.say(now_ms, None, Start::Pending);
+                PENDING_TICK
+            }
             (None, Some(_)) => {
+                self.say(now_ms, None, Start::Pending);
                 self.gone(now_ms);
                 TICK
             }
             (Some(id), None) => {
                 info!(arena = ?id, "first Arena seen, learning its scene");
                 self.adopt(id);
+                self.say(now_ms, Some(id), self.start);
                 TICK
             }
             (Some(id), Some(known)) if id == known => {
+                // Before Arena is asked anything: a hung one answers late.
+                self.say(now_ms, Some(id), self.start);
                 self.running(id, now_ms);
                 TICK
             }
@@ -116,6 +134,14 @@ impl<P: FnMut() -> Result<Seen, String>> Watch<P> {
                 PENDING_TICK
             }
         }
+    }
+
+    fn say(&self, looked_ms: u64, arena: Option<ArenaId>, start: Start) {
+        self.board.say(Word {
+            looked_ms,
+            arena,
+            start,
+        });
     }
 
     fn running(&mut self, id: ArenaId, now_ms: u64) {
@@ -198,6 +224,16 @@ impl<P: FnMut() -> Result<Seen, String>> Watch<P> {
             info!(old = ?m.arena, new = ?now, clips = m.scene.clips.len(), settled = m.scene.settled, "arena started again, looking for a crash");
             self.save();
         }
+        // The Arena before this one quit: its exit code and its log both say so. The code alone
+        // is not enough, nobody knows it for a crash that the crash reporter handled. Neither
+        // says anything about an Arena in between that ended too.
+        let quit = self.log.as_ref().is_some_and(LogTail::quitting)
+            && self
+                .memory
+                .as_ref()
+                .is_some_and(|m| m.exit_code == Some(0) && m.relaunch == Some(now));
+        let told = if quit { Start::NoCrash } else { Start::Pending };
+        self.say(now_ms, Some(now), told);
         let guard = self.guard();
         let evidence = self.evidence(guard.as_ref());
         let Some(evidence) = self.checked("crash archive", evidence) else {
@@ -220,11 +256,16 @@ impl<P: FnMut() -> Result<Seen, String>> Watch<P> {
             age_ms,
             "arena start judged"
         );
+        let start = Start::of(decision);
+        if decision != Decision::Reconnect {
+            self.say(now_ms, Some(now), start);
+        }
         // From here on this Arena is the remembered one. Without that on disk an engine
         // restart would decide again, so nothing is connected.
         if !self.adopt(now) {
             return;
         }
+        self.start = start;
         match decision {
             Decision::Wait => {}
             Decision::Nothing(why) => info!(%why, "scene not connected"),
@@ -243,6 +284,7 @@ impl<P: FnMut() -> Result<Seen, String>> Watch<P> {
                     }
                 }
                 self.expect = Some(m.scene);
+                self.say(now_ms, Some(now), start);
             }
         }
     }
@@ -357,9 +399,14 @@ fn read_memory(path: &std::path::Path) -> Result<Option<Memory>, String> {
 }
 
 /// The helper thread.
-pub fn run(files: Files, cfg: &SceneCfg, process: impl FnMut() -> Result<Seen, String>) {
+pub fn run(
+    files: Files,
+    cfg: &SceneCfg,
+    process: impl FnMut() -> Result<Seen, String>,
+    board: Arc<Board>,
+) {
     info!(memory = %files.memory.display(), arena_port = cfg.arena_port, songplayer_port = cfg.songplayer_port, "scene reconnect watching");
-    let mut watch = Watch::new(files, cfg, process);
+    let mut watch = Watch::new(files, cfg, process, board);
     loop {
         let wait = watch.tick(unix_ms(SystemTime::now()));
         std::thread::sleep(wait);

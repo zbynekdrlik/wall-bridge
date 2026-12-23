@@ -14,7 +14,8 @@ use wb_core::preset_edit::{Inventory, SeenDisplay, SenderInfo};
 use wb_core::sender::SenderState;
 use wb_core::status::{DisplayState, OutputStatus, Status, TopologyState};
 use wb_core::window_log::{WindowLog, WindowRecord, WINDOW_LOG_LEN};
-use wb_service::api::{router, SharedWindows};
+use wb_service::api::{router, Asked, SharedWindows};
+use wb_service::freeze::Board;
 use wb_service::inventory::InventorySource;
 use wb_service::numbers::Numbers;
 use wb_service::presets::PresetStore;
@@ -61,7 +62,7 @@ async fn get_windows(path: &str) -> (StatusCode, String, String) {
         Arc::default(),
         presets(),
         inventory(),
-        Arc::default(),
+        Default::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -160,7 +161,7 @@ async fn get(path: &str) -> (StatusCode, String) {
         Arc::default(),
         presets(),
         inventory(),
-        Arc::default(),
+        Default::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -190,7 +191,7 @@ async fn get_typed(path: &str) -> (StatusCode, String, Vec<u8>) {
         Arc::default(),
         presets(),
         inventory(),
-        Arc::default(),
+        Default::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -258,7 +259,7 @@ async fn ws_pushes_the_status() {
         Arc::default(),
         presets(),
         inventory(),
-        Arc::default(),
+        Default::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -305,7 +306,7 @@ async fn stop_with(peer: &str, header: bool) -> (StatusCode, bool) {
         Arc::default(),
         presets(),
         inventory(),
-        Arc::default(),
+        Default::default(),
         stop.clone(),
     );
     let mut b = Request::post("/api/stop");
@@ -368,7 +369,7 @@ async fn only_hashed_assets_are_cached_forever() {
             Arc::default(),
             presets(),
             inventory(),
-            Arc::default(),
+            Default::default(),
             Arc::new(AtomicBool::new(false)),
         );
         let res = app
@@ -391,7 +392,7 @@ async fn ws_connections_are_capped() {
         Arc::default(),
         presets(),
         inventory(),
-        Arc::default(),
+        Default::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -432,7 +433,7 @@ async fn ws_answers_a_client_close() {
         Arc::default(),
         presets(),
         inventory(),
-        Arc::default(),
+        Default::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -513,7 +514,7 @@ async fn send(
         Arc::default(),
         store.clone(),
         inventory(),
-        Arc::default(),
+        Default::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let mut b = b.header("content-type", "application/json");
@@ -568,7 +569,7 @@ async fn presets_are_saved_over_the_api_and_read_back() {
         Arc::default(),
         store.clone(),
         inventory(),
-        Arc::default(),
+        Default::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -645,6 +646,7 @@ async fn an_open_page_never_reads_the_card_and_a_new_display_reads_it_once() {
     let mut st = status();
     st.outputs = vec![OutputStatus {
         hopeless: false,
+        frozen_since_ms: None,
         monitor: "LED1".into(),
         lead: true,
         state: State::Ok,
@@ -659,7 +661,7 @@ async fn an_open_page_never_reads_the_card_and_a_new_display_reads_it_once() {
         Arc::default(),
         presets(),
         src.clone(),
-        Arc::default(),
+        Default::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let ask = |b: axum::http::request::Builder, header: bool| {
@@ -756,7 +758,7 @@ async fn the_inventory_lists_what_is_there() {
         Arc::default(),
         presets(),
         inventory(),
-        Arc::default(),
+        Default::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let res = app
@@ -845,6 +847,7 @@ async fn the_running_outputs_are_asked_to_show_the_numbers_of_their_cards() {
     let numbers = Arc::new(Numbers::default());
     let output = |monitor: &str, target_acquired| OutputStatus {
         hopeless: false,
+        frozen_since_ms: None,
         monitor: monitor.into(),
         lead: false,
         state: State::Ok,
@@ -866,7 +869,10 @@ async fn the_running_outputs_are_asked_to_show_the_numbers_of_their_cards() {
             Arc::default(),
             presets(),
             inventory(),
-            numbers.clone(),
+            Asked {
+                numbers: numbers.clone(),
+                ..Default::default()
+            },
             Arc::new(AtomicBool::new(false)),
         );
         let mut req =
@@ -924,7 +930,7 @@ async fn api_arrivals_gives_the_pictures_in_the_pcs_counter() {
         Arc::new(std::sync::Mutex::new(log)),
         presets(),
         inventory(),
-        Arc::default(),
+        Default::default(),
         Arc::new(AtomicBool::new(false)),
     );
     let req = Request::get("/api/arrivals").body(Body::empty()).unwrap();
@@ -969,4 +975,37 @@ fn a_display_missed_by_the_button_is_read_when_it_is_back() {
     }
     assert_eq!(src.get().displays.len(), 2);
     assert_eq!(reads.load(Ordering::SeqCst), 3);
+}
+
+/// The button that ends a frozen picture (#48).
+#[tokio::test]
+async fn the_live_picture_is_asked_for_only_with_the_edit_header() {
+    let board = Arc::new(Board::default());
+    for (header, code, asked) in [
+        (false, StatusCode::FORBIDDEN, 0),
+        (true, StatusCode::NO_CONTENT, 1),
+        (true, StatusCode::NO_CONTENT, 2),
+    ] {
+        let app = router(
+            Arc::new(RwLock::new(status())),
+            windows(),
+            Arc::default(),
+            presets(),
+            inventory(),
+            Asked {
+                freeze: board.clone(),
+                ..Default::default()
+            },
+            Arc::new(AtomicBool::new(false)),
+        );
+        let mut req = Request::post("/api/outputs/live");
+        if header {
+            req = req.header("X-WallBridge-Edit", "1");
+        }
+        let mut req = req.body(Body::empty()).unwrap();
+        let peer: SocketAddr = "10.77.9.5:50000".parse().unwrap();
+        req.extensions_mut().insert(ConnectInfo(peer));
+        assert_eq!(app.oneshot(req).await.unwrap().status(), code);
+        assert_eq!(board.live_asked(), asked);
+    }
 }

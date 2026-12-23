@@ -50,6 +50,7 @@ paths:
   - SongPlayer's wall guard (`GET :8920/api/v1/wall`, `guard.last`) ends Arena when its BugSplat "Crash Report" window shows, or when Arena hangs 30 s. A teardown crash after Save & Quit is common; the save comes first.
   - The operator's AutoHotkey `NL_STARTUP.ahk` relaunches Arena ~1 s after it ends. Not always: check, never assume. Never start a second instance; wait only for the OLD pid to go.
   - After a relaunch nothing plays: the wall is black until the operator presses a scene. Call it "nespustený klip", never "odpojený". No script or service starts or connects clips, except the engine's scene reconnect after an Arena crash (#39).
+    - After a crash the engine's outputs do not go black: they keep the last picture until the new Arena plays, then fade (#48; `frozen_since_ms` in `/api/status`, `POST /api/outputs/live` with `X-WallBridge-Edit: 1` ends it). A crash that ends with exit code 0 stays frozen: only code 0 together with the quit lines in Arena's log counts as a quit before the judge's 10 s.
   - A kill saves nothing; Save & Quit makes the running state permanent. Before a kill, dump `GET :8090/api/v1/composition`.
   - Safe order: specialize, restart Arena, connect scene, start bridge. A display vanishing under a running Arena stalls it.
   - The grabber shows Arena's direct output unless routed through the bridge: compare latency only on the same path.

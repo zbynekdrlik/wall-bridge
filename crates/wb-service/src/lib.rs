@@ -4,6 +4,7 @@ pub mod api;
 pub mod arena_api;
 pub mod atomic;
 pub mod crash_keep;
+pub mod freeze;
 pub mod inventory;
 pub mod logging;
 pub mod numbers;
@@ -20,6 +21,8 @@ pub mod engine;
 pub mod instance;
 #[cfg(windows)]
 pub mod keeper;
+#[cfg(windows)]
+pub mod pass;
 #[cfg(windows)]
 pub mod priority;
 #[cfg(windows)]

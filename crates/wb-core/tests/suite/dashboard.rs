@@ -168,6 +168,7 @@ fn several_outputs_get_a_row_with_a_line_each() {
     let mut s = status(State::Ok);
     let output = |monitor: &str, on: bool, sender: Option<SenderState>| OutputStatus {
         hopeless: false,
+        frozen_since_ms: None,
         monitor: monitor.into(),
         lead: false,
         state: State::Ok,
@@ -252,4 +253,30 @@ fn a_status_without_a_preset_is_read() {
     v.as_object_mut().unwrap().remove("preset");
     let s: StatusView = serde_json::from_value(v).unwrap();
     assert_eq!(preset_line(&s), None);
+}
+
+#[test]
+fn a_frozen_picture_is_named_with_its_time_and_outputs() {
+    use wb_core::dashboard::frozen_line;
+    let mut plan = wb_core::plan::config_wall(&Default::default());
+    let mut s = status(State::Ok);
+    let line = |s: &Status| frozen_line(&view(s), |ms| format!("<{ms}>"));
+    assert_eq!(line(&s), None);
+    s.begin(&plan, false);
+    assert_eq!(line(&s), None);
+    s.outputs[0].frozen_since_ms = Some(9);
+    assert_eq!(line(&s).unwrap(), "Obraz je zmrazený od <9>");
+    plan.outputs = vec![plan.outputs[0].clone(); 3];
+    s.begin(&plan, false);
+    s.outputs[2].frozen_since_ms = Some(5);
+    assert_eq!(line(&s).unwrap(), "Obraz je zmrazený od <5>, výstup 3");
+    s.outputs[0].frozen_since_ms = Some(6);
+    assert_eq!(line(&s).unwrap(), "Obraz je zmrazený od <5>, výstup 1, 3");
+    // An engine from before the freeze.
+    let mut v = serde_json::to_value(&s).unwrap();
+    for o in v["outputs"].as_array_mut().unwrap() {
+        o.as_object_mut().unwrap().remove("frozen_since_ms");
+    }
+    let old: StatusView = serde_json::from_value(v).unwrap();
+    assert_eq!(frozen_line(&old, |_| String::new()), None);
 }

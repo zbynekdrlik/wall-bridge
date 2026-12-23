@@ -170,6 +170,8 @@ fn main() {
         status.write().expect("status lock").topology.matches = true;
     }
 
+    let asked = wb_service::api::Asked::default();
+
     // Arena's crash folders, before BugSplat posts and deletes them at Arena's relaunch (#39).
     match wb_service::crash_keep::Paths::of_this_user(
         PathBuf::from(ROOT).join("crashes").join("arena"),
@@ -182,10 +184,10 @@ fn main() {
                     archive: paths.archive.clone(),
                     arena_log: paths.arena_log.clone(),
                 };
-                let scfg = cfg.scene.clone();
+                let (scfg, board) = (cfg.scene.clone(), asked.freeze.clone());
                 wb_service::priority::spawn_helper("scene", move || {
                     let mut arena = wb_service::arena_proc::ArenaProc::default();
-                    wb_service::scene::run(files, &scfg, move || arena.look())
+                    wb_service::scene::run(files, &scfg, move || arena.look(), board)
                 })
                 .expect("scene thread");
             } else {
@@ -208,8 +210,7 @@ fn main() {
     let api_arrivals = arrivals.clone();
     let api_status = status.clone();
     let api_presets = presets.clone();
-    let numbers = Arc::new(wb_service::numbers::Numbers::default());
-    let api_numbers = numbers.clone();
+    let api_asked = asked.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let api_stop = stop.clone();
     let port = cfg.api.port;
@@ -226,7 +227,7 @@ fn main() {
                         api_arrivals,
                         api_presets,
                         inventory,
-                        api_numbers,
+                        api_asked,
                         api_stop,
                     )
                     .into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -254,7 +255,8 @@ fn main() {
         taken: Arc::new(wb_service::taken::Taken::open(
             PathBuf::from(ROOT).join("taken-displays.json"),
         )),
-        numbers,
+        numbers: asked.numbers,
+        freeze: asked.freeze,
         requests,
     };
     match engine.run(boot) {

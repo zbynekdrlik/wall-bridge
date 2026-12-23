@@ -41,6 +41,9 @@ pub struct OutputView {
     pub display: DisplayView,
     /// `None` = a black output.
     pub sender: Option<SenderView>,
+    /// Since when it shows a frozen picture (Unix ms, #48).
+    #[serde(default)]
+    pub frozen_since_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -141,6 +144,22 @@ pub fn preset_mark(s: &StatusView) -> Option<(String, &'static str, &'static str
         _ => ("on", "beží"),
     };
     Some((s.preset.running.clone(), class, text))
+}
+
+/// Which outputs show a frozen picture and since when (#48); `None` = none does. `clock` writes
+/// a Unix ms as the reader's local time.
+pub fn frozen_line(s: &StatusView, clock: impl Fn(u64) -> String) -> Option<String> {
+    let frozen = || {
+        let since = |(i, o): (usize, &OutputView)| Some((i + 1, o.frozen_since_ms?));
+        s.outputs.iter().enumerate().filter_map(since)
+    };
+    let since = clock(frozen().map(|(_, ms)| ms).min()?);
+    let mut text = format!("Obraz je zmrazený od {since}");
+    if s.outputs.len() > 1 {
+        let numbers: Vec<String> = frozen().map(|(n, _)| n.to_string()).collect();
+        text.push_str(&format!(", výstup {}", numbers.join(", ")));
+    }
+    Some(text)
 }
 
 /// "LED0001: 1920×1080 @ 60.000 Hz, Arena - 4K".

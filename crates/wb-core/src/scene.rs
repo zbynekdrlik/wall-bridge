@@ -233,7 +233,7 @@ pub struct LogTail {
 
 impl LogTail {
     /// The run that wrote the end of this log was quitting.
-    fn quitting(&self) -> bool {
+    pub fn quitting(&self) -> bool {
         let run = self
             .text
             .rsplit_once(STARTED_LINE)

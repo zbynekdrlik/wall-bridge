@@ -37,4 +37,14 @@ async fn shows_down_then_the_status() {
     assert_eq!(text("state"), "Stena beží, ale niečo nesedí — sender_lost");
     assert!(text("rows").contains("7680×1080 @ 59.978 Hz"));
     assert!(text("rows").contains("Arena - Screen 2 — chýba"));
+
+    // After an Arena crash (#48); the time is the reader's.
+    assert!(document().get_element_by_id("frozen").is_none());
+    let output = r#""warnings":[],"outputs":[{"monitor":"LED1","error":null,"sender":null,"frozen_since_ms":1000,
+        "display":{"specialized":true,"target_acquired":true,"width":1,"height":1,"hz":60.0}}]"#;
+    set_status.set(wb_ui::parse(&json.replace(r#""warnings":[]"#, output)));
+    leptos::task::tick().await;
+    assert!(text("frozen").starts_with("Obraz je zmrazený od "));
+    assert!(text("frozen").contains(":00:01"));
+    assert_eq!(text("show-live"), "Ukázať živý obraz hneď");
 }

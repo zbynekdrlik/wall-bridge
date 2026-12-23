@@ -277,3 +277,16 @@ fn a_hopeless_error_lasts_until_the_display_is_reported_again() {
     s.set_display(1, no_display(), Some("iná chyba".into()), 1);
     assert_eq!(hopeless(&s), [false; 3]);
 }
+
+#[test]
+fn a_frozen_picture_is_on_the_wire_until_the_display_is_lost() {
+    let mut s = running();
+    let wire =
+        |s: &Status| serde_json::to_value(s).unwrap()["outputs"][1]["frozen_since_ms"].clone();
+    assert!(wire(&s).is_null());
+    s.outputs[1].frozen_since_ms = Some(7);
+    s.set_window(1, report(2, "B", true, 0));
+    assert_eq!(wire(&s), 7);
+    s.set_display(1, display(2), None, 1);
+    assert!(wire(&s).is_null());
+}

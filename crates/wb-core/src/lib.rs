@@ -5,6 +5,7 @@ pub mod connector;
 pub mod crash_keep;
 pub mod dashboard;
 pub mod display_watch;
+pub mod freeze;
 pub mod health;
 pub mod miss_diag;
 pub mod numbers;

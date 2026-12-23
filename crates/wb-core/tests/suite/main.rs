@@ -6,6 +6,7 @@ mod connector;
 mod crash_keep;
 mod dashboard;
 mod display_watch;
+mod freeze;
 mod miss_diag;
 mod numbers;
 mod outputs;
