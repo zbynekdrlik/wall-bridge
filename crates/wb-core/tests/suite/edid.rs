@@ -201,3 +201,25 @@ fn a_damaged_extension_is_read_as_far_as_it_goes() {
     // A block longer than the rest.
     assert_eq!(best(&|e| e[4] = 0x5f), 120);
 }
+
+#[test]
+fn a_timing_counts_its_whole_blanking() {
+    // 1920 × 1080 at 60 Hz as in the standard: 2200 × 1125 with the blanking.
+    let mut d = detailed(14_850, 1920, 1080, 0x1a);
+    (d[3], d[4]) = (0x18, 0x71);
+    d[6] = 45;
+    let best = |d| Edid::parse(&made(d, &[], &[])).unwrap().best;
+    assert_eq!(best(d).unwrap().hz_milli, 60_000);
+    // A clock without a size is no timing.
+    let mut empty = [0; 18];
+    empty[0] = 1;
+    assert_eq!(best(empty), None);
+}
+
+#[test]
+fn a_timing_does_not_reach_into_the_checksum() {
+    let mut b = made(detailed(11_009, 1920, 1080, 0x1a), &[], &[]);
+    b[128 + 2] = 110;
+    b[128 + 110..].copy_from_slice(&detailed(13_211, 1920, 1080, 0x1a));
+    assert_eq!(rough(Edid::parse(&b).unwrap().best), Some((1920, 1080, 50)));
+}
