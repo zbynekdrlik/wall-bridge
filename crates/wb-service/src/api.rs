@@ -2,6 +2,7 @@
 //! `GET /api/windows?since_ms=` (the last hour of 10 s pacing windows, #36), the dashboard
 //! (the Leptos app from `crates/wb-ui`, embedded at build time, #31), `GET`/`PUT /api/presets`
 //! with `POST /api/presets/activate` and `GET /api/inventory` (the output presets, #40),
+//! `GET /api/sockets` (every socket of the card and what hangs on it, #47),
 //! `POST /api/inventory/displays` (reads the displays from the card again), `POST /api/outputs/numbers` (each output shows its
 //! number for a while, #40), `POST /api/outputs/live` (a frozen picture gives way at once, #48) and `POST /api/stop` (loopback only).
 
@@ -98,6 +99,7 @@ pub fn router(
         .route("/api/presets/activate", post(activate_preset))
         .route("/api/inventory", get(inventory_json))
         .route("/api/inventory/displays", post(read_displays))
+        .route("/api/sockets", get(sockets_json))
         .route("/api/outputs/numbers", post(show_numbers))
         .route("/api/outputs/live", post(show_live))
         .route("/api/stop", post(stop_engine))
@@ -206,6 +208,15 @@ async fn inventory_json(State(s): State<ApiState>) -> impl IntoResponse {
     let body = tokio::task::spawn_blocking(move || s.inventory.get())
         .await
         .expect("inventory read panicked");
+    ([(header::CACHE_CONTROL, "no-store")], Json(body))
+}
+
+async fn sockets_json(State(s): State<ApiState>) -> impl IntoResponse {
+    let status = s.status.read().expect("status lock poisoned").clone();
+    // Waits while the displays are read from the card.
+    let body = tokio::task::spawn_blocking(move || s.inventory.overview(&status))
+        .await
+        .expect("sockets read panicked");
     ([(header::CACHE_CONTROL, "no-store")], Json(body))
 }
 

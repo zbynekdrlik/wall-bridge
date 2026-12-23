@@ -3,6 +3,9 @@
 //! Reading the displays with their modes asks the card and cost the running wall 1-2 refreshes
 //! (SNV, 22.12.2026). So it is done at the engine's start, for a newly connected display and on
 //! the page's button; every other request is answered from the copy.
+//!
+//! The card's sockets (#47) are read through NVAPI every [`LOOK_EVERY`], which costs the wall
+//! nothing.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -10,6 +13,8 @@ use tracing::{info, warn};
 use wb_core::config::Config;
 use wb_core::display_watch::{DisplayWatch, Look};
 use wb_core::preset_edit::{same_display, Inventory, SeenDisplay, SenderInfo};
+use wb_core::sockets::{OutputId, Overview, Read, SocketWatch};
+use wb_core::status::Status;
 
 /// Requests within this long share one look at the senders, and presses of the button one read
 /// of the displays. An open page asks every 5 s (`wb_ui::presets::REFRESH`).
@@ -33,6 +38,7 @@ pub struct InventorySource {
     read_senders: Box<dyn Fn() -> Vec<SenderInfo> + Send + Sync>,
     displays: Mutex<Displays>,
     senders: Mutex<Option<(Instant, Vec<SenderInfo>)>>,
+    sockets: Mutex<SocketWatch>,
 }
 
 impl InventorySource {
@@ -55,7 +61,39 @@ impl InventorySource {
             read_senders: Box::new(read_senders),
             displays: Mutex::new(displays),
             senders: Mutex::new(None),
+            sockets: Mutex::new(SocketWatch::new(&[], vec![])),
         }
+    }
+
+    /// The card's display ids, read once before the outputs start. Without them (no NVIDIA
+    /// driver) the page says that the card does not answer.
+    pub fn with_sockets(mut self, ids: &[OutputId]) -> Self {
+        let panels = self.cfg.topology.ids.clone();
+        self.sockets = Mutex::new(SocketWatch::new(ids, panels));
+        self
+    }
+
+    /// A read of the sockets.
+    pub fn look_at_sockets(&self, read: Read) {
+        let mut sockets = self.sockets.lock().expect("sockets lock poisoned");
+        let failed = read.as_ref().err().cloned();
+        let what = format!("{read:?}");
+        if sockets.look(read) {
+            match failed {
+                Some(err) => warn!(%err, "the card does not say what hangs on its sockets"),
+                None => info!(displays = %what, "displays on the card's sockets"),
+            }
+        }
+    }
+
+    /// Every socket of the card and what the running preset makes of it, from the copy.
+    pub fn overview(&self, status: &Status) -> Overview {
+        let windows = {
+            let displays = self.displays.lock().expect("inventory lock poisoned");
+            displays.seen.clone()
+        };
+        let sockets = self.sockets.lock().expect("sockets lock poisoned");
+        sockets.overview(&status.preset.plan, &status.outputs, &windows)
     }
 
     /// What is there, without asking the card.
@@ -75,8 +113,14 @@ impl InventorySource {
                 }
             }
         };
-        let displays = self.displays.lock().expect("inventory lock poisoned");
-        Inventory::from_seen(displays.seen.clone(), senders, &self.cfg)
+        let seen = {
+            let displays = self.displays.lock().expect("inventory lock poisoned");
+            displays.seen.clone()
+        };
+        let mut inventory = Inventory::from_seen(seen, senders, &self.cfg);
+        let sockets = self.sockets.lock().expect("sockets lock poisoned");
+        sockets.name_displays(&mut inventory.displays);
+        inventory
     }
 
     /// The displays connected now (`wb_scanout::list_targets`). A new one is read once.
@@ -195,5 +239,22 @@ pub fn watch(source: &InventorySource) {
             Ok(t) => source.look(&t),
             Err(e) => warn!(err = ?e, "list display targets failed"),
         }
+    }
+}
+
+/// Reads the sockets for good.
+#[cfg(windows)]
+pub fn watch_sockets(
+    source: &InventorySource,
+    card: &wb_topology::sockets::Sockets,
+    ids: &[OutputId],
+) {
+    loop {
+        let started = Instant::now();
+        let read = card.read(ids);
+        let took_ms = started.elapsed().as_millis() as u64;
+        tracing::debug!(took_ms, ok = read.is_ok(), "sockets read");
+        source.look_at_sockets(read);
+        std::thread::sleep(LOOK_EVERY);
     }
 }

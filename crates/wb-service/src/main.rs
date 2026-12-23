@@ -147,11 +147,29 @@ fn main() {
 
     // The displays are read here, before the keeper and the outputs touch them.
     let (dcfg, scfg, spresets) = (cfg.clone(), cfg.clone(), presets.clone());
-    let inventory = Arc::new(wb_service::inventory::InventorySource::new(
+    let inventory = wb_service::inventory::InventorySource::new(
         cfg.clone(),
         move |known| wb_service::inventory::read_displays(&dcfg, known),
         move || wb_service::inventory::read_senders(&scfg, &spresets.get()),
-    ));
+    );
+    // The sockets of the card (#47). Their list takes up to 270 ms, so it is read here, once.
+    let sockets = wb_topology::sockets::Sockets::load().and_then(|s| Ok((s.list()?, s)));
+    let inventory = match sockets {
+        Ok((ids, card)) => {
+            info!(?ids, "display ids of the card");
+            let inventory = Arc::new(inventory.with_sockets(&ids));
+            let watched = inventory.clone();
+            wb_service::priority::spawn_helper("sockets", move || {
+                wb_service::inventory::watch_sockets(&watched, &card, &ids)
+            })
+            .expect("sockets thread");
+            inventory
+        }
+        Err(e) => {
+            error!(err = %e, "the card's sockets cannot be read");
+            Arc::new(inventory)
+        }
+    };
     let watched = inventory.clone();
     wb_service::priority::spawn_helper("displays", move || wb_service::inventory::watch(&watched))
         .expect("displays thread");
