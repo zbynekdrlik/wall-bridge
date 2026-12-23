@@ -3,6 +3,8 @@
 //! `nvapi_grid_reform_keep.py`): NvAPI_Initialize, NvAPI_Mosaic_EnumDisplayGrids and
 //! NvAPI_Mosaic_SetDisplayGrids with NV_MOSAIC_GRID_TOPO v2 (1832 bytes).
 
+pub mod sockets;
+
 use wb_core::topology::Grid;
 
 /// NV_MOSAIC_GRID_TOPO_DISPLAY v? (28 bytes).
@@ -122,7 +124,7 @@ mod nv {
     use windows::core::{s, w};
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
-    type QueryInterface = unsafe extern "C" fn(u32) -> *const std::ffi::c_void;
+    pub(crate) type QueryInterface = unsafe extern "C" fn(u32) -> *const std::ffi::c_void;
     type Init = unsafe extern "C" fn() -> i32;
     type EnumGrids = unsafe extern "C" fn(*mut RawGrid, *mut u32) -> i32;
     type SetGrids = unsafe extern "C" fn(*const RawGrid, u32, u32) -> i32;
@@ -133,6 +135,34 @@ mod nv {
     const ID_SET_GRIDS: u32 = 0x4D95_9A89;
     const ID_DRIVER_VERSION: u32 = 0x2926_AAAD;
 
+    /// Loads and initializes NVAPI; its functions are asked for with [`interface`].
+    pub(crate) fn query() -> Result<QueryInterface, String> {
+        unsafe {
+            let lib = LoadLibraryW(w!("nvapi64.dll")).map_err(|e| format!("nvapi64.dll: {e:?}"))?;
+            let qi = GetProcAddress(lib, s!("nvapi_QueryInterface"))
+                .ok_or("nvapi_QueryInterface missing")?;
+            let qi: QueryInterface = std::mem::transmute(qi);
+            let init: Init = std::mem::transmute(interface(qi, ID_INIT)?);
+            let r = init();
+            if r != 0 {
+                return Err(format!("NvAPI_Initialize = {r}"));
+            }
+            Ok(qi)
+        }
+    }
+
+    pub(crate) fn interface(
+        qi: QueryInterface,
+        id: u32,
+    ) -> Result<*const std::ffi::c_void, String> {
+        let p = unsafe { qi(id) };
+        if p.is_null() {
+            Err(format!("nvapi function 0x{id:08x} not available"))
+        } else {
+            Ok(p)
+        }
+    }
+
     pub struct Nvapi {
         enum_grids: EnumGrids,
         set_grids: SetGrids,
@@ -142,24 +172,8 @@ mod nv {
     impl Nvapi {
         pub fn load() -> Result<Nvapi, String> {
             unsafe {
-                let lib =
-                    LoadLibraryW(w!("nvapi64.dll")).map_err(|e| format!("nvapi64.dll: {e:?}"))?;
-                let qi = GetProcAddress(lib, s!("nvapi_QueryInterface"))
-                    .ok_or("nvapi_QueryInterface missing")?;
-                let qi: QueryInterface = std::mem::transmute(qi);
-                let get = |id: u32| {
-                    let p = qi(id);
-                    if p.is_null() {
-                        Err(format!("nvapi function 0x{id:08x} not available"))
-                    } else {
-                        Ok(p)
-                    }
-                };
-                let init: Init = std::mem::transmute(get(ID_INIT)?);
-                let r = init();
-                if r != 0 {
-                    return Err(format!("NvAPI_Initialize = {r}"));
-                }
+                let qi = query()?;
+                let get = |id: u32| interface(qi, id);
                 Ok(Nvapi {
                     enum_grids: std::mem::transmute::<*const std::ffi::c_void, EnumGrids>(get(
                         ID_ENUM_GRIDS,
