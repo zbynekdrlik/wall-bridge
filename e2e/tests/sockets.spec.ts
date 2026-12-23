@@ -62,7 +62,7 @@ test("the joined wall: every socket, its display and its part of the picture", a
   await expect(card(page, 0).locator("rect")).toHaveAttribute("x", "5120");
   await expect(card(page, 0).locator("rect")).toHaveAttribute("width", "2560");
   await expect(card(page, 3)).toContainText("voľný");
-  await expect(card(page, 3)).toContainText("Nič nie je zapojené.");
+  await expect(card(page, 3)).toContainText("Nič nie je zapojené, alebo je displej vypnutý.");
   await expect(facts(page, 3)).toHaveCount(0);
 });
 

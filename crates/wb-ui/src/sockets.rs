@@ -54,7 +54,7 @@ fn card(c: &Card) -> impl IntoView {
     view! {
         <div class="card socket" class:miss=c.missing.is_some() class:empty=free>
             <div class="top"><strong>{c.title()}</strong><span class=class>{state}</span></div>
-            {free.then(|| view! { <p class="what free">"Nič nie je zapojené."</p> })}
+            {free.then(|| view! { <p class="what free">"Nič nie je zapojené, alebo je displej vypnutý."</p> })}
             {c.unknown.then(|| view! { <p class="what">"Karta nepovedala, či je tu displej."</p> })}
             {c.missing_text().map(|t| view! {
                 <p class="what">{t}</p>
