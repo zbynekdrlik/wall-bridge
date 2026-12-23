@@ -226,12 +226,13 @@ float4 ps(V i) : SV_Target {
         }
 
         pub fn picture(&mut self, content: Content) {
-            self.freeze.picture(content);
+            self.freeze.picture(content, now_ms());
         }
 
         /// The sender check: the word of the scene watch, the button on the page, the status.
         pub fn check(&mut self, status: &Shared) {
-            self.board.set_playing(self.index, self.freeze.playing());
+            self.board
+                .set_playing(self.index, self.freeze.playing(now_ms()));
             let asked = self.board.live_asked();
             if asked != self.asked {
                 self.asked = asked;

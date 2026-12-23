@@ -224,12 +224,14 @@ impl<P: FnMut() -> Result<Seen, String>> Watch<P> {
             info!(old = ?m.arena, new = ?now, clips = m.scene.clips.len(), settled = m.scene.settled, "arena started again, looking for a crash");
             self.save();
         }
-        // The Arena before this one ended by itself. An exit code from before a relaunch that
-        // ended too says nothing about that one.
-        let quit = self
-            .memory
-            .as_ref()
-            .is_some_and(|m| m.exit_code == Some(0) && m.relaunch == Some(now));
+        // The Arena before this one quit: its exit code and its log both say so. The code alone
+        // is not enough, nobody knows it for a crash that the crash reporter handled. Neither
+        // says anything about an Arena in between that ended too.
+        let quit = self.log.as_ref().is_some_and(LogTail::quitting)
+            && self
+                .memory
+                .as_ref()
+                .is_some_and(|m| m.exit_code == Some(0) && m.relaunch == Some(now));
         let told = if quit { Start::NoCrash } else { Start::Pending };
         self.say(now_ms, Some(now), told);
         let guard = self.guard();
@@ -254,11 +256,7 @@ impl<P: FnMut() -> Result<Seen, String>> Watch<P> {
             age_ms,
             "arena start judged"
         );
-        let start = if quit {
-            Start::NoCrash
-        } else {
-            Start::of(decision)
-        };
+        let start = Start::of(decision);
         if decision != Decision::Reconnect {
             self.say(now_ms, Some(now), start);
         }

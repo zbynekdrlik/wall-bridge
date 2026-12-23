@@ -1,6 +1,6 @@
 //! The last picture stays after an Arena crash until the new Arena plays (#48).
 
-use wb_core::freeze::{End, Freeze, Keep, Shows, Start, Step, Word};
+use wb_core::freeze::{End, Freeze, Keep, Shows, Start, Step, Word, PLAYS_AFTER_MS};
 use wb_core::scene::{ArenaId, Decision, Why, DECIDE_WITHIN_MS};
 use wb_core::spout_wire::Content;
 
@@ -27,14 +27,14 @@ fn word(looked_ms: u64, arena: ArenaId, start: Start) -> Option<Word> {
     })
 }
 
-/// A new picture on its way through the pacer to the output.
+/// A new picture, at `BACK`, on its way through the pacer to the output.
 fn show(f: &mut Freeze, c: Content) -> Step {
-    f.picture(c);
+    f.picture(c, BACK);
     f.on_vblank(true)
 }
 
 fn plays(f: &Freeze) -> bool {
-    f.playing().is_some()
+    f.playing(BACK + PLAYS_AFTER_MS).is_some()
 }
 
 /// Shows a picture of the old Arena on a 4 Hz display.
@@ -70,9 +70,7 @@ fn back() -> Freeze {
 /// The crash is judged and the scene plays.
 fn fading() -> Freeze {
     let mut f = back();
-    for _ in 0..3 {
-        assert_eq!(show(&mut f, Content::Image), Step::Hold);
-    }
+    assert_eq!(show(&mut f, Content::Image), Step::Hold);
     let w = word(BACK + 1, NEW, Start::AfterCrash);
     assert_eq!(f.check(BACK + 2, w, true, plays(&f)), Some(End::Plays));
     f
@@ -90,27 +88,28 @@ fn after_a_crash_black_is_not_shown_and_the_scene_fades_in() {
         assert_eq!(f.on_vblank(false), Step::Hold);
     }
     let w = word(BACK + 9, NEW, Start::AfterCrash);
-    for c in [
-        Content::Image,
-        Content::Solid,
-        Content::Black,
-        Content::Image,
-        Content::Image,
+    // A short flash of a picture is not a scene, and black starts the wait anew.
+    for (c, at) in [
+        (Content::Image, 10),
+        (Content::Black, 60),
+        (Content::Solid, 200),
     ] {
-        assert_eq!(show(&mut f, c), Step::Hold);
-        assert_eq!(f.playing(), None);
-        assert_eq!(f.check(BACK + 10, w, true, plays(&f)), None);
+        f.picture(c, BACK + at);
+        assert_eq!(f.on_vblank(true), Step::Hold);
+        assert_eq!(f.playing(BACK + at + PLAYS_AFTER_MS - 1), None);
     }
-    assert_eq!(show(&mut f, Content::Image), Step::Hold);
-    assert_eq!(f.playing(), Some(8));
-    assert_eq!(f.check(BACK + 11, w, true, true), Some(End::Plays));
+    f.picture(Content::Image, BACK + 250);
+    assert_eq!(f.on_vblank(true), Step::Hold);
+    assert_eq!(f.check(BACK + 299, w, true, false), None);
+    assert_eq!(f.playing(BACK + 200 + PLAYS_AFTER_MS), Some(8));
+    assert_eq!(f.check(BACK + 300, w, true, true), Some(End::Plays));
     assert_eq!((f.shows(), f.since_ms()), (Shows::Frozen, Some(LOST)));
 
     // One step at each refresh, with or without a new picture.
     assert_eq!(f.on_vblank(true), Step::Blend(0.25));
     assert_eq!((f.shows(), f.since_ms()), (Shows::Blend, Some(LOST)));
     assert_eq!(f.on_vblank(false), Step::Blend(0.5));
-    assert_eq!(f.check(BACK + 12, w, true, true), None);
+    assert_eq!(f.check(BACK + 301, w, true, true), None);
     assert_eq!(f.on_vblank(true), Step::Blend(0.75));
     assert_eq!(f.on_vblank(false), Step::Restore);
     assert_eq!((f.shows(), f.since_ms()), (Shows::Live, None));
@@ -123,21 +122,26 @@ fn a_fade_takes_one_second_of_refreshes() {
         let mut f = Freeze::new(hz, Some(7), 0);
         assert_eq!(show(&mut f, Content::Image), Step::Normal);
         let _ = f.opened(8, 10, true);
-        for _ in 0..3 {
-            show(&mut f, Content::Image);
-        }
+        show(&mut f, Content::Image);
         assert_eq!(f.check(20, None, false, true), Some(End::PlaysUnjudged));
         let n = (1..=100).find(|_| f.on_vblank(false) == Step::Restore);
         assert_eq!(n, Some(steps), "{hz} Hz");
     }
 }
 
+/// A still picture is new only once.
+#[test]
+fn a_scene_that_stands_still_fades_in_after_one_picture() {
+    let mut f = back();
+    assert_eq!(show(&mut f, Content::Image), Step::Hold);
+    let w = word(BACK + 9, NEW, Start::AfterCrash);
+    assert_eq!(f.check(BACK + 200, w, true, plays(&f)), Some(End::Plays));
+}
+
 #[test]
 fn a_scene_that_is_half_built_is_not_faded_in() {
     let mut f = back();
-    for _ in 0..5 {
-        show(&mut f, Content::Image);
-    }
+    show(&mut f, Content::Image);
     let pending = word(BACK + 4, NEW, Start::Pending);
     assert_eq!(f.check(BACK + 5, pending, true, true), None);
     // The pictures before the word count.
@@ -239,9 +243,7 @@ fn without_a_word_only_a_picture_that_is_not_black_counts() {
     // The scene reconnect is off in the config.
     let mut f = back();
     assert_eq!(f.check(BACK + 1, None, false, false), None);
-    for _ in 0..3 {
-        show(&mut f, Content::Image);
-    }
+    show(&mut f, Content::Image);
     assert_eq!(
         f.check(BACK + 1, None, false, plays(&f)),
         Some(End::PlaysUnjudged)
@@ -263,25 +265,23 @@ fn without_a_word_only_a_picture_that_is_not_black_counts() {
 fn a_black_slice_follows_the_others_of_its_sender() {
     let (mut a, mut b) = (back(), held());
     let _ = b.opened(8, BACK + 400, true);
-    for _ in 0..3 {
-        show(&mut a, Content::Image);
-    }
-    assert_eq!(a.playing(), b.open());
+    show(&mut a, Content::Image);
+    assert_eq!(a.playing(BACK + PLAYS_AFTER_MS), b.open());
     let w = word(BACK + 500, NEW, Start::AfterCrash);
     // Its own first picture has to be there: the fade needs a live side.
     assert_eq!(b.check(BACK + 501, w, true, true), None);
     // One that the pacer still had from before is none, nor one that waits in the pacer.
     b.on_vblank(true);
     assert_eq!(b.check(BACK + 501, w, true, true), None);
-    b.picture(Content::Black);
+    b.picture(Content::Black, BACK + 501);
     b.on_vblank(false);
     assert_eq!(b.check(BACK + 501, w, true, true), None);
     b.on_vblank(true);
-    assert_eq!(b.playing(), None);
+    assert_eq!(b.playing(u64::MAX), None);
     assert_eq!(b.check(BACK + 501, w, true, true), Some(End::Plays));
     // A sender that is gone plays nothing.
     let _ = a.lost(BACK + 600, true);
-    assert_eq!((a.playing(), a.open()), (None, None));
+    assert_eq!((a.playing(u64::MAX), a.open()), (None, None));
 }
 
 #[test]
@@ -336,15 +336,13 @@ fn a_person_gets_the_live_picture_at_once() {
 fn a_sender_lost_again_keeps_what_is_shown() {
     // During the freeze, by a second crash before the first was judged.
     let mut f = back();
-    for _ in 0..3 {
-        show(&mut f, Content::Image);
-    }
+    show(&mut f, Content::Image);
     assert_eq!(f.lost(BACK + 100, true), None);
     assert_eq!((f.shows(), f.since_ms()), (Shows::Frozen, Some(LOST)));
     assert_eq!(f.opened(9, BACK + 9_000, true), None);
     let w = word(BACK + 9_001, NEWER, Start::AfterCrash);
     // The pictures of the Arena in between do not count.
-    assert_eq!(f.playing(), None);
+    assert_eq!(f.playing(u64::MAX), None);
     assert_eq!(f.check(BACK + 9_002, w, true, true), None);
     show(&mut f, Content::Image);
     assert_eq!(f.check(BACK + 9_002, w, true, true), Some(End::Plays));

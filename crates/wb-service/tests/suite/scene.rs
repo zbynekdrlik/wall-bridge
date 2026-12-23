@@ -645,9 +645,10 @@ fn a_crash_whose_scene_is_left_alone_is_told_too() {
 
 #[test]
 fn a_start_that_is_no_crash_is_told_as_soon_as_it_is_known() {
-    // Arena quit by itself: known from its exit code, long before the judge's 10 s.
+    // Arena quit by itself: known from its exit code and its log, long before the judge's 10 s.
     let mut pc = Pc::new("word-quit");
     let mut e = pc.learned();
+    pc.write_log(QUIT_LOG, pc.now);
     let exit_code = 0;
     pc.ended.set(Some(Ended {
         arena: OLD,
@@ -677,6 +678,26 @@ fn a_start_that_is_no_crash_is_told_as_soon_as_it_is_known() {
     pc.now = NEW.started_ms + 12_000;
     assert_eq!(pc.heard(&mut e), (Some(NEW), Start::NoCrash));
     assert_eq!(pc.heard(&mut e), (Some(NEW), Start::NoCrash));
+}
+
+/// The crash reporter may end a crashed Arena with 0.
+#[test]
+fn an_exit_code_of_0_alone_is_no_quit() {
+    let mut pc = Pc::new("word-zero");
+    let mut e = pc.learned();
+    pc.keep_crash("G1", SHOW_LOG);
+    let exit_code = 0;
+    pc.ended.set(Some(Ended {
+        arena: OLD,
+        exit_code,
+    }));
+    pc.arena_ends();
+    pc.tick(&mut e, 1);
+    pc.arena_starts(NEW);
+    pc.now = NEW.started_ms + 500;
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::Pending));
+    pc.now = NEW.started_ms + 12_000;
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::AfterCrash));
 }
 
 /// The remembered Arena quit normally, but the one after it did not live to its decision.

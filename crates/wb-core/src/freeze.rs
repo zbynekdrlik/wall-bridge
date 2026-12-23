@@ -11,8 +11,9 @@ use crate::spout_wire::Content;
 /// The change from the frozen to the live picture.
 pub const FADE_S: f64 = 1.0;
 
-/// New pictures in a row that are not black before a sender counts as playing.
-pub const PLAYS_AFTER: u32 = 3;
+/// A sender plays once its picture has not been black for this long. Time and not a number of
+/// pictures: a scene that stands still gives only one new picture.
+pub const PLAYS_AFTER_MS: u64 = 100;
 
 /// How the running Arena started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,8 +119,8 @@ pub struct Freeze {
     opened_ms: Option<u64>,
     /// The Arena, or none, that ran while the shown picture was live; `None` = not known yet.
     from: Option<Option<ArenaId>>,
-    /// Pictures in a row that were not black.
-    streak: u32,
+    /// Since when no picture was black (Unix ms).
+    bright_ms: Option<u64>,
     /// A picture came since the sender was opened.
     arrived: bool,
     /// The pacer handed out one of those.
@@ -135,7 +136,7 @@ impl Freeze {
             handle: open,
             opened_ms: open.map(|_| now_ms),
             from: None,
-            streak: 0,
+            bright_ms: None,
             arrived: false,
             fresh: false,
         }
@@ -145,7 +146,7 @@ impl Freeze {
     #[must_use]
     pub fn lost(&mut self, now_ms: u64, shown: bool) -> Option<Keep> {
         self.opened_ms.take()?;
-        self.streak = 0;
+        self.bright_ms = None;
         self.arrived = false;
         self.fresh = false;
         match self.state {
@@ -182,19 +183,20 @@ impl Freeze {
     }
 
     /// A new picture came from the sender.
-    pub fn picture(&mut self, content: Content) {
+    pub fn picture(&mut self, content: Content, now_ms: u64) {
         self.arrived = true;
-        self.streak = match content {
-            Content::Black => 0,
-            _ => self.streak.saturating_add(1),
+        self.bright_ms = match content {
+            Content::Black => None,
+            _ => self.bright_ms.or(Some(now_ms)),
         };
     }
 
     /// The texture that plays, for the other outputs of the same sender: a slice can be black on
     /// purpose. The handle tells the senders apart, and a new Arena from the one before.
-    pub fn playing(&self) -> Option<u32> {
-        self.handle
-            .filter(|_| self.opened_ms.is_some() && self.streak >= PLAYS_AFTER)
+    pub fn playing(&self, now_ms: u64) -> Option<u32> {
+        let since = self.bright_ms?;
+        self.open()
+            .filter(|_| now_ms.saturating_sub(since) >= PLAYS_AFTER_MS)
     }
 
     /// The open texture.
