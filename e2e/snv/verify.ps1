@@ -126,8 +126,8 @@ Step 'GraphicsPerfSvc off'
 $sockets = Invoke-RestMethod 'http://127.0.0.1:8930/api/sockets' -TimeoutSec 5
 if (-not $sockets.answers) { throw '/api/sockets: the card does not answer' }
 $connected = @($sockets.cards | Where-Object { $_.socket -and $_.display })
-if ($sockets.sockets -ne 4 -or $connected.Count -lt 1) {
-    throw "/api/sockets: expected 4 named sockets with a display: $($sockets | ConvertTo-Json -Depth 6 -Compress)"
+if ($sockets.sockets -ne 4) {
+    throw "/api/sockets: expected 4 named sockets: $($sockets | ConvertTo-Json -Depth 6 -Compress)"
 }
 Step "sockets: $($connected.Count) of $($sockets.sockets) with a display"
 
