@@ -245,6 +245,8 @@ impl Freeze {
         let frozen = self.since_ms().is_some();
         if frozen {
             self.release();
+            // The next look names the Arena of the picture that is shown now.
+            self.from = None;
         }
         frozen
     }

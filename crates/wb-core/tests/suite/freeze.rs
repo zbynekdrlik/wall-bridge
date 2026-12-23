@@ -127,7 +127,7 @@ fn a_fade_takes_one_second_of_refreshes() {
             show(&mut f, Content::Image);
         }
         assert_eq!(f.check(20, None, false, true), Some(End::PlaysUnjudged));
-        let n = (1..).find(|_| f.on_vblank(false) == Step::Restore);
+        let n = (1..=100).find(|_| f.on_vblank(false) == Step::Restore);
         assert_eq!(n, Some(steps), "{hz} Hz");
     }
 }
@@ -270,7 +270,11 @@ fn a_black_slice_follows_the_others_of_its_sender() {
     let w = word(BACK + 500, NEW, Start::AfterCrash);
     // Its own first picture has to be there: the fade needs a live side.
     assert_eq!(b.check(BACK + 501, w, true, true), None);
+    // One that the pacer still had from before is none, nor one that waits in the pacer.
+    b.on_vblank(true);
+    assert_eq!(b.check(BACK + 501, w, true, true), None);
     b.picture(Content::Black);
+    b.on_vblank(false);
     assert_eq!(b.check(BACK + 501, w, true, true), None);
     b.on_vblank(true);
     assert_eq!(b.playing(), None);
@@ -290,6 +294,16 @@ fn a_person_gets_the_live_picture_at_once() {
     assert!(!f.show_live());
     assert_eq!(f.since_ms(), None);
     assert_eq!(f.on_vblank(false), Step::Restore);
+
+    // From then on the new Arena is the one of the picture: switching its output is no crash.
+    assert_eq!(
+        f.check(BACK + 2, word(BACK + 1, NEW, Start::Pending), true, false),
+        None
+    );
+    assert_eq!(f.lost(BACK + 100, true), Some(Keep::Live));
+    let _ = f.opened(9, BACK + 200, true);
+    let w = word(BACK + 201, NEW, Start::AfterCrash);
+    assert_eq!(f.check(BACK + 202, w, true, false), Some(End::SameArena));
 
     let mut f = fading();
     f.on_vblank(true);
@@ -364,7 +378,7 @@ fn a_loss_right_after_the_release_keeps_the_right_picture() {
 #[test]
 fn an_output_switched_after_a_crash_is_live_at_once() {
     let mut f = fading();
-    while f.on_vblank(false) != Step::Restore {}
+    assert!((0..4).any(|_| f.on_vblank(false) == Step::Restore));
     assert_eq!(f.lost(BACK + 5_000, true), Some(Keep::Live));
     let _ = f.opened(9, BACK + 6_000, true);
     let w = word(BACK + 6_001, NEW, Start::AfterCrash);
