@@ -75,7 +75,7 @@ impl From<gloo_net::Error> for Refused {
     }
 }
 
-async fn read<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, Refused> {
+pub(crate) async fn read<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, Refused> {
     body(Request::get(url).send().await?).await
 }
 
@@ -98,7 +98,7 @@ async fn accepted(r: Response) -> Result<Response, Refused> {
     })
 }
 
-fn visible() -> bool {
+pub(crate) fn visible() -> bool {
     document().visibility_state() == web_sys::VisibilityState::Visible
 }
 
