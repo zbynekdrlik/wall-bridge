@@ -56,6 +56,7 @@ async fn main() {
         // The wall of the preset "SNV", the only one that runs here.
         outputs: vec![OutputStatus {
             hopeless: false,
+            frozen_since_ms: None,
             monitor: wb_core::config::Config::default().wall.monitor,
             lead: true,
             state: state.clone(),
@@ -75,6 +76,9 @@ async fn main() {
     let (st, store) = (status.clone(), presets.clone());
     let requests = presets.connect_engine();
     std::thread::spawn(move || switch(&st, &store, requests));
+    let asked = wb_service::api::Asked::default();
+    let (st, board) = (status.clone(), asked.freeze.clone());
+    std::thread::spawn(move || freeze(&st, &board));
     let app = wb_service::api::router(
         status,
         Arc::new(RwLock::new(wb_core::window_log::WindowLog::new(
@@ -87,7 +91,7 @@ async fn main() {
             |_| Some(displays()),
             senders,
         )),
-        Arc::default(),
+        asked,
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
@@ -100,6 +104,23 @@ async fn main() {
     )
     .await
     .expect("serve");
+}
+
+/// Stands for an output after an Arena crash (#48): frozen until the button is pressed, and again
+/// a while later, for the next test.
+fn freeze(status: &RwLock<Status>, board: &wb_service::freeze::Board) {
+    const AGAIN: std::time::Duration = std::time::Duration::from_secs(4);
+    let set = |since| status.write().expect("status lock").outputs[0].frozen_since_ms = since;
+    loop {
+        let asked = board.live_asked();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        set(Some(now.expect("clock").as_millis() as u64));
+        while board.live_asked() == asked {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        set(None);
+        std::thread::sleep(AGAIN);
+    }
 }
 
 /// Stands for the engine: a preset is up after the shortest time a real one

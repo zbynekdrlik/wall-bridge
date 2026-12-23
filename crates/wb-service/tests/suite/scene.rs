@@ -10,8 +10,10 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, UNIX_EPOCH};
 use wb_core::config::SceneCfg;
+use wb_core::freeze::{Start, Word};
 use wb_core::scene::{ArenaApi, ArenaId, Ended, LayerRead, Memory, Seen};
 use wb_service::arena_api::{ArenaRest, Guard, SongPlayer};
+use wb_service::freeze::Board;
 use wb_service::scene::{Files, Watch};
 
 const T0: u64 = 1_790_000_000_000;
@@ -164,6 +166,8 @@ struct Pc {
     process: Rc<Cell<Option<ArenaId>>>,
     /// How the last Arena ended.
     ended: Rc<Cell<Option<Ended>>>,
+    /// Where the watch tells the outputs what it saw.
+    board: Arc<Board>,
     now: u64,
 }
 
@@ -187,6 +191,7 @@ impl Pc {
             world,
             process: Rc::new(Cell::new(Some(OLD))),
             ended: Rc::default(),
+            board: Arc::default(),
             now: T0 + 60_000,
         };
         pc.write_log(SHOW_LOG, T0 + 60_000);
@@ -221,6 +226,7 @@ impl Pc {
                     ended: ended.get(),
                 })
             }),
+            self.board.clone(),
         )
     }
 
@@ -238,6 +244,15 @@ impl Pc {
         assert!(m.scene.settled, "{m:?}");
         assert_eq!(m.scene.clips, [(1, 11), (3, 33)].into());
         e
+    }
+
+    /// One look and what the outputs hear of it: the Arena and its start.
+    fn heard(&mut self, e: &mut Watch<BoxedProcess>) -> (Option<ArenaId>, Start) {
+        let began = self.now;
+        self.tick(e, 1);
+        let w: Word = self.board.word().unwrap();
+        assert_eq!(w.looked_ms, began);
+        (w.arena, w.start)
     }
 
     fn memory(&self) -> Memory {
@@ -580,4 +595,112 @@ fn songplayers_guard_is_read_with_and_without_a_last_end() {
     let body = r#"{"guard":{"ends":0,"last":null}}"#.to_string();
     pc.world().canned.insert("/api/v1/wall".into(), (200, body));
     assert_eq!(s.guard(), Ok(Guard { ends: 0, why: None }));
+}
+
+/// What the outputs hear while their picture is frozen (#48).
+#[test]
+fn a_crash_is_told_once_its_scene_is_connected_again() {
+    let mut pc = Pc::new("word-crash");
+    assert!(!pc.board.watched());
+    let mut e = pc.engine();
+    assert!(pc.board.watched());
+    assert_eq!(pc.heard(&mut e), (Some(OLD), Start::NoCrash));
+    drop(e);
+    let mut e = pc.learned();
+    pc.keep_crash("G1", SHOW_LOG);
+    pc.arena_ends();
+    assert_eq!(pc.heard(&mut e), (None, Start::Pending));
+    pc.arena_starts(NEW);
+    // Too early to judge, then the composition is not loaded.
+    pc.now = NEW.started_ms + 2_000;
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::Pending));
+    pc.now = NEW.started_ms + 12_000;
+    let clips = std::mem::take(&mut pc.world().clips);
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::Pending));
+    pc.world().clips = clips;
+    // Not while a decision to connect cannot be saved, because nothing is connected then.
+    let part = pc.root.join("scene.json.part");
+    fs::create_dir(&part).unwrap();
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::Pending));
+    fs::remove_dir(&part).unwrap();
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::AfterCrash));
+    assert_eq!(pc.connects(), both_clips());
+    // A sender that comes back only now hears it too, with the time of a new look.
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::AfterCrash));
+}
+
+#[test]
+fn a_crash_whose_scene_is_left_alone_is_told_too() {
+    let mut pc = Pc::new("word-person");
+    let mut e = pc.learned();
+    pc.keep_crash("G1", SHOW_LOG);
+    pc.arena_ends();
+    pc.tick(&mut e, 2);
+    pc.arena_starts(NEW);
+    pc.world().active.insert(2, 22);
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::AfterCrash));
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::AfterCrash));
+    pc.assert_left_alone();
+}
+
+#[test]
+fn a_start_that_is_no_crash_is_told_as_soon_as_it_is_known() {
+    // Arena quit by itself: known from its exit code, long before the judge's 10 s.
+    let mut pc = Pc::new("word-quit");
+    let mut e = pc.learned();
+    let exit_code = 0;
+    pc.ended.set(Some(Ended {
+        arena: OLD,
+        exit_code,
+    }));
+    pc.arena_ends();
+    assert_eq!(pc.heard(&mut e), (None, Start::Pending));
+    pc.arena_starts(NEW);
+    pc.now = NEW.started_ms + 500;
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::NoCrash));
+    assert_eq!(pc.memory().arena, OLD);
+    // The guard's count says otherwise, but the outputs show the live picture already.
+    pc.world().guard_ends = 3;
+    pc.now = NEW.started_ms + 12_000;
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::NoCrash));
+    assert_eq!(pc.memory().arena, NEW);
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::NoCrash));
+
+    // Ended by somebody, without a sign of a crash: known from the judge.
+    let mut pc = Pc::new("word-ended");
+    let mut e = pc.learned();
+    pc.arena_ends();
+    pc.tick(&mut e, 2);
+    pc.arena_starts(NEW);
+    pc.now = NEW.started_ms + 5_000;
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::Pending));
+    pc.now = NEW.started_ms + 12_000;
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::NoCrash));
+    assert_eq!(pc.heard(&mut e), (Some(NEW), Start::NoCrash));
+}
+
+/// The remembered Arena quit normally, but the one after it did not live to its decision.
+#[test]
+fn an_exit_code_says_nothing_about_the_arena_after_it() {
+    let mut pc = Pc::new("word-twice");
+    let mut e = pc.learned();
+    let exit_code = 0;
+    pc.ended.set(Some(Ended {
+        arena: OLD,
+        exit_code,
+    }));
+    pc.arena_ends();
+    pc.tick(&mut e, 1);
+    pc.arena_starts(NEW);
+    pc.now = NEW.started_ms + 500;
+    pc.tick(&mut e, 1);
+    let third = ArenaId {
+        pid: 9,
+        started_ms: NEW.started_ms + 20_000,
+    };
+    pc.arena_starts(third);
+    pc.now = third.started_ms + 500;
+    assert_eq!(pc.heard(&mut e), (Some(third), Start::Pending));
+    pc.now = third.started_ms + 12_000;
+    assert_eq!(pc.heard(&mut e), (Some(third), Start::AfterCrash));
 }

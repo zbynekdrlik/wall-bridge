@@ -3,8 +3,9 @@
 //! (the Leptos app from `crates/wb-ui`, embedded at build time, #31), `GET`/`PUT /api/presets`
 //! with `POST /api/presets/activate` and `GET /api/inventory` (the output presets, #40),
 //! `POST /api/inventory/displays` (reads the displays from the card again), `POST /api/outputs/numbers` (each output shows its
-//! number for a while, #40) and `POST /api/stop` (loopback only).
+//! number for a while, #40), `POST /api/outputs/live` (a frozen picture gives way at once, #48) and `POST /api/stop` (loopback only).
 
+use crate::freeze::Board;
 use crate::inventory::InventorySource;
 use crate::numbers::Numbers;
 use crate::presets::{Edit, PresetStore, SaveError};
@@ -53,6 +54,13 @@ pub const WS_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 #[exclude = ".*"]
 struct Ui;
 
+/// What the page asks of the running outputs; their workers look at it.
+#[derive(Clone, Default)]
+pub struct Asked {
+    pub numbers: Arc<Numbers>,
+    pub freeze: Arc<Board>,
+}
+
 #[derive(Clone)]
 struct ApiState {
     status: Shared,
@@ -60,7 +68,7 @@ struct ApiState {
     arrivals: SharedArrivals,
     presets: Arc<PresetStore>,
     inventory: Arc<InventorySource>,
-    numbers: Arc<Numbers>,
+    asked: Asked,
     /// Set by `POST /api/stop`; the engine leaves its loop between probes and exits (#20).
     stop: Arc<AtomicBool>,
     /// The status JSON for the sockets, built at most once per [`WS_PUSH`] for all of them,
@@ -78,7 +86,7 @@ pub fn router(
     arrivals: SharedArrivals,
     presets: Arc<PresetStore>,
     inventory: Arc<InventorySource>,
-    numbers: Arc<Numbers>,
+    asked: Asked,
     stop: Arc<AtomicBool>,
 ) -> Router {
     Router::new()
@@ -91,6 +99,7 @@ pub fn router(
         .route("/api/inventory", get(inventory_json))
         .route("/api/inventory/displays", post(read_displays))
         .route("/api/outputs/numbers", post(show_numbers))
+        .route("/api/outputs/live", post(show_live))
         .route("/api/stop", post(stop_engine))
         .fallback(ui_file)
         .with_state(ApiState {
@@ -99,7 +108,7 @@ pub fn router(
             arrivals,
             presets,
             inventory,
-            numbers,
+            asked,
             stop,
             text: Arc::new(Mutex::new(TextCache::new(WS_PUSH.as_millis() as u64))),
             sockets: Arc::new(Semaphore::new(MAX_SOCKETS)),
@@ -331,7 +340,7 @@ async fn show_numbers(
     if !may_edit(peer, &headers, "numbers") {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let now_ms = s.numbers.now_ms();
+    let now_ms = s.asked.numbers.now_ms();
     let request = Request {
         cards: body.monitors,
         asked_ms: now_ms,
@@ -349,8 +358,23 @@ async fn show_numbers(
         let why = "Žiadny z týchto výstupov teraz nie je zapnutý.";
         return (StatusCode::CONFLICT, why).into_response();
     }
-    s.numbers.ask(request);
+    s.asked.numbers.ask(request);
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// Every output that shows a frozen picture shows the live one at once, also a black one. An
+/// output that is live does not change.
+async fn show_live(
+    State(s): State<ApiState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> StatusCode {
+    if !may_edit(peer, &headers, "live") {
+        return StatusCode::FORBIDDEN;
+    }
+    info!(%peer, "live picture on the outputs asked for");
+    s.asked.freeze.show_live();
+    StatusCode::NO_CONTENT
 }
 
 async fn status_ws(

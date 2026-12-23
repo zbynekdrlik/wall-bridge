@@ -49,7 +49,7 @@ fn texture(dev: &ID3D11Device, w: u32, h: u32, staging: bool) -> ID3D11Texture2D
         BindFlags: if staging {
             0
         } else {
-            D3D11_BIND_RENDER_TARGET.0 as u32
+            (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32
         },
         CPUAccessFlags: if staging {
             D3D11_CPU_ACCESS_READ.0 as u32
@@ -142,4 +142,41 @@ fn a_number_becomes_a_texture_of_the_outputs_size() {
     assert_eq!(at(25, 25), DIGIT);
     assert_eq!(at(45, 25), BACKGROUND);
     assert_eq!(at(69, 89), BACKGROUND);
+}
+
+/// The frozen picture (#48) is a copy of its own: the slots are cleared and used again below it.
+#[test]
+fn a_frozen_picture_fades_to_the_live_slot_and_a_shown_blend_can_be_frozen() {
+    let (dev, ctx) = device();
+    let size = (64, 32);
+    let slots = [texture(&dev, 64, 32, false), texture(&dev, 64, 32, false)];
+    let fill = |t: &ID3D11Texture2D, bgra: [u8; 4]| {
+        let data = bgra.repeat(64 * 32);
+        unsafe { ctx.UpdateSubresource(t, 0, None, data.as_ptr() as _, 64 * 4, 0) };
+    };
+    let f = wb_service::freeze::Fade::new(&dev, &slots).unwrap();
+    fill(&slots[0], [200, 100, 0, 255]);
+    f.freeze(&ctx, &slots[0]);
+    fill(&slots[0], [0, 0, 0, 255]);
+    fill(&slots[1], [0, 100, 200, 255]);
+    let near = |t: &ID3D11Texture2D, want: [u8; 4]| {
+        for at in [(0, 0), (63, 31)] {
+            let got = pixel(&dev, &ctx, t, size, at);
+            let off = got.iter().zip(want).map(|(a, b)| a.abs_diff(b)).max();
+            assert!(off <= Some(1), "{got:?} is not {want:?}");
+        }
+    };
+    near(f.frozen(), [200, 100, 0, 255]);
+    f.mix(&ctx, 1, 0.25);
+    near(f.blend(), [150, 100, 50, 255]);
+    f.mix(&ctx, 1, 0.5);
+    near(f.blend(), [100, 100, 100, 255]);
+    f.mix(&ctx, 0, 0.5);
+    near(f.blend(), [100, 50, 0, 255]);
+    f.freeze_blend(&ctx);
+    near(f.frozen(), [100, 50, 0, 255]);
+    f.mix(&ctx, 1, 0.5);
+    near(f.blend(), [50, 75, 100, 255]);
+    // The live slot is only read.
+    near(&slots[1], [0, 100, 200, 255]);
 }

@@ -3,6 +3,7 @@
 
 mod api;
 mod crash_keep;
+mod freeze;
 mod presets;
 mod scaler;
 mod scene;

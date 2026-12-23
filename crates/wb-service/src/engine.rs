@@ -5,10 +5,13 @@
 //! - the display target is lost or cannot be opened → retry with back-off, status `failed`;
 //! - the sender's handle changes (Arena restart) → re-open, the last picture stays meanwhile;
 //! - the graphics driver resets → new D3D11 device, then the display and the sender again;
-//! - the sender disappears → hold the last picture, status `degraded`.
+//! - the sender disappears → hold the last picture, status `degraded`; after an Arena crash until
+//!   the new Arena plays (`freeze`, #48).
 
 use crate::api::{Shared, SharedArrivals, SharedWindows};
+use crate::freeze::{self, Board};
 use crate::numbers::{Numbers, OnOutput};
+use crate::pass;
 use crate::scaler::Scaler;
 use crate::taken::Taken;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +20,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tracing::{debug, error, info, warn};
 use wb_core::arrivals::Looks;
 use wb_core::config::Config;
+use wb_core::freeze::Step as FreezeStep;
 use wb_core::miss_diag::{join_labels, Miss, ReportTime, SlowPoll, SLOW_POLL_US};
 use wb_core::numbers::Step;
 use wb_core::pacing::{Pacer, Show};
@@ -52,7 +56,7 @@ const PROBE_SLEEP_US: u64 = 800;
 /// Sleep while the GPU is still sampling the probe boxes.
 const BUSY_SLEEP_US: u64 = 200;
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -116,28 +120,11 @@ fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext, String)> {
 }
 
 fn ring(device: &ID3D11Device, n: usize, w: u32, h: u32) -> Result<Vec<ID3D11Texture2D>> {
-    let desc = D3D11_TEXTURE2D_DESC {
-        Width: w,
-        Height: h,
-        MipLevels: 1,
-        ArraySize: 1,
-        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        Usage: D3D11_USAGE_DEFAULT,
-        // Render target: slots are cleared when a smaller sender would leave old edges.
-        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
-        CPUAccessFlags: 0,
-        MiscFlags: 0,
-    };
+    // Render target: slots are cleared when a smaller sender would leave old edges, and a scaled
+    // picture is drawn into them. Shader resource: the fade after a freeze reads them (#48).
+    let bind = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     (0..n)
-        .map(|_| {
-            let mut t = None;
-            unsafe { device.CreateTexture2D(&desc, None, Some(&mut t))? };
-            Ok(t.expect("texture"))
-        })
+        .map(|_| pass::texture(device, (w, h), bind))
         .collect()
 }
 
@@ -328,6 +315,8 @@ pub struct Job {
     pub taken: Arc<Taken>,
     /// The page wants the outputs to show their numbers (#40).
     pub numbers: Arc<Numbers>,
+    /// What the scene watch and the page say about a frozen picture (#48).
+    pub freeze: Arc<Board>,
     pub halt: Halt,
     /// The engine's start.
     pub started: Instant,
@@ -522,6 +511,14 @@ pub fn run(job: Job) -> Result<()> {
                 (None, Some(format!("obraz sa nedá prispôsobiť: {e}")))
             }
         };
+        // Its textures are made here, so the refresh path makes none.
+        let mut frozen = if black {
+            None
+        } else {
+            let (hz, open) = (scanout.refresh, reader.open_handle());
+            let output = (job.index, sender_name);
+            freeze::OnOutput::new(&device, &slots, hz, open, &job.freeze, output)
+        };
         if black {
             if let Err(e) = scanout.show(&ctx, &slots[0]) {
                 error!(err = ?e, "black picture not shown, re-acquiring the display");
@@ -647,6 +644,18 @@ pub fn run(job: Job) -> Result<()> {
                 on_wall = Some(slot);
                 present = Some(&slots[slot]);
             }
+            // The frozen picture and the fade from it, likewise only presented instead (#48).
+            let mut cover = None;
+            if let Some(f) = frozen.as_mut() {
+                let step = f.on_vblank(&ctx, present.is_some(), on_wall);
+                cover = f.cover();
+                match step {
+                    FreezeStep::Normal => {}
+                    FreezeStep::Hold => present = None,
+                    FreezeStep::Blend(_) => present = cover,
+                    FreezeStep::Restore => present = on_wall.map(|s| &slots[s]),
+                }
+            }
             // `None` but for the seconds after a press of the button: the pacer goes on, only
             // what is presented changes.
             if let Some(step) = number.as_mut().map(|n| n.on_vblank(job.numbers.now_ms())) {
@@ -657,7 +666,7 @@ pub fn run(job: Job) -> Result<()> {
                     Step::Restore => {
                         // The pacer never hands out the slot on the wall, so it still holds its
                         // picture. Without one yet slot 0 is black or about to be shown.
-                        present = Some(&slots[on_wall.unwrap_or(0)]);
+                        present = cover.or(Some(&slots[on_wall.unwrap_or(0)]));
                         number = None;
                     }
                     Step::Drop => number = None,
@@ -729,6 +738,9 @@ pub fn run(job: Job) -> Result<()> {
                         };
                         match reader.open(h) {
                             Ok(()) => {
+                                if let Some(f) = frozen.as_mut() {
+                                    f.opened(&ctx, h, on_wall.map(|s| &slots[s]));
+                                }
                                 info!(
                                     action = what,
                                     handle = format_args!("0x{h:x}"),
@@ -766,7 +778,13 @@ pub fn run(job: Job) -> Result<()> {
                             warn!(sender = %sender_name, "sender lost, holding the last picture");
                             reader.close();
                         }
+                        if let Some(f) = frozen.as_mut() {
+                            f.lost(&ctx, on_wall.map(|s| &slots[s]));
+                        }
                     }
+                }
+                if let Some(f) = frozen.as_mut() {
+                    f.check(&job.status);
                 }
                 check_us_max = check_us_max.max(t.elapsed().as_micros() as u64);
             }
@@ -827,6 +845,9 @@ pub fn run(job: Job) -> Result<()> {
                                 sc.draw(&ctx, s);
                             }
                             slot_content[s] = reader.last_content();
+                            if let Some(f) = frozen.as_mut() {
+                                f.picture(slot_content[s]);
+                            }
                             if let Some(rp) = region.as_mut() {
                                 rp.queue(&ctx, &slots[s], now_ms());
                             }

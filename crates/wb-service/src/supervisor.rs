@@ -4,6 +4,7 @@
 
 use crate::api::{Shared, SharedArrivals, SharedWindows};
 use crate::engine::{self, Halt, Job, Reacquire};
+use crate::freeze::Board;
 use crate::numbers::Numbers;
 use crate::presets::{PresetStore, SaveError, SwitchRequest};
 use crate::taken::Taken;
@@ -42,6 +43,7 @@ pub struct Engine {
     pub keep: KeepSurround,
     pub presets: Arc<PresetStore>,
     pub numbers: Arc<Numbers>,
+    pub freeze: Arc<Board>,
     pub requests: Receiver<SwitchRequest>,
 }
 
@@ -348,6 +350,7 @@ impl Engine {
                 reacquire: self.reacquire.clone(),
                 taken: self.taken.clone(),
                 numbers: self.numbers.clone(),
+                freeze: self.freeze.clone(),
                 halt: workers.halt.clone(),
                 started,
             };
