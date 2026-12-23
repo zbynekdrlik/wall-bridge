@@ -31,7 +31,7 @@ impl Edid {
         let product = u16::from_le_bytes([base[10], base[11]]);
         let serial = u32::from_le_bytes([base[12], base[13], base[14], base[15]]);
         let (week, year) = (base[16], 1990 + u32::from(base[17]));
-        let descriptors = || base[DESCRIPTORS].chunks_exact(DETAILED);
+        let descriptors = || base[DESCRIPTORS].as_chunks::<DETAILED>().0.iter();
         let key = format!(
             "{}{}{}{product:04X}{serial}_{week:02X}_{year:04X}_",
             letter(10),
@@ -50,7 +50,12 @@ impl Edid {
 fn best(timings: impl Iterator<Item = Timing>, extensions: &[u8]) -> Option<Mode> {
     let mut all: Vec<Timing> = timings.collect();
     let first = all.first()?.mode;
-    for block in extensions.chunks_exact(BLOCK).filter(|b| b[0] == 0x02) {
+    for block in extensions
+        .as_chunks::<BLOCK>()
+        .0
+        .iter()
+        .filter(|b| b[0] == 0x02)
+    {
         // Data blocks from byte 4 to `start`, detailed timings from there.
         let start = usize::from(block[2]);
         let mut data = block.get(4..start.min(BLOCK)).unwrap_or_default();
@@ -67,7 +72,7 @@ fn best(timings: impl Iterator<Item = Timing>, extensions: &[u8]) -> Option<Mode
         }
         if start >= 4 {
             let timings = block.get(start..BLOCK - 1).unwrap_or_default();
-            all.extend(timings.chunks_exact(DETAILED).map_while(detailed));
+            all.extend(timings.as_chunks::<DETAILED>().0.iter().map_while(detailed));
         }
     }
     let same = |m: &Mode| (m.width, m.height) == (first.width, first.height);
@@ -84,7 +89,7 @@ struct Timing {
 }
 
 /// `None` = not a timing (its clock is 0).
-fn detailed(d: &[u8]) -> Option<Timing> {
+fn detailed(d: &[u8; DETAILED]) -> Option<Timing> {
     let clock = u64::from(u16::from_le_bytes([d[0], d[1]])) * 10_000;
     // Two 12-bit numbers: the low bytes, then a byte with both high halves.
     let pair = |i: usize| {
@@ -110,7 +115,7 @@ fn detailed(d: &[u8]) -> Option<Timing> {
 }
 
 /// The display's name, when this descriptor is the one with it.
-fn name(d: &[u8]) -> Option<String> {
+fn name(d: &[u8; DETAILED]) -> Option<String> {
     let text = d.strip_prefix(&[0, 0, 0, 0xfc, 0])?;
     let text = text.split(|&b| b == b'\n').next().unwrap_or_default();
     let text = String::from_utf8_lossy(text).trim().to_string();

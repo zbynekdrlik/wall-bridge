@@ -20,6 +20,7 @@ mod region_watch;
 mod scene;
 mod sender;
 mod slow_show;
+mod sockets;
 mod spout_lock;
 mod spout_wire;
 mod status;

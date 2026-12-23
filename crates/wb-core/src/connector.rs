@@ -26,6 +26,17 @@ pub struct TargetName {
     pub instance: u32,
 }
 
+impl ConnectorKind {
+    /// `NV_GPU_CONNECTOR_TYPE`, full size and mini.
+    pub fn from_nvapi(connector: u32) -> Option<ConnectorKind> {
+        match connector {
+            0x46 | 0x48 => Some(ConnectorKind::DisplayPort),
+            0x61 | 0x63 => Some(ConnectorKind::Hdmi),
+            _ => None,
+        }
+    }
+}
+
 impl Connector {
     /// `physical` is WinRT's `DisplayMonitorPhysicalConnectorKind`. A number that belongs to
     /// another kind is not used.

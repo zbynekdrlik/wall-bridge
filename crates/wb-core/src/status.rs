@@ -100,6 +100,9 @@ pub struct PresetState {
     pub switching: bool,
     /// Why the last wanted preset is not the running one. Also the last of the `warnings`.
     pub error: Option<String>,
+    /// What the workers were started with. For `/api/sockets`, not on the wire.
+    #[serde(skip)]
+    pub plan: Plan,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -136,6 +139,7 @@ impl Status {
     pub fn begin(&mut self, plan: &Plan, switching: bool) {
         self.preset.running = plan.name.clone();
         self.preset.switching = switching;
+        self.preset.plan = plan.clone();
         let lead = plan.lead();
         self.outputs = plan
             .outputs

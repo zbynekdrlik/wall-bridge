@@ -23,7 +23,7 @@ pub struct OutputPlan {
     pub take: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Plan {
     /// The preset's name.
     pub name: String,
