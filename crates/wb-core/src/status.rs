@@ -58,6 +58,8 @@ pub struct OutputStatus {
     /// `None` = a black output.
     pub sender: Option<SenderState>,
     pub pacing: PacingWindow,
+    /// Since when it shows a frozen picture instead of the sender's (Unix ms, #48).
+    pub frozen_since_ms: Option<u64>,
 }
 
 impl Serialize for OutputStatus {
@@ -72,6 +74,7 @@ impl Serialize for OutputStatus {
             display: &'a DisplayState,
             sender: &'a Option<SenderState>,
             pacing: &'a PacingWindow,
+            frozen_since_ms: Option<u64>,
         }
         Wire {
             monitor: &self.monitor,
@@ -82,6 +85,7 @@ impl Serialize for OutputStatus {
             display: &self.display,
             sender: &self.sender,
             pacing: &self.pacing,
+            frozen_since_ms: self.frozen_since_ms,
         }
         .serialize(s)
     }
@@ -149,6 +153,7 @@ impl Status {
                     .as_ref()
                     .map(|s| SenderWatch::new(&s.sender).state(0)),
                 pacing: PacingWindow::default(),
+                frozen_since_ms: None,
             })
             .collect();
         self.slow_shows.clear();
@@ -156,7 +161,8 @@ impl Status {
         self.refresh();
     }
 
-    /// The worker of output `i` got or lost its display; `error` says why it has none.
+    /// The worker of output `i` got or lost its display; `error` says why it has none. A frozen
+    /// picture does not outlive that.
     pub fn set_display(
         &mut self,
         i: usize,
@@ -167,6 +173,7 @@ impl Status {
         self.outputs[i].display = display;
         self.outputs[i].error = error;
         self.outputs[i].hopeless = false;
+        self.outputs[i].frozen_since_ms = None;
         self.uptime_s = uptime_s;
         self.refresh();
     }
