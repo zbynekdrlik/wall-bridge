@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- Mockup for #47 (overview of the card's output sockets). Made-up data, nothing here talks to an engine. The real page is Leptos (crates/wb-ui). -->
+<html lang="sk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wall-bridge – návrh prehľadu výstupov</title><link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;--ok:#1a7f37;--warn:#9a6700;--bad:#cf222e;--line:#8885;--soft:#8882;--acc:#0969da}
+@media(prefers-color-scheme:dark){:root{--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#4493f8}}
+*{box-sizing:border-box}body{font:15px/1.4 system-ui,sans-serif;margin:0 auto;max-width:1100px;padding:16px}
+h1{font-size:20px;margin:0}h1 span{font-weight:normal;opacity:.7;font-size:14px}h2{font-size:16px;margin:24px 0 2px}
+.hint{opacity:.75;font-size:13px;margin:2px 0 10px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.demo{border:1px dashed var(--line);border-radius:10px;padding:10px 12px;margin-top:14px}.demo .hint{margin:0 0 8px}
+button{font:inherit;padding:7px 11px;border:1px solid var(--line);border-radius:7px;background:transparent;color:inherit;min-height:38px;cursor:pointer}
+button[aria-pressed=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.sum{font-size:17px;font-weight:600;margin:0 0 10px}.ok{color:var(--ok)}.bad{color:var(--bad)}.free{opacity:.75}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.card{border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.card.miss{border-color:var(--bad)}.card.empty{border-style:dashed}
+.head{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.head strong{font-size:16px}.head span{font-size:13px;font-weight:600}
+.name{margin:2px 0 8px}dl{margin:8px 0 0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:14px}dt{opacity:.7}dd{margin:0;text-align:right}
+svg{width:100%;display:block;background:#8883;border-radius:6px}text{font:600 300px system-ui;fill:#fff;text-anchor:middle;dominant-baseline:middle}
+</style></head><body>
+<h1>wall-bridge <span>návrh v1, vymyslené dáta</span></h1>
+<div class="demo"><p class="hint">Len v návrhu: prepni si situáciu.</p><div class="row" id="tabs"></div></div>
+<h2>Výstupy karty NVIDIA</h2><p class="hint">Všetky zásuvky na karte. Prehľad sa mení sám, keď niečo zapojíš alebo vytiahneš.</p>
+<p class="sum" id="sum"></p><div class="grid" id="outs"></div>
+<script>
+const LG='LG ULTRAWIDE',best='2560 × 1080, 75 Hz',wall=n=>({n:LG,now:'2560 × 1080, 60 Hz',best,role:'spojená stena, '+n+'. zľava',src:'Arena - Screen 2',size:[7680,1080],crop:[(n-1)*2560,0,2560,1080]});
+const led=(n)=>({n:'LED procesor '+n,now:'1920 × 1080, 50 Hz',best:'1920 × 1080, 60 Hz',role:'výstup presetu',src:'Arena - 4K',size:[3840,2160],crop:[(n-1)%2*1920,n>2?1080:0,1920,1080]});
+const S={'SNV, všetko pripojené':{'DisplayPort 1':wall(1),'DisplayPort 2':wall(2),'HDMI 1':wall(3),'DisplayPort 3':null},
+'SNV, jeden panel chýba':{'DisplayPort 1':wall(1),'DisplayPort 2':{miss:'V presete SNV tu má byť '+LG+' (spojená stena, 2. zľava).'},'HDMI 1':wall(3),'DisplayPort 3':{n:'Signal HD60',now:'1920 × 1080, 60 Hz',best:'1920 × 1080, 60 Hz',role:'plocha Windows'}},
+'Akcia, 4 LED procesory':{'DisplayPort 1':led(1),'DisplayPort 2':led(2),'HDMI 1':led(3),'DisplayPort 3':led(4)}};
+const $=i=>document.getElementById(i);let cur=Object.keys(S)[0];
+function card(k,o){
+ if(!o)return `<div class="card empty"><div class="head"><strong>${k}</strong><span class="free">voľný</span></div><p class="name free">Nič nie je zapojené.</p></div>`;
+ if(o.miss)return `<div class="card miss"><div class="head"><strong>${k}</strong><span class="bad">chýba displej</span></div><p class="name">${o.miss}</p><p class="hint">Skontroluj kábel a či je displej zapnutý.</p></div>`;
+ const c=o.crop,p=o.src?`<svg viewBox="0 0 ${o.size[0]} ${o.size[1]}" role="img" aria-label="časť obrazu ${o.src}"><rect x="${c[0]}" y="${c[1]}" width="${c[2]}" height="${c[3]}" fill="#0969da" fill-opacity=".8"/></svg>`:'';
+ return `<div class="card"><div class="head"><strong>${k}</strong><span class="ok">pripojený</span></div><p class="name">${o.n}</p>${p}<dl><dt>Ide teraz</dt><dd><b>${o.now}</b></dd><dt>Zvláda najviac</dt><dd>${o.best}</dd><dt>Použitie</dt><dd>${o.role}</dd><dt>Obraz</dt><dd>${o.src||'nie je z wall-bridge'}</dd></dl></div>`}
+function draw(){const v=Object.entries(S[cur]),m=v.filter(x=>x[1]&&x[1].miss).length,c=v.filter(x=>x[1]&&!x[1].miss).length;
+ $('tabs').innerHTML=Object.keys(S).map(k=>`<button aria-pressed="${k===cur}">${k}</button>`).join('');[...$('tabs').children].forEach(b=>b.onclick=()=>{cur=b.textContent;draw()});
+ $('sum').className='sum '+(m?'bad':'ok');$('sum').textContent=`Pripojené ${c} zo ${v.length}`+(m?`, ${m} displej chýba`:'');$('outs').innerHTML=v.map(x=>card(...x)).join('')}
+draw();
+</script></body></html>
