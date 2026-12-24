@@ -7,7 +7,7 @@ paths:
 
 - Watches the two NDI sources Arena on songs-snv (10.77.9.26) sends to Arena on resolume-snv: `SONGS-SNV (Arena - BG)` and `SONGS-SNV (Arena - TXT)`, both 1920x1080 UYVA at 60 fps (9.11.).
   - Since 22.12.2026 also `SONGS-SNV (TXT)`, the output of wall-songs itself (zbynekdrlik/wall-songs#2 is judged on it).
-- Sources go by name, never by port: NDI deals the ports out at each program start. On 24.12.2026 a restart of songs-snv swapped them, and the log had wall-songs' pictures under Arena's names from 18:36 to 19:00 CET. A receiver that lost its source returns to the old port, so a source silent for 5 s gets a new receiver.
+- Sources go by name, never by port: NDI deals the ports out at each program start. On 24.12.2026 a restart of songs-snv swapped them, and the log had wall-songs' pictures under Arena's names from 18:36 to 18:41 CET. A receiver that lost its source returns to the old port, so a source silent for 5 s gets a new receiver.
 - It runs on dev1 (10.77.9.195, same LAN), not on the production PCs. Receiving at the highest bandwidth reuses the sender's single encode; the lowest bandwidth would make the songs-snv laptop encode an extra proxy stream.
 - Service: systemd `--user` unit `ndi-watch` (linger is on). The unit file is a symlink from `~/.config/systemd/user/` to `tools/ndi-watch/ndi-watch.service`, so it runs the dev checkout.
   - Venv: `~/.local/share/ndi-watch/venv` (`pip install -r tools/ndi-watch/requirements.txt`). `ndi-python` bundles libndi; nothing system-wide.
