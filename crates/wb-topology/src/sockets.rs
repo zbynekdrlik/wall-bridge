@@ -1,8 +1,9 @@
 //! The card's output sockets and the displays on them, read from nvapi64.dll (#47). It works
 //! while the wall is joined and off the Windows desktop, where Windows shows one display.
 //!
-//! [`Sockets::list`] costs 130-270 ms, so it is called once, before the outputs start.
-//! [`Sockets::read`] takes 7 ms for seven ids and costs a running wall no refresh.
+//! [`Sockets::list`] costs 130-270 ms, so it is called once. [`Sockets::read`] takes 7 ms for
+//! seven ids. Never call either in the engine's process (#34): the questions can hold up the
+//! picture there, from another process they cost a running wall no refresh.
 
 use wb_core::preset::Mode;
 

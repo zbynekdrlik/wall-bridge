@@ -83,14 +83,12 @@ async fn main() {
     let asked = wb_service::api::Asked::default();
     let (st, board) = (status.clone(), asked.freeze.clone());
     std::thread::spawn(move || freeze(&st, &board));
-    let inventory = Arc::new(
-        wb_service::inventory::InventorySource::new(
-            wb_core::config::Config::default(),
-            |_| Some(displays()),
-            senders,
-        )
-        .with_sockets(&venue::ids()),
-    );
+    let inventory = Arc::new(wb_service::inventory::InventorySource::new(
+        wb_core::config::Config::default(),
+        |_| Some(displays()),
+        senders,
+    ));
+    inventory.name_sockets(&venue::ids());
     if let Some(v) = venue {
         venue::enter(&v, &status, &inventory);
     }

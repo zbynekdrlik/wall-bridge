@@ -4,8 +4,7 @@
 //! (SNV, 22.12.2026). So it is done at the engine's start, for a newly connected display and on
 //! the page's button; every other request is answered from the copy.
 //!
-//! The card's sockets (#47) are read through NVAPI every [`LOOK_EVERY`], which costs the wall
-//! nothing.
+//! What hangs on the card's sockets (#47) comes from a process of its own (`card.rs`).
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -20,7 +19,7 @@ use wb_core::status::Status;
 /// of the displays. An open page asks every 5 s (`wb_ui::presets::REFRESH`).
 pub const KEEP: Duration = Duration::from_secs(4);
 
-/// How often [`InventorySource::look`] is called.
+/// How often [`InventorySource::look`] is called and the sockets are read.
 pub const LOOK_EVERY: Duration = Duration::from_secs(5);
 
 /// Reads the displays; the given ones are known and not asked again. `None` = it failed.
@@ -65,12 +64,11 @@ impl InventorySource {
         }
     }
 
-    /// The card's display ids, read once before the outputs start. Without them (no NVIDIA
-    /// driver) the page says that the card does not answer.
-    pub fn with_sockets(mut self, ids: &[OutputId]) -> Self {
+    /// The card's display ids. Without them (no NVIDIA driver) the page says that the card does
+    /// not answer.
+    pub fn name_sockets(&self, ids: &[OutputId]) {
         let panels = self.cfg.topology.ids.clone();
-        self.sockets = Mutex::new(SocketWatch::new(ids, panels));
-        self
+        *self.sockets.lock().expect("sockets lock poisoned") = SocketWatch::new(ids, panels);
     }
 
     /// A read of the sockets.
@@ -237,22 +235,5 @@ pub fn watch(source: &InventorySource) {
             Ok(t) => source.look(&t),
             Err(e) => warn!(err = ?e, "list display targets failed"),
         }
-    }
-}
-
-/// Reads the sockets for good.
-#[cfg(windows)]
-pub fn watch_sockets(
-    source: &InventorySource,
-    card: &wb_topology::sockets::Sockets,
-    ids: &[OutputId],
-) {
-    loop {
-        let started = Instant::now();
-        let read = card.read(ids);
-        let took_ms = started.elapsed().as_millis() as u64;
-        tracing::debug!(took_ms, ok = read.is_ok(), "sockets read");
-        source.look_at_sockets(read);
-        std::thread::sleep(LOOK_EVERY);
     }
 }

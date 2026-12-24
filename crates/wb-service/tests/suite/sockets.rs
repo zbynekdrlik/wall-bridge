@@ -9,8 +9,9 @@ use tower::ServiceExt;
 use wb_core::config::Config;
 use wb_core::edid::Edid;
 use wb_core::preset_edit::Inventory;
-use wb_core::sockets::{Display, OutputId, Overview};
+use wb_core::sockets::{CardLine, Display, OutputId, Overview};
 use wb_service::api::router;
+use wb_service::card::follow;
 use wb_service::inventory::InventorySource;
 
 #[tokio::test]
@@ -19,14 +20,16 @@ async fn api_sockets_tells_what_hangs_on_the_card() {
         id,
         connector: Some((kind, at)),
     });
-    let source = Arc::new(
-        InventorySource::new(
-            Config::default(),
-            |_| Some(vec![led("GSM7794575846_01_07EA_8A")]),
-            Vec::new,
-        )
-        .with_sockets(&ids),
-    );
+    let source = Arc::new(InventorySource::new(
+        Config::default(),
+        |_| Some(vec![led("GSM7794575846_01_07EA_8A")]),
+        Vec::new,
+    ));
+    let says = |line: CardLine| {
+        let line = serde_json::to_string(&line).unwrap() + "\n";
+        follow(&source, line.as_bytes())
+    };
+    assert_eq!(says(CardLine::Ids(ids.to_vec())), "sockets process ended");
     let mut st = status();
     st.begin(&wb_core::plan::config_wall(&Config::default()), false);
     let app = router(
@@ -67,7 +70,7 @@ async fn api_sockets_tells_what_hangs_on_the_card() {
         }),
         now: None,
     };
-    source.look_at_sockets(Ok(vec![panel]));
+    says(CardLine::Read(Ok(vec![panel])));
     let o = get().await;
     assert_eq!(o.cards.len(), 3);
     let line = |i: usize| (o.cards[i].title(), o.cards[i].state().1);
@@ -88,7 +91,10 @@ async fn api_sockets_tells_what_hangs_on_the_card() {
     assert_eq!(socket().await, "DisplayPort 1");
 
     for _ in 0..2 {
-        source.look_at_sockets(Err("GetEDID = -1".into()));
+        says(CardLine::Read(Err("GetEDID = -1".into())));
     }
     assert_eq!(get().await, Overview::default());
+    // What nobody understands ends the process instead of being skipped.
+    let why = follow(&source, "hello\n".as_bytes());
+    assert!(why.starts_with("sockets process said \"hello\""), "{why}");
 }
