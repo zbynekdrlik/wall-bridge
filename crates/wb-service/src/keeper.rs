@@ -222,15 +222,6 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<Reacquire>, keep: KeepSur
             continue;
         }
         let driver = nv.as_ref().and_then(|n| n.driver_version().ok());
-        let read = match &nv {
-            Some(n) => n
-                .read_raw()
-                .map(|r| r.iter().map(RawGrid::to_grid).collect::<Vec<_>>()),
-            None => Err("NVAPI not loaded".to_string()),
-        };
-        if let Err(e) = &read {
-            warn!(err = %e, "topology read failed");
-        }
         let was = h.matches;
         let was_missing = h.missing.clone();
         // Off the vblank path: this thread may list the Display.Core targets. The engine's own
@@ -247,20 +238,43 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<Reacquire>, keep: KeepSur
             )
         };
         let apart = panels_off_desktop(&live_targets, &cfg.wall.monitor);
+        // For the log; empty when the driver was not asked.
+        let mut grids: Vec<Grid> = vec![];
         let action = if apart {
             list_panels(&mut h, now_ms())
         } else {
-            decide(&def, read.clone(), span_live, specialized, &mut h, now_ms())
+            let read = || {
+                let read = match &nv {
+                    Some(n) => n.read_raw(),
+                    None => Err("NVAPI not loaded".to_string()),
+                };
+                match &read {
+                    Ok(r) => grids = r.iter().map(RawGrid::to_grid).collect(),
+                    Err(e) => warn!(err = %e, "topology read failed"),
+                }
+                read.map(|_| grids.clone())
+            };
+            decide(&def, read, span_live, specialized, &mut h, now_ms())
         };
         if was_missing != h.missing {
             warn!(missing = ?h.missing, "wall displays listed changed (missing ones are not restored)");
         }
         if was != h.matches {
-            info!(matches = h.matches, span_live, unknown = h.unknown, grids = ?read, "topology changed");
+            info!(
+                matches = h.matches,
+                span_live,
+                unknown = h.unknown,
+                ?grids,
+                "topology changed"
+            );
         }
         log_give_up(&action, &h, &mut gave_up_logged);
         if let KeeperAction::Restore(steps) = &action {
-            warn!(?steps, grids = ?read, "surround layout differs from the definition, restoring");
+            warn!(
+                ?steps,
+                ?grids,
+                "surround layout differs from the definition, restoring"
+            );
         }
         // An output that waits for the wall opens it when all is done, the flag below included.
         let no_worker = OPENING.lock().unwrap_or_else(|e| e.into_inner());
@@ -295,8 +309,7 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<Reacquire>, keep: KeepSur
                 cfg.wall.monitor
             ));
         }
-        // With the live wall span a read error is expected (NVAPI -130, #19): no warning.
-        if h.read_errors >= 3 && !span_live {
+        if h.read_errors >= 3 {
             warnings.push(format!(
                 "Surround layout unreadable ({} reads)",
                 h.read_errors

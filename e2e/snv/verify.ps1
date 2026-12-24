@@ -70,6 +70,9 @@ Step "api/windows: $($w.Count) window(s) since the install, last vblanks=$($last
 # 4. The engine runs from this version's folder without a window on the operator's desktop.
 $app = Join-Path $Root "app\$version"
 $engine = @(Get-Process wall-bridge -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $app 'wall-bridge.exe') })
+# The engine's own child asks the driver for the sockets (#34, #47).
+$child = @(Get-CimInstance Win32_Process -Filter "Name='wall-bridge.exe'" | Where-Object { $_.CommandLine -match '--sockets' })
+$engine = @($engine | Where-Object { $_.Id -notin @($child | ForEach-Object { $_.ProcessId }) })
 if ($engine.Count -ne 1) { throw "expected one engine from $app, found $($engine.Count)" }
 if ($engine[0].MainWindowHandle -ne [IntPtr]::Zero) { throw "engine has a window: '$($engine[0].MainWindowTitle)'" }
 Step "engine pid $($engine[0].Id), no window"
@@ -121,6 +124,18 @@ if ($gps -and ($gps.StartType -ne 'Disabled' -or $gps.Status -ne 'Stopped')) {
     throw "GraphicsPerfSvc is $($gps.StartType), $($gps.Status), expected Disabled, Stopped"
 }
 Step 'GraphicsPerfSvc off'
+
+# 4f. The driver names the card's sockets (#47); the call for the names is undocumented.
+$sockets = Invoke-RestMethod 'http://127.0.0.1:8930/api/sockets' -TimeoutSec 5
+if (-not $sockets.answers) { throw '/api/sockets: the card does not answer' }
+$connected = @($sockets.cards | Where-Object { $_.socket -and $_.display })
+if ($sockets.sockets -ne 4) {
+    throw "/api/sockets: expected 4 named sockets: $($sockets | ConvertTo-Json -Depth 6 -Compress)"
+}
+if ($child.Count -ne 1 -or $child[0].ParentProcessId -ne $engine[0].Id) {
+    throw "expected one sockets process of engine $($engine[0].Id), found: $(@($child | ForEach-Object { $_.ProcessId }) -join ', ')"
+}
+Step "sockets: $($connected.Count) of $($sockets.sockets) with a display, read by pid $($child[0].ProcessId)"
 
 # 5. The tray runs from this version's folder and its icon is promoted to the taskbar.
 $trayExe = Join-Path $app 'wall-bridge-tray.exe'

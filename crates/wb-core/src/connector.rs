@@ -1,4 +1,5 @@
-//! The socket of the card a display hangs on (#40), named only as far as Windows knows it.
+//! The socket of the card a display hangs on (#40), named by Windows or, on the whole page
+//! where the driver answers, by the list of the card's sockets (#47).
 
 use serde::{Deserialize, Serialize};
 
@@ -12,8 +13,9 @@ pub enum ConnectorKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Connector {
     pub kind: ConnectorKind,
-    /// The driver's number of the socket among those of its kind, plugged in or not. `None` =
-    /// the only one of its kind, or the driver did not say. The print on the card may differ.
+    /// Its number among the sockets of its kind, plugged in or not: from `crate::sockets` always,
+    /// from Windows only when there are more. `None` = nobody said. The print on the card may
+    /// differ.
     pub number: Option<u32>,
 }
 
@@ -24,6 +26,17 @@ pub struct TargetName {
     pub technology: i32,
     /// One-based within the adapter's targets of this technology; 0 = the only one.
     pub instance: u32,
+}
+
+impl ConnectorKind {
+    /// `NV_GPU_CONNECTOR_TYPE`, full size and mini.
+    pub fn from_nvapi(connector: u32) -> Option<ConnectorKind> {
+        match connector {
+            0x46 | 0x48 => Some(ConnectorKind::DisplayPort),
+            0x61 | 0x63 => Some(ConnectorKind::Hdmi),
+            _ => None,
+        }
+    }
 }
 
 impl Connector {

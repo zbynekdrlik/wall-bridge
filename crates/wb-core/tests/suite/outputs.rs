@@ -290,3 +290,15 @@ fn a_frozen_picture_is_on_the_wire_until_the_display_is_lost() {
     s.set_display(1, display(2), None, 1);
     assert!(wire(&s).is_null());
 }
+
+#[test]
+fn the_same_outputs_can_get_the_name_of_another_preset() {
+    let mut s = running();
+    let outputs = s.preset.plan.outputs.clone();
+    assert_eq!(outputs, three().outputs);
+    s.preset.rename("Iný");
+    assert_eq!(s.preset.running, "Iný");
+    // `/api/sockets` names the preset by its plan.
+    assert_eq!(s.preset.plan.name, "Iný");
+    assert_eq!(s.preset.plan.outputs, outputs);
+}

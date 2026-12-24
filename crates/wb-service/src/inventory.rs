@@ -3,6 +3,8 @@
 //! Reading the displays with their modes asks the card and cost the running wall 1-2 refreshes
 //! (SNV, 22.12.2026). So it is done at the engine's start, for a newly connected display and on
 //! the page's button; every other request is answered from the copy.
+//!
+//! What hangs on the card's sockets (#47) comes from a process of its own (`card.rs`).
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -10,12 +12,14 @@ use tracing::{info, warn};
 use wb_core::config::Config;
 use wb_core::display_watch::{DisplayWatch, Look};
 use wb_core::preset_edit::{same_display, Inventory, SeenDisplay, SenderInfo};
+use wb_core::sockets::{OutputId, Overview, Read, SocketWatch};
+use wb_core::status::Status;
 
 /// Requests within this long share one look at the senders, and presses of the button one read
 /// of the displays. An open page asks every 5 s (`wb_ui::presets::REFRESH`).
 pub const KEEP: Duration = Duration::from_secs(4);
 
-/// How often [`InventorySource::look`] is called.
+/// How often [`InventorySource::look`] is called and the sockets are read.
 pub const LOOK_EVERY: Duration = Duration::from_secs(5);
 
 /// Reads the displays; the given ones are known and not asked again. `None` = it failed.
@@ -33,6 +37,7 @@ pub struct InventorySource {
     read_senders: Box<dyn Fn() -> Vec<SenderInfo> + Send + Sync>,
     displays: Mutex<Displays>,
     senders: Mutex<Option<(Instant, Vec<SenderInfo>)>>,
+    sockets: Mutex<SocketWatch>,
 }
 
 impl InventorySource {
@@ -55,7 +60,36 @@ impl InventorySource {
             read_senders: Box::new(read_senders),
             displays: Mutex::new(displays),
             senders: Mutex::new(None),
+            sockets: Mutex::new(SocketWatch::new(&[], vec![])),
         }
+    }
+
+    /// The card's display ids. Without them (no NVIDIA driver) the page says that the card does
+    /// not answer.
+    pub fn name_sockets(&self, ids: &[OutputId]) {
+        let panels = self.cfg.topology.ids.clone();
+        *self.sockets.lock().expect("sockets lock poisoned") = SocketWatch::new(ids, panels);
+    }
+
+    /// A read of the sockets.
+    pub fn look_at_sockets(&self, read: Read) {
+        let mut sockets = self.sockets.lock().expect("sockets lock poisoned");
+        if sockets.look(read.clone()) {
+            match read {
+                Err(err) => warn!(%err, "the card does not say what hangs on its sockets"),
+                Ok(displays) => info!(?displays, "displays on the card's sockets"),
+            }
+        }
+    }
+
+    /// Every socket of the card and what the running preset makes of it, from the copy.
+    pub fn overview(&self, status: &Status) -> Overview {
+        let windows = {
+            let displays = self.displays.lock().expect("inventory lock poisoned");
+            displays.seen.clone()
+        };
+        let sockets = self.sockets.lock().expect("sockets lock poisoned");
+        sockets.overview(&status.preset.plan, &status.outputs, &windows)
     }
 
     /// What is there, without asking the card.
@@ -75,8 +109,14 @@ impl InventorySource {
                 }
             }
         };
-        let displays = self.displays.lock().expect("inventory lock poisoned");
-        Inventory::from_seen(displays.seen.clone(), senders, &self.cfg)
+        let seen = {
+            let displays = self.displays.lock().expect("inventory lock poisoned");
+            displays.seen.clone()
+        };
+        let mut inventory = Inventory::from_seen(seen, senders, &self.cfg);
+        let sockets = self.sockets.lock().expect("sockets lock poisoned");
+        sockets.name_displays(&mut inventory.displays);
+        inventory
     }
 
     /// The displays connected now (`wb_scanout::list_targets`). A new one is read once.

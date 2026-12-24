@@ -27,6 +27,12 @@ fn main() {
                 println!("{}", env!("CARGO_PKG_VERSION"));
                 return;
             }
+            // Started by the engine: prints what hangs on the card's sockets until its input
+            // closes (`wb_service::card`).
+            "--sockets" => {
+                let ended = wb_service::card::serve();
+                std::process::exit(i32::from(ended.is_err()));
+            }
             // Diagnostics for tests on the real PC: print the Mosaic grids, or dissolve the
             // wall into separate displays (what the keeper's first restore step does).
             "--topology" => {
@@ -147,11 +153,15 @@ fn main() {
 
     // The displays are read here, before the keeper and the outputs touch them.
     let (dcfg, scfg, spresets) = (cfg.clone(), cfg.clone(), presets.clone());
-    let inventory = Arc::new(wb_service::inventory::InventorySource::new(
+    let inventory = wb_service::inventory::InventorySource::new(
         cfg.clone(),
         move |known| wb_service::inventory::read_displays(&dcfg, known),
         move || wb_service::inventory::read_senders(&scfg, &spresets.get()),
-    ));
+    );
+    let inventory = Arc::new(inventory);
+    let watched = inventory.clone();
+    wb_service::priority::spawn_helper("sockets", move || wb_service::card::watch(&watched))
+        .expect("sockets thread");
     let watched = inventory.clone();
     wb_service::priority::spawn_helper("displays", move || wb_service::inventory::watch(&watched))
         .expect("displays thread");

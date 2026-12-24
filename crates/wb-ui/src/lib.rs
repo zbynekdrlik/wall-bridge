@@ -3,6 +3,7 @@
 //! `wb_core::dashboard`, so the text is tested on Linux.
 
 pub mod presets;
+pub mod sockets;
 
 use crate::presets::{send, EDIT_HEADER};
 use gloo_net::http::Request;
@@ -232,7 +233,9 @@ fn register_service_worker() {
 pub fn start() {
     console_error_panic_hook::set_once();
     let (status, set_status) = signal(None::<StatusView>);
-    mount_to_body(move || view! { <Dashboard status=status/> <presets::Presets status=status/> });
+    mount_to_body(
+        move || view! { <Dashboard status=status/> <sockets::Sockets/> <presets::Presets status=status/> },
+    );
     connect(set_status, 0);
     register_service_worker();
 }

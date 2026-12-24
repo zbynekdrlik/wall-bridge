@@ -1,5 +1,8 @@
 //! Serves the real dashboard and status API with a fixed status, for the Playwright test
-//! (`e2e/`; listens on all interfaces so the page can also be opened by IP, an insecure context like SNV). Usage: `cargo run -p wb-service --example dashboard_fixture -- <port> <state>`.
+//! (`e2e/`; listens on all interfaces so the page can also be opened by IP, an insecure context like SNV). Usage: `cargo run -p wb-service --example dashboard_fixture -- <port> <state> [<venue>]`
+//! (port 0 = any free one; venues: `venue.rs`).
+
+mod venue;
 
 use std::sync::{Arc, RwLock};
 use wb_core::health::{Reason, State};
@@ -16,6 +19,7 @@ async fn main() {
         Some("failed") => State::Failed(vec![Reason::DisplayNotAcquired]),
         _ => State::Ok,
     };
+    let venue = args.next();
     let display = DisplayState {
         specialized: true,
         target_acquired: true,
@@ -79,6 +83,21 @@ async fn main() {
     let asked = wb_service::api::Asked::default();
     let (st, board) = (status.clone(), asked.freeze.clone());
     std::thread::spawn(move || freeze(&st, &board));
+    let inventory = Arc::new(wb_service::inventory::InventorySource::new(
+        wb_core::config::Config::default(),
+        |_| Some(displays()),
+        senders,
+    ));
+    inventory.name_sockets(&venue::ids());
+    if let Some(v) = venue {
+        venue::enter(&v, &status, &inventory);
+    }
+    let (st, source) = (status.clone(), inventory.clone());
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines() {
+            venue::enter(&line.expect("standard input"), &st, &source);
+        }
+    });
     let app = wb_service::api::router(
         status,
         Arc::new(RwLock::new(wb_core::window_log::WindowLog::new(
@@ -86,17 +105,14 @@ async fn main() {
         ))),
         Arc::default(),
         presets,
-        Arc::new(wb_service::inventory::InventorySource::new(
-            wb_core::config::Config::default(),
-            |_| Some(displays()),
-            senders,
-        )),
+        inventory,
         asked,
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
     );
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
         .await
         .expect("bind");
+    let port = listener.local_addr().expect("address").port();
     println!("listening on {port}");
     axum::serve(
         listener,
@@ -131,14 +147,18 @@ fn switch(
     presets: &wb_service::presets::PresetStore,
     requests: std::sync::mpsc::Receiver<wb_service::presets::SwitchRequest>,
 ) {
-    let set = |p| status.write().expect("status lock").preset = p;
+    let set = |p: PresetState| {
+        let mut s = status.write().expect("status lock");
+        let plan = std::mem::take(&mut s.preset.plan);
+        s.preset = PresetState { plan, ..p };
+    };
     for r in requests {
         let before = presets.get().active;
         let name = r.preset.name.clone();
         set(PresetState {
             running: name.clone(),
             switching: true,
-            error: None,
+            ..Default::default()
         });
         presets.hold(true);
         std::thread::sleep(std::time::Duration::from_millis(
@@ -155,8 +175,8 @@ fn switch(
             let error = Some(wb_core::switcher::not_on(&name, &before, why));
             set(PresetState {
                 running: before,
-                switching: false,
                 error,
+                ..Default::default()
             });
             let _ = r.reply.send(Err(why.into()));
         } else {

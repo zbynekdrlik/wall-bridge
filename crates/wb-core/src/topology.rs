@@ -76,6 +76,16 @@ pub struct KeeperHistory {
 }
 
 impl KeeperHistory {
+    /// The wall was found whole and off the desktop; [`CONFIRM_READS`] times in a row clears
+    /// the failed restores.
+    fn count_healthy(&mut self) {
+        self.healthy += 1;
+        if self.healthy >= CONFIRM_READS {
+            self.failed_at.clear();
+            self.gave_up = false;
+        }
+    }
+
     /// Another preset runs, one that wants the Surround or one that does not (#40): what was
     /// counted for the previous one starts over.
     pub fn start_over(&mut self) {
@@ -174,8 +184,9 @@ fn wall_display_listed(def: &WallDef, grids: &[Grid]) -> bool {
 /// One keeper check. A read error never triggers an action and breaks a confirmation run.
 ///
 /// `span_live`: the engine scans out to the wall's specialized Display.Core target at the wall
-/// size. NVAPI does not list the Mosaic grid of a span that is removed from the desktop
-/// (measured on SNV 30.10.2026), so a live span counts as matching.
+/// size, so the wall is whole. `read` is not called then: NVAPI cannot read the grids of such a
+/// wall (`EnumDisplayGrids(count)` = -130, SNV 12.-13.11.2026), and the question alone held up
+/// the picture's read in the same process (#34).
 ///
 /// `specialized`: the wall's Display.Core target is marked special-purpose. A grid that NVAPI
 /// lists intact while the span is neither live nor specialized is back on the desktop: only
@@ -185,40 +196,36 @@ fn wall_display_listed(def: &WallDef, grids: &[Grid]) -> bool {
 /// [`KeeperHistory::missing`] names them.
 pub fn decide(
     def: &WallDef,
-    read: Result<Vec<Grid>, String>,
+    read: impl FnOnce() -> Result<Vec<Grid>, String>,
     span_live: bool,
     specialized: bool,
     h: &mut KeeperHistory,
     now_ms: u64,
 ) -> KeeperAction {
-    let grids = match read {
+    if span_live {
+        h.read_errors = 0;
+        h.mismatches = 0;
+        h.on_desktop = 0;
+        h.missing.clear();
+        h.unknown = false;
+        h.matches = true;
+        h.count_healthy();
+        return KeeperAction::None;
+    }
+    let grids = match read() {
         Ok(g) => g,
         Err(_) => {
             h.read_errors += 1;
             h.mismatches = 0;
             h.on_desktop = 0;
-            if span_live {
-                h.missing.clear();
-                h.unknown = false;
-                // NVAPI cannot read Mosaic while the whole wall is specialized and scanned out
-                // (EnumDisplayGrids(count) = -130, SNV 12.-13.11.2026); the live span at the
-                // wall size is the whole wall, so it matches and counts as a healthy read.
-                h.matches = true;
-                h.healthy += 1;
-                if h.healthy >= CONFIRM_READS {
-                    h.failed_at.clear();
-                    h.gave_up = false;
-                }
-            } else {
-                h.healthy = 0;
-            }
+            h.healthy = 0;
             return KeeperAction::None;
         }
     };
     h.read_errors = 0;
     // Any read that is not whole and off the desktop breaks the healthy run.
     let healthy_before = std::mem::take(&mut h.healthy);
-    h.matches = span_live || def.matches(&grids);
+    h.matches = def.matches(&grids);
     let wall_visible = grids
         .iter()
         .any(|g| g.ids.iter().any(|id| !def.keep_single.contains(id)));
@@ -243,17 +250,14 @@ pub fn decide(
     }
     if h.matches {
         h.mismatches = 0;
-        if span_live || specialized {
+        if specialized {
             h.on_desktop = 0;
             // The wall is whole and off the desktop. A restore that reported an error but
             // formed it anyway (FormGrid -191 when the TVs came on, SNV 6.11.) is not a
             // failure that should count toward giving up. A single good read between
             // collapses is not enough: the wall must stay healthy for CONFIRM_READS reads.
-            h.healthy = healthy_before + 1;
-            if h.healthy >= CONFIRM_READS {
-                h.failed_at.clear();
-                h.gave_up = false;
-            }
+            h.healthy = healthy_before;
+            h.count_healthy();
             return KeeperAction::None;
         }
         h.on_desktop += 1;

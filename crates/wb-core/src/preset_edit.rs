@@ -36,8 +36,8 @@ impl DisplayInfo {
     }
 }
 
-/// The displays joined into the wide output, as `config.toml` defines them. Which sockets they
-/// hang on is not known: while they are joined Windows shows one display.
+/// The displays joined into the wide output, as `config.toml` defines them. While they
+/// are joined Windows shows one display; their sockets are told by [`crate::sockets`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinedDisplays {
     pub count: usize,
