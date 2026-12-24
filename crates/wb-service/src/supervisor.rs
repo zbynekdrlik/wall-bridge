@@ -196,7 +196,11 @@ impl Engine {
                 }
                 Answer::AlreadyOn => {
                     self.tell(None);
-                    self.status.write().expect("status lock").preset.running = name;
+                    self.status
+                        .write()
+                        .expect("status lock")
+                        .preset
+                        .rename(&name);
                     self.save(request);
                 }
                 Answer::Switch => {

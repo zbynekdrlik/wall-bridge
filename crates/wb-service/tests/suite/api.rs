@@ -21,12 +21,12 @@ use wb_service::numbers::Numbers;
 use wb_service::presets::PresetStore;
 
 /// An empty window log, as at engine start.
-fn windows() -> SharedWindows {
+pub(crate) fn windows() -> SharedWindows {
     Arc::new(RwLock::new(WindowLog::new(WINDOW_LOG_LEN)))
 }
 
 /// A preset store on a file of its own that does not exist yet.
-fn presets() -> Arc<PresetStore> {
+pub(crate) fn presets() -> Arc<PresetStore> {
     static N: AtomicU32 = AtomicU32::new(0);
     let n = N.fetch_add(1, Ordering::SeqCst);
     let path = std::env::temp_dir().join(format!("wb-api-{}-{n}.json", std::process::id()));
@@ -119,7 +119,7 @@ async fn api_windows_rejects_a_since_that_is_not_a_number() {
     assert_eq!(code, StatusCode::BAD_REQUEST);
 }
 
-fn status() -> Status {
+pub(crate) fn status() -> Status {
     Status {
         version: env!("CARGO_PKG_VERSION").into(),
         state: State::Ok,
@@ -468,7 +468,7 @@ async fn ws_answers_a_client_close() {
     assert_eq!(answered, Ok(true), "no Close from the server within 3 s");
 }
 
-fn led(monitor: &str) -> SeenDisplay {
+pub(crate) fn led(monitor: &str) -> SeenDisplay {
     use wb_core::connector::{Connector, ConnectorKind};
     SeenDisplay {
         monitor: monitor.into(),

@@ -38,6 +38,13 @@
   .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; overflow-wrap: anywhere; }
   .card.wide { grid-column: 1 / -1; } .wide .pic, .wide .nums { max-width: 460px; }
   .card.off { opacity: .7; }
+  .card.miss { border-color: var(--bad); } .card.empty { border-style: dashed; } .free { opacity: .75; }
+  #sockets-sum { font-size: 17px; font-weight: 600; margin: 0; }
+  .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .top strong { font-size: 16px; } .top span { font-size: 13px; font-weight: 600; }
+  .what { margin: 2px 0 8px; }
+  dl { margin: 8px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 14px; }
+  dt { opacity: .7; } dd { margin: 0; text-align: right; } dd.now { font-weight: 600; }
   .pic { width: 100%; display: block; background: #8883; border-radius: 6px; margin-top: 6px; }
   .pic text { font-weight: 600; fill: #fff; text-anchor: middle; dominant-baseline: middle; }
   label { display: block; font-size: 13px; margin-top: 8px; }

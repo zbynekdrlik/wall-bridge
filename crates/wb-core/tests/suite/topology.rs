@@ -55,13 +55,13 @@ fn confirmed(read: &[Grid], h: &mut KeeperHistory, t0: u64) -> (KeeperAction, u6
     let mut t = t0;
     for _ in 1..CONFIRM_READS {
         assert_eq!(
-            decide(&def(), Ok(read.to_vec()), false, true, h, t),
+            decide(&def(), || Ok(read.to_vec()), false, true, h, t),
             KeeperAction::None
         );
         t += 10_000;
     }
     (
-        decide(&def(), Ok(read.to_vec()), false, true, h, t),
+        decide(&def(), || Ok(read.to_vec()), false, true, h, t),
         t + 10_000,
     )
 }
@@ -71,7 +71,7 @@ fn matching_topology_no_action() {
     let mut h = KeeperHistory::default();
     for t in 0..10 {
         assert_eq!(
-            decide(&def(), Ok(wall()), false, true, &mut h, t * 10_000),
+            decide(&def(), || Ok(wall()), false, true, &mut h, t * 10_000),
             KeeperAction::None
         );
     }
@@ -84,16 +84,16 @@ fn collapsed_span_restores_via_separate() {
     // Mismatching reads may be a driver mid-switch: act only on the third one in a row.
     assert_eq!(CONFIRM_READS, 3);
     assert_eq!(
-        decide(&def(), Ok(collapsed()), false, true, &mut h, 0),
+        decide(&def(), || Ok(collapsed()), false, true, &mut h, 0),
         KeeperAction::None
     );
     assert!(!h.matches);
     assert_eq!(
-        decide(&def(), Ok(collapsed()), false, true, &mut h, 10_000),
+        decide(&def(), || Ok(collapsed()), false, true, &mut h, 10_000),
         KeeperAction::None
     );
     assert_eq!(
-        decide(&def(), Ok(collapsed()), false, true, &mut h, 20_000),
+        decide(&def(), || Ok(collapsed()), false, true, &mut h, 20_000),
         KeeperAction::Restore(RESTORE.to_vec())
     );
 }
@@ -101,11 +101,11 @@ fn collapsed_span_restores_via_separate() {
 #[test]
 fn a_matching_read_breaks_the_confirmation() {
     let mut h = KeeperHistory::default();
-    decide(&def(), Ok(collapsed()), false, true, &mut h, 0);
-    decide(&def(), Ok(collapsed()), false, true, &mut h, 10_000);
-    decide(&def(), Ok(wall()), false, true, &mut h, 20_000);
+    decide(&def(), || Ok(collapsed()), false, true, &mut h, 0);
+    decide(&def(), || Ok(collapsed()), false, true, &mut h, 10_000);
+    decide(&def(), || Ok(wall()), false, true, &mut h, 20_000);
     assert_eq!(
-        decide(&def(), Ok(collapsed()), false, true, &mut h, 30_000),
+        decide(&def(), || Ok(collapsed()), false, true, &mut h, 30_000),
         KeeperAction::None
     );
 }
@@ -134,12 +134,12 @@ fn wrong_mode_is_drift() {
 #[test]
 fn failed_read_is_not_drift() {
     let mut h = KeeperHistory::default();
-    decide(&def(), Ok(wall()), false, true, &mut h, 0);
+    decide(&def(), || Ok(wall()), false, true, &mut h, 0);
     for t in 1..=3 {
         assert_eq!(
             decide(
                 &def(),
-                Err("NVAPI_ERROR".into()),
+                || Err("NVAPI_ERROR".into()),
                 false,
                 true,
                 &mut h,
@@ -150,9 +150,9 @@ fn failed_read_is_not_drift() {
     }
     assert_eq!(h.read_errors, 3);
     // A read error between mismatches breaks the confirmation run.
-    decide(&def(), Ok(collapsed()), false, true, &mut h, 40_000);
-    decide(&def(), Ok(collapsed()), false, true, &mut h, 50_000);
-    decide(&def(), Err("x".into()), false, true, &mut h, 60_000);
+    decide(&def(), || Ok(collapsed()), false, true, &mut h, 40_000);
+    decide(&def(), || Ok(collapsed()), false, true, &mut h, 50_000);
+    decide(&def(), || Err("x".into()), false, true, &mut h, 60_000);
     let (a, _) = confirmed(&collapsed(), &mut h, 70_000);
     assert!(matches!(a, KeeperAction::Restore(_)));
     assert_eq!(h.read_errors, 0, "a good read resets the error count");
@@ -197,7 +197,7 @@ fn wall_that_formed_anyway_clears_failures() {
         let mut at = next;
         for _ in 0..CONFIRM_READS {
             at += 10_000;
-            let healthy = decide(&def(), Ok(specialized.clone()), true, true, &mut h, at);
+            let healthy = decide(&def(), || Ok(specialized.clone()), true, true, &mut h, at);
             assert_eq!(healthy, KeeperAction::None);
         }
         assert_eq!(
@@ -225,7 +225,7 @@ fn one_healthy_read_between_collapses_still_gives_up() {
         h.restore_finished(next, false);
         decide(
             &def(),
-            Ok(specialized.clone()),
+            || Ok(specialized.clone()),
             true,
             true,
             &mut h,
@@ -257,7 +257,7 @@ fn healthy_run_broken_by_any_bad_read_starts_over() {
         let mut at = t;
         let mut read = |r: Result<Vec<Grid>, String>, live: bool, h: &mut KeeperHistory| {
             at += 10_000;
-            decide(&def(), r, live, live, h, at);
+            decide(&def(), || r, live, live, h, at);
             at
         };
         read(Ok(specialized.clone()), true, &mut h);
@@ -289,7 +289,7 @@ fn given_up_stays_until_the_wall_is_healthy_for_3_reads() {
     assert_eq!(a, KeeperAction::GiveUp);
     for k in 1..=CONFIRM_READS {
         at += 10_000;
-        decide(&def(), Ok(specialized.clone()), true, true, &mut h, at);
+        decide(&def(), || Ok(specialized.clone()), true, true, &mut h, at);
         assert_eq!(h.gave_up, k < CONFIRM_READS, "after {k} healthy reads");
     }
 }
@@ -371,7 +371,7 @@ fn live_specialized_span_matches_without_its_grid() {
         assert_eq!(
             decide(
                 &def(),
-                Ok(only_grabber.clone()),
+                || Ok(only_grabber.clone()),
                 true,
                 true,
                 &mut h,
@@ -386,7 +386,7 @@ fn live_specialized_span_matches_without_its_grid() {
         assert_eq!(
             decide(
                 &def(),
-                Ok(only_grabber.clone()),
+                || Ok(only_grabber.clone()),
                 false,
                 true,
                 &mut h,
@@ -422,18 +422,18 @@ fn grid_back_on_desktop_is_respecialized() {
     let mut h = KeeperHistory::default();
     for t in 0..2 {
         assert_eq!(
-            decide(&def(), Ok(wall()), false, false, &mut h, t * 10_000),
+            decide(&def(), || Ok(wall()), false, false, &mut h, t * 10_000),
             KeeperAction::None
         );
     }
     assert_eq!(
-        decide(&def(), Ok(wall()), false, false, &mut h, 20_000),
+        decide(&def(), || Ok(wall()), false, false, &mut h, 20_000),
         KeeperAction::Restore(vec![Step::Specialize])
     );
     // Specialized again (or the engine holds it): nothing to do.
     for t in 3..8 {
         assert_eq!(
-            decide(&def(), Ok(wall()), false, true, &mut h, t * 10_000),
+            decide(&def(), || Ok(wall()), false, true, &mut h, t * 10_000),
             KeeperAction::None
         );
     }
@@ -458,12 +458,12 @@ fn wall_back_on_desktop_under_the_engine_is_respecialized() {
     let live = span_live_for_test(false);
     for t in 0..2 {
         assert_eq!(
-            decide(&def(), Ok(wall()), live, false, &mut h, t * 10_000),
+            decide(&def(), || Ok(wall()), live, false, &mut h, t * 10_000),
             KeeperAction::None
         );
     }
     assert_eq!(
-        decide(&def(), Ok(wall()), live, false, &mut h, 20_000),
+        decide(&def(), || Ok(wall()), live, false, &mut h, 20_000),
         KeeperAction::Restore(vec![Step::Specialize])
     );
 }
@@ -479,7 +479,14 @@ fn panels_switched_off_are_reported_not_restored() {
     let read = vec![grid(1, 1, &[A]), grid(1, 1, &[GRABBER])];
     for k in 0..(CONFIRM_READS as u64 * 3) {
         assert_eq!(
-            decide(&def(), Ok(read.clone()), false, false, &mut h, k * 10_000),
+            decide(
+                &def(),
+                || Ok(read.clone()),
+                false,
+                false,
+                &mut h,
+                k * 10_000
+            ),
             KeeperAction::None
         );
     }
@@ -491,7 +498,7 @@ fn panels_switched_off_are_reported_not_restored() {
 fn panels_back_on_clear_the_report_and_restore() {
     let mut h = KeeperHistory::default();
     let partial = vec![grid(1, 1, &[A]), grid(1, 1, &[C])];
-    decide(&def(), Ok(partial), false, false, &mut h, 0);
+    decide(&def(), || Ok(partial), false, false, &mut h, 0);
     assert_eq!(h.missing, vec![B]);
     let separate = vec![grid(1, 1, &[A]), grid(1, 1, &[B]), grid(1, 1, &[C])];
     let (action, _) = confirmed(&separate, &mut h, 10_000);
@@ -502,18 +509,18 @@ fn panels_back_on_clear_the_report_and_restore() {
 #[test]
 fn collapsed_span_lists_no_wall_panel_and_is_not_missing() {
     let mut h = KeeperHistory::default();
-    decide(&def(), Ok(collapsed()), false, true, &mut h, 0);
+    decide(&def(), || Ok(collapsed()), false, true, &mut h, 0);
     assert!(h.missing.is_empty());
 }
 
 #[test]
 fn intact_wall_and_live_span_report_nothing_missing() {
     let mut h = KeeperHistory::default();
-    decide(&def(), Ok(wall()), false, true, &mut h, 0);
+    decide(&def(), || Ok(wall()), false, true, &mut h, 0);
     assert!(h.missing.is_empty());
     decide(
         &def(),
-        Ok(vec![grid(1, 1, &[GRABBER])]),
+        || Ok(vec![grid(1, 1, &[GRABBER])]),
         true,
         true,
         &mut h,
@@ -535,7 +542,7 @@ fn unreadable_layout_with_a_live_span_matches() {
         assert_eq!(
             decide(
                 &def(),
-                Err(MINUS_130.into()),
+                || Err(MINUS_130.into()),
                 true,
                 true,
                 &mut h,
@@ -545,7 +552,27 @@ fn unreadable_layout_with_a_live_span_matches() {
         );
         assert!(h.matches, "read {t}: the live span is the whole wall");
     }
-    assert_eq!(h.read_errors, 3, "the errors are still counted");
+}
+
+/// `EnumDisplayGrids` held up the picture's read in the same process, longer from hour to hour
+/// (24.12.2026, #34), and with a live span its answer changes nothing.
+#[test]
+fn the_driver_is_not_asked_while_the_span_is_live() {
+    let mut h = KeeperHistory::default();
+    decide(&def(), || Err(MINUS_130.into()), false, true, &mut h, 0);
+    assert_eq!(h.read_errors, 1);
+    let mut asked = 0;
+    for t in 1..=3 {
+        let read = || {
+            asked += 1;
+            Err(MINUS_130.into())
+        };
+        let action = decide(&def(), read, true, true, &mut h, t * 10_000);
+        assert_eq!(action, KeeperAction::None);
+        assert!(h.matches);
+    }
+    assert_eq!(asked, 0);
+    assert_eq!(h.read_errors, 0, "no read, no error");
 }
 
 #[test]
@@ -557,11 +584,11 @@ fn unreadable_layout_with_a_live_span_clears_failures_after_3_reads() {
     let mut at = t;
     for _ in 0..2 {
         at += 10_000;
-        decide(&def(), Err(MINUS_130.into()), true, true, &mut h, at);
+        decide(&def(), || Err(MINUS_130.into()), true, true, &mut h, at);
     }
     assert_eq!(h.failures(at), 1, "two healthy reads clear nothing");
     at += 10_000;
-    decide(&def(), Err(MINUS_130.into()), true, true, &mut h, at);
+    decide(&def(), || Err(MINUS_130.into()), true, true, &mut h, at);
     assert_eq!(h.failures(at), 0, "the third in a row clears");
 }
 
@@ -571,7 +598,7 @@ fn unreadable_layout_without_a_live_span_is_no_match() {
     for t in 0..3 {
         decide(
             &def(),
-            Err(MINUS_130.into()),
+            || Err(MINUS_130.into()),
             false,
             true,
             &mut h,
@@ -588,14 +615,14 @@ fn unreadable_layout_with_a_live_span_clears_missing_and_unknown() {
     let mut h = KeeperHistory::default();
     decide(
         &def(),
-        Ok(vec![grid(1, 1, &[A]), grid(1, 1, &[GRABBER])]),
+        || Ok(vec![grid(1, 1, &[A]), grid(1, 1, &[GRABBER])]),
         false,
         true,
         &mut h,
         0,
     );
     assert_eq!(h.missing, vec![B, C]);
-    decide(&def(), Err(MINUS_130.into()), true, true, &mut h, 10_000);
+    decide(&def(), || Err(MINUS_130.into()), true, true, &mut h, 10_000);
     assert!(h.missing.is_empty());
     assert!(!h.unknown);
 }
@@ -632,14 +659,21 @@ fn panels_off_the_desktop_are_listed_first_and_then_joined_at_once() {
     h.restore_finished(3_000, true);
     let apart = [A, B, C].map(|id| grid(1, 1, &[id])).to_vec();
     assert_eq!(
-        decide(&def(), Ok(apart.clone()), false, false, &mut h, 3_000),
+        decide(&def(), || Ok(apart.clone()), false, false, &mut h, 3_000),
         KeeperAction::Restore(RESTORE.to_vec())
     );
     // A panel that is switched off is still waited for.
     let mut h = KeeperHistory::default();
     list_panels(&mut h, 0);
     assert_eq!(
-        decide(&def(), Ok(apart[..2].to_vec()), false, false, &mut h, 3_000),
+        decide(
+            &def(),
+            || Ok(apart[..2].to_vec()),
+            false,
+            false,
+            &mut h,
+            3_000
+        ),
         KeeperAction::None
     );
     assert_eq!(h.missing, vec![C]);

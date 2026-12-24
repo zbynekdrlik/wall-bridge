@@ -7,5 +7,6 @@ mod freeze;
 mod presets;
 mod scaler;
 mod scene;
+mod sockets;
 mod subsystem;
 mod taken;
