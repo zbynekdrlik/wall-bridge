@@ -159,7 +159,7 @@ airuleset `house-stack` (Tray): Status (tooltip + menu), Open wall-bridge (dashb
 - **Installer:** NSIS installer built in CI. Installs to `C:\ProgramData\WallBridge\` (my call, the owner left the folder to this project). Registers the engine task, the tray Run key and the updater task.
 - **Moving old files:** the helper scripts move out of SongPlayer's diag folder into `WallBridge\tools\`: `displays.ps1`, the NVAPI Python scripts as reference, `capture\grab_ts.py`, `capture\lat_pair.py`.
 - **Updater:** a SYSTEM task at startup + every 6 h, reading GitHub releases (`dev-latest` for dev, stable from `main`).
-  - Patch-only on the same major.minor.
+  - Any higher version, never a downgrade (since 1.0.0, #52; before: patch-only on the same major.minor).
   - SHA256 check; the previous version is kept for rollback.
   - Kill-switch file `C:\ProgramData\WallBridge\autoupdate.disabled`.
   - Any error is a no-op.

@@ -7,14 +7,13 @@ function Test-InWindow([datetime]$Now, [int]$StartHour = 3, [int]$EndHour = 5) {
     $Now.Hour -ge $StartHour -and $Now.Hour -lt $EndHour
 }
 
-# 'install' or the reason not to: patch-only on the same major.minor, never a downgrade.
+# 'install' or the reason not to: any higher version, never the same or a lower one (#52).
 function Get-UpdateDecision([string]$Current, [string]$Candidate) {
     if (-not $Candidate) { return 'no-release' }
     $c = [version]$Candidate
     if (-not $Current) { return 'install' }
     $i = [version]$Current
     if ($c -le $i) { return 'not-newer' }
-    if ($c.Major -ne $i.Major -or $c.Minor -ne $i.Minor) { return 'not-a-patch' }
     'install'
 }
 
