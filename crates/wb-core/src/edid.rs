@@ -3,13 +3,14 @@
 //! nothing here.
 
 use crate::preset::Mode;
+use serde::{Deserialize, Serialize};
 
 const BLOCK: usize = 128;
 const DETAILED: usize = 18;
 /// The four 18-byte descriptors of the base block; the first is the preferred timing.
 const DESCRIPTORS: std::ops::Range<usize> = 54..126;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Edid {
     /// Display.Core's StableMonitorId without its last part: vendor and product, the serial
     /// number in decimal, week and year ("GSM7794575846_01_07EA_").

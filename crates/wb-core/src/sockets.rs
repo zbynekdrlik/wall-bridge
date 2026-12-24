@@ -13,7 +13,7 @@ use crate::status::{same_make, OutputStatus};
 use serde::{Deserialize, Serialize};
 
 /// A display id of the driver. A DisplayPort socket has two, one for each kind of signal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutputId {
     pub id: u32,
     /// `NV_GPU_CONNECTOR_TYPE` and the driver's location index; `None` = it did not say.
@@ -21,7 +21,7 @@ pub struct OutputId {
 }
 
 /// A display that the card sees, or an id that gave no usable answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Display {
     pub id: u32,
     /// `false` = the driver answered this id with an error, so nobody knows whether a display
@@ -35,6 +35,15 @@ pub struct Display {
 
 /// One read of the card: the displays that are there, or why it did not answer.
 pub type Read = Result<Vec<Display>, String>;
+
+/// One line of JSON from `wall-bridge.exe --sockets`, the process that asks the driver for the
+/// engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CardLine {
+    /// The first line: the card's display ids.
+    Ids(Vec<OutputId>),
+    Read(Read),
+}
 
 struct Socket {
     name: Option<Connector>,
