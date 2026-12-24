@@ -250,7 +250,7 @@ pub fn run(cfg: Config, status: Shared, reacquire: Arc<Reacquire>, keep: KeepSur
         let action = if apart {
             list_panels(&mut h, now_ms())
         } else {
-            decide(&def, read.clone(), span_live, specialized, &mut h, now_ms())
+            decide(&def, || read.clone(), span_live, specialized, &mut h, now_ms())
         };
         if was_missing != h.missing {
             warn!(missing = ?h.missing, "wall displays listed changed (missing ones are not restored)");

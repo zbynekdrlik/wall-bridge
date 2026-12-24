@@ -185,13 +185,13 @@ fn wall_display_listed(def: &WallDef, grids: &[Grid]) -> bool {
 /// [`KeeperHistory::missing`] names them.
 pub fn decide(
     def: &WallDef,
-    read: Result<Vec<Grid>, String>,
+    read: impl FnOnce() -> Result<Vec<Grid>, String>,
     span_live: bool,
     specialized: bool,
     h: &mut KeeperHistory,
     now_ms: u64,
 ) -> KeeperAction {
-    let grids = match read {
+    let grids = match read() {
         Ok(g) => g,
         Err(_) => {
             h.read_errors += 1;
