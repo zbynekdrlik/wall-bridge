@@ -100,7 +100,7 @@ A Cargo workspace. Decision logic lives in pure crates that build, test and muta
 
 ### Engine behaviour
 
-- **Steady state:** the MVP pacing is unchanged. Each new picture is shown at vblank `belongs + 2`, and repeats fill the gaps. Same metrics as today's `window` line.
+- **Steady state:** the MVP pacing is unchanged. Each new picture is shown at vblank `belongs + 2`, and repeats fill the gaps. Since 1.0.1 (#55) a picture of a source with a steady beat (30 or 60 fps) is shown one beat after the last one instead, if it is there in time: Arena is late by up to a refresh while it receives network pictures. Same metrics as today's `window` line.
 - **Spout loss:** the sender is gone or the handle changed. No new pictures with an unchanged handle is a static scene, not a loss: the reader is refreshed, not re-opened (#34: re-opening it leaked 33 MB of GPU memory per open).
   - The engine re-opens the sender and keeps the last picture on the wall meanwhile (never black for a missing sender).
   - Status shows `sender: lost` with its age.

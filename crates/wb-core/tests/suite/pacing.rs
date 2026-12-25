@@ -456,3 +456,24 @@ fn a_60_fps_source_keeps_its_beat_too() {
     assert!(w.runs[0] + 1 >= total, "runs {:?}", w.runs);
     assert_eq!(w.drops, 0);
 }
+
+#[test]
+fn the_beat_counts_from_the_eleventh_picture_after_the_first() {
+    // Phase 0.1, the 0.6 later one is nearer to the next interval: alone it shows a vblank later.
+    let late_at = |k: usize| {
+        let (_, delays) = replay(&beat(|i| if i == k { 0.2 } else { -0.4 }));
+        delays[k]
+    };
+    assert!((late_at(10) - 2.3).abs() < 0.01, "{}", late_at(10));
+    assert!((late_at(11) - 1.3).abs() < 0.01, "{}", late_at(11));
+}
+
+#[test]
+fn a_source_that_jumped_ahead_loses_no_picture() {
+    // Two pictures 1.45 vblanks early: the second one's own vblank is the first one's.
+    let (w, delays) = replay(&beat(|i| if i >= 100 { -1.65 } else { -0.2 }));
+    assert_eq!(w.drops, 0);
+    assert_eq!(delays.len(), 200);
+    // A vblank more than its phase alone asks for: the beat moves only when it has to.
+    assert!((delays[110] - 2.15).abs() < 0.01, "delay {}", delays[110]);
+}

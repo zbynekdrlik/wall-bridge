@@ -219,11 +219,11 @@ impl Pacer {
             _ => alone,
         };
         let step = self.interval_vb.round();
-        let steady = step >= 1.0 && (self.interval_vb - step).abs() < BEAT_TOLERANCE;
+        let steady = step >= 1.0 && within(self.interval_vb - step, BEAT_TOLERANCE);
         let err = self.beat.map(|last| now_vb - (last.line + step));
         let beat = match (self.beat, err) {
-            (Some(last), Some(err)) if steady && err.abs() <= LINE_LOST_VB => {
-                let off = err.abs() > LINE_OFF_VB;
+            (Some(last), Some(err)) if steady && within(err, LINE_LOST_VB) => {
+                let off = !within(err, LINE_OFF_VB);
                 let line = match (off, last.off) {
                     (true, true) => now_vb, // twice in a row: the source has moved
                     (true, false) => now_vb - err,
@@ -286,12 +286,16 @@ impl Pacer {
 fn on_beat(shown_at: u64, step: u64, line: f64, now_vb: f64) -> u64 {
     let ideal = line + LINE_DELAY_VB;
     let next = shown_at + step;
-    let at = if (next as f64 - ideal).abs() > BEAT_SLACK_VB {
-        ideal.round() as u64
-    } else {
+    let at = if within(next as f64 - ideal, BEAT_SLACK_VB) {
         next
+    } else {
+        ideal.round() as u64
     };
     let earliest = (now_vb + COPY_VB).ceil() as u64;
     // After the last picture, or that one would never be seen.
     at.max(earliest).max(shown_at + 1)
+}
+
+fn within(x: f64, limit: f64) -> bool {
+    (-limit..=limit).contains(&x)
 }
