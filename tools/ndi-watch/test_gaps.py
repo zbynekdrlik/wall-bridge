@@ -38,6 +38,34 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(len(gaps), 1)
         self.assertEqual(gaps[0].side, "transport")
 
+    def test_pictures_our_receiver_let_go_are_not_the_senders_gap(self):
+        t = Tracker()
+        for i in range(10):
+            t.feed(100 + i * FRAME, i * TICK)
+        # Four pictures let go here: the next one is five frames later on both clocks.
+        gap = t.feed(100 + 14 * FRAME, 14 * TICK, dropped=4)
+        self.assertEqual((gap.side, gap.dropped), ("receiver", 4))
+        self.assertEqual((t.summary.gaps, t.summary.sender_gaps, t.summary.dropped), (1, 0, 4))
+
+    def test_the_count_may_come_a_frame_before_the_jump(self):
+        t = Tracker()
+        for i in range(10):
+            t.feed(100 + i * FRAME, i * TICK, dropped=3 if i == 9 else 0)
+        self.assertEqual(t.feed(100 + 13 * FRAME, 13 * TICK).side, "receiver")
+
+    def test_a_sender_pause_with_one_picture_let_go_stays_the_senders(self):
+        t = Tracker()
+        for i in range(10):
+            t.feed(100 + i * FRAME, i * TICK)
+        self.assertEqual(t.feed(100 + 20 * FRAME, 20 * TICK, dropped=1).side, "sender")
+
+    def test_an_old_count_does_not_excuse_a_later_sender_gap(self):
+        t = Tracker()
+        t.feed(100, 0, dropped=5)
+        for i in range(1, 120):
+            t.feed(100 + i * FRAME, i * TICK)
+        self.assertEqual(t.feed(100 + 124 * FRAME, 124 * TICK).side, "sender")
+
     def test_two_frame_jitter_is_not_a_gap(self):
         t = Tracker()
         frames = [(100.0, 0), (100 + 2 * FRAME, 2 * TICK)]

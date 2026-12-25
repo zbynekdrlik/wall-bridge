@@ -43,6 +43,10 @@ int NDIlib_recv_capture_v2(void *r, video_t *v, void *a, void *m, uint32_t ms) {
 void NDIlib_recv_free_video_v2(void *r, const video_t *v) {
     if (r == &live && v->p_data) { free(v->p_data); live--; }
 }
+typedef struct { int64_t video_frames, audio_frames, metadata_frames; } performance_t;
+void NDIlib_recv_get_performance(void *r, performance_t *total, performance_t *dropped) {
+    if (r == &live && !total) { dropped->video_frames = 7; dropped->audio_frames = 8; }
+}
 int NDIlib_recv_get_no_connections(void *r) { return known ? 1 + live : 0; }
 """
 
@@ -70,6 +74,7 @@ class NdiTest(unittest.TestCase):
         self.assertEqual(lib.connections(recv), 2)  # the stand-in counts the frame held
         lib.free(recv, v)
         self.assertEqual(lib.connections(recv), 1)
+        self.assertEqual(lib.dropped(recv), 7)
         self.assertEqual(lib.capture(recv, 200)[0], ndi.FRAME_STATUS_CHANGE)
         lib.destroy(recv)
         self.assertEqual(lib.connections(recv), 0)
