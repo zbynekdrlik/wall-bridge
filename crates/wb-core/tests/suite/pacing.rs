@@ -332,3 +332,108 @@ fn long_hold_threshold_is_nine_vblanks() {
     assert_eq!(hold_between(8), None);
     assert_eq!(hold_between(9), Some(9));
 }
+
+/// The wall's refresh in microseconds (59.978 Hz).
+const REFRESH_US: f64 = 1e6 / 59.978;
+
+/// Arrival times (µs) of Arena's pictures on resolume-snv, 25.12.2026, while it received the
+/// two NDI sources of songs-snv (#55): 49 s each, 30 pictures a second, up to a refresh late.
+const SONGS: [&str; 2] = [
+    include_str!("../data/arrivals_songs_1.txt"),
+    include_str!("../data/arrivals_songs_2.txt"),
+];
+
+/// Replays arrival times in vblanks. Returns the window, and for each picture shown its delay.
+fn replay(arrivals: &[f64]) -> (wb_core::pacing::PacingWindow, Vec<f64>) {
+    let mut p = Pacer::new(5);
+    let mut at = [0.0; 5];
+    let mut delays = Vec::new();
+    let mut next = arrivals.iter().peekable();
+    for vb in 0..arrivals.last().unwrap().ceil() as u64 + 4 {
+        if let Show::New(slot) = p.on_vblank() {
+            delays.push(vb as f64 - at[slot]);
+        }
+        while let Some(t) = next.next_if(|t| **t < (vb + 1) as f64) {
+            at[p.arrive(t - vb as f64)] = *t;
+        }
+    }
+    (p.window(), delays)
+}
+
+/// Pictures that stood for another number of vblanks than two.
+fn uneven(w: &wb_core::pacing::PacingWindow) -> u64 {
+    w.runs.iter().sum::<u64>() - w.runs[1]
+}
+
+#[test]
+fn late_pictures_of_a_steady_source_keep_the_beat() {
+    for trace in SONGS {
+        // The phase between Arena and the wall is arbitrary: try them all.
+        for phase in 0..10 {
+            let arrivals: Vec<f64> = trace
+                .split_whitespace()
+                .map(|t| t.parse::<f64>().unwrap() / REFRESH_US + phase as f64 / 10.0)
+                .collect();
+            let (w, delays) = replay(&arrivals);
+            // 49 s: at most 3 uneven pictures in 10 s, where each picture judged alone gave 7 to 15.
+            assert!(uneven(&w) <= 15, "phase {phase}: runs {:?}", w.runs);
+            assert!(w.drops <= 2, "phase {phase}: {} drops", w.drops);
+            let mean = delays.iter().sum::<f64>() / delays.len() as f64;
+            assert!((1.2..1.75).contains(&mean), "phase {phase}: delay {mean}");
+            // Shown at the vblank after its arrival at the earliest, with time to copy it.
+            let least = delays.iter().cloned().fold(9.0, f64::min);
+            assert!(least >= 0.2, "phase {phase}: least delay {least}");
+        }
+    }
+}
+
+/// 200 pictures every 2 vblanks from phase 0.5; `shift(i)` moves picture i.
+fn beat(shift: impl Fn(usize) -> f64) -> Vec<f64> {
+    (0..200).map(|i| 0.5 + 2.0 * i as f64 + shift(i)).collect()
+}
+
+#[test]
+fn one_late_picture_does_not_move_the_beat() {
+    let (w, _) = replay(&beat(|i| if i == 100 { 0.9 } else { 0.0 }));
+    assert_eq!(uneven(&w), 0, "runs {:?}", w.runs);
+    let (w, _) = replay(&beat(|i| if i == 100 { -0.9 } else { 0.0 }));
+    assert_eq!(uneven(&w), 0, "runs {:?}", w.runs);
+}
+
+#[test]
+fn a_picture_too_late_for_its_vblank_is_shown_at_the_next_one() {
+    // Expected at vblank n + 1.5, there only at n + 1.4: too late to copy it for n + 1.5.
+    let (w, delays) = replay(&beat(|i| if i == 100 { 1.4 } else { 0.0 }));
+    assert_eq!(w.runs[2], 1, "runs {:?}", w.runs);
+    assert_eq!(w.runs[0], 1, "runs {:?}", w.runs);
+    assert!((delays[100] - 1.1).abs() < 0.01, "delay {}", delays[100]);
+    assert!((delays[101] - 1.5).abs() < 0.01, "delay {}", delays[101]);
+}
+
+#[test]
+fn a_source_that_really_moved_gets_its_new_beat() {
+    // Arena left out one refresh: every picture from the 100th on comes one vblank later.
+    let (w, delays) = replay(&beat(|i| if i >= 100 { 1.0 } else { 0.0 }));
+    assert_eq!(uneven(&w), 1, "one step, no wobble: runs {:?}", w.runs);
+    assert!((delays[110] - 1.5).abs() < 0.01, "delay {}", delays[110]);
+    let (w, delays) = replay(&beat(|i| if i >= 100 { -1.0 } else { 0.0 }));
+    assert_eq!(uneven(&w), 1, "one step, no wobble: runs {:?}", w.runs);
+    assert!((delays[110] - 1.5).abs() < 0.01, "delay {}", delays[110]);
+}
+
+#[test]
+fn a_slow_drift_moves_the_beat_one_step_at_a_time() {
+    // The source's clock is off by one vblank in 100 pictures.
+    let (w, delays) = replay(&beat(|i| i as f64 / 100.0));
+    assert!(uneven(&w) <= 2, "runs {:?}", w.runs);
+    for d in delays {
+        assert!((0.2..=2.6).contains(&d), "delay {d}");
+    }
+}
+
+#[test]
+fn a_pause_starts_a_new_beat() {
+    let (_, delays) = replay(&beat(|i| if i >= 100 { 7.3 } else { 0.0 }));
+    assert!((delays[100] - 1.2).abs() < 0.01, "delay {}", delays[100]);
+    assert!((delays[110] - 1.2).abs() < 0.01, "delay {}", delays[110]);
+}
