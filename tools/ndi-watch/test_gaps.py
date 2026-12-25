@@ -104,17 +104,20 @@ class ReconnectTest(unittest.TestCase):
     """The ports of the songs PC change at its restart, so a silent source is looked up again."""
 
     def test_a_source_that_sends_keeps_its_receiver(self):
-        self.assertFalse(reconnect_due(now=1000.0, last_frame=999.9, connected_at=0.0))
+        self.assertFalse(reconnect_due(now=1000.0, last_frame=999.9, connected_at=0.0, connections=0))
 
     def test_a_short_pause_keeps_the_receiver(self):
-        self.assertFalse(reconnect_due(1000.0 + RECONNECT_S, last_frame=1000.0, connected_at=0.0))
+        self.assertFalse(reconnect_due(1000.0 + RECONNECT_S, last_frame=1000.0, connected_at=0.0, connections=0))
 
     def test_a_silent_source_gets_a_new_receiver(self):
-        self.assertTrue(reconnect_due(1000.1 + RECONNECT_S, last_frame=1000.0, connected_at=0.0))
+        self.assertTrue(reconnect_due(1000.1 + RECONNECT_S, last_frame=1000.0, connected_at=0.0, connections=0))
 
     def test_the_new_receiver_gets_its_time_too(self):
-        self.assertFalse(reconnect_due(1100.0, last_frame=1000.0, connected_at=1099.0))
-        self.assertTrue(reconnect_due(1100.0, last_frame=1000.0, connected_at=1094.0))
+        self.assertFalse(reconnect_due(1100.0, last_frame=1000.0, connected_at=1099.0, connections=0))
+        self.assertTrue(reconnect_due(1100.0, last_frame=1000.0, connected_at=1094.0, connections=0))
+
+    def test_a_connected_source_that_pauses_keeps_its_receiver(self):
+        self.assertFalse(reconnect_due(1100.0, last_frame=1000.0, connected_at=0.0, connections=1))
 
 
 if __name__ == "__main__":
