@@ -22,9 +22,13 @@ Describe 'Get-UpdateDecision' {
         Get-UpdateDecision '0.2.3' '0.2.1' | Should -Be 'not-newer'
         Get-UpdateDecision '0.2.3' '0.2.3' | Should -Be 'not-newer'
     }
-    It 'patch only' {
-        Get-UpdateDecision '0.2.3' '0.3.0' | Should -Be 'not-a-patch'
-        Get-UpdateDecision '0.2.3' '1.2.4' | Should -Be 'not-a-patch'
+    It 'installs a new function and a new generation' {
+        Get-UpdateDecision '1.0.3' '1.1.0' | Should -Be 'install'
+        Get-UpdateDecision '0.2.37' '1.0.0' | Should -Be 'install'
+    }
+    It 'never goes back a function or a generation' {
+        Get-UpdateDecision '1.1.0' '1.0.9' | Should -Be 'not-newer'
+        Get-UpdateDecision '1.0.0' '0.2.37' | Should -Be 'not-newer'
     }
     It 'compares numerically' { Get-UpdateDecision '0.2.9' '0.2.10' | Should -Be 'install' }
     It 'fresh box installs' { Get-UpdateDecision '' '0.2.0' | Should -Be 'install' }
