@@ -7,7 +7,7 @@ paths:
 
 - Watches the two NDI sources Arena on songs-snv (10.77.9.26) sends to Arena on resolume-snv: `SONGS-SNV (Arena - BG)` and `SONGS-SNV (Arena - TXT)`, both 1920x1080 UYVA at 60 fps (9.11.).
   - Since 22.12.2026 also `SONGS-SNV (TXT)`, the output of wall-songs itself (zbynekdrlik/wall-songs#2 is judged on it).
-- Sources go by name, never by port: NDI deals the ports out at each program start. On 24.12.2026 a restart of songs-snv swapped them, and the log had wall-songs' pictures under Arena's names from 18:36 to 18:41 CET. A receiver that lost its source returns to the old port, so a source silent for 5 s gets a new receiver.
+- Sources go by name, never by port: NDI deals the ports out at each program start. On 24.12.2026 a restart of songs-snv swapped them, and the log had wall-songs' pictures under Arena's names from 18:36 to 18:41 CET. A receiver that lost its source returns to the old port, so a source gone for 5 s (0 connections) gets a new receiver. Not covered: another sender that takes the old port within those 5 s.
 - It runs on dev1 (10.77.9.195, same LAN), not on the production PCs. Receiving at the highest bandwidth reuses the sender's single encode; the lowest bandwidth would make the songs-snv laptop encode an extra proxy stream.
 - Service: systemd `--user` unit `ndi-watch` (linger is on). The unit file is a symlink from `~/.config/systemd/user/` to `tools/ndi-watch/ndi-watch.service`, so it runs the dev checkout.
   - Venv: `~/.local/share/ndi-watch/venv` (`pip install -r tools/ndi-watch/requirements.txt`). `ndi-python` bundles libndi; nothing system-wide.
@@ -15,6 +15,7 @@ paths:
 - Log: `~/.local/state/ndi-watch/ndi-watch.YYYY-MM-DD.jsonl` (UTC).
   - `gap side=sender`: the sender's own timestamps jumped too, so songs-snv produced no frames. `side=transport`: frames were stamped on time but arrived late.
   - `side=unknown`: a frame had no sender timestamp. `loop_ms` on a gap: the longest time ndi-watch itself spent outside `recv_capture` since the previous frame; a gap close to it is on dev1, not on the network.
-  - `stall`/`resume`: no frame for 1 s or more, then its length. `minute`: frames, gaps and max intervals per minute.
+  - `stall`/`resume`: no frame for 1 s or more, then its length and the number of new receivers in it. `minute`: frames, gaps and max intervals per minute.
   - At 60 fps a gap is over 41.7 ms (2.5 frames); single 42-43 ms gaps also occur on an idle picture and are noise. A visible freeze is 150 ms or more.
+  - Many `status_change`, on BG with `format` UYVY/UYVA in turn: wall-songs' switch is changing the program (zbynekdrlik/wall-songs#23), not a network fault. On the evening of 24.12.2026 most gaps were such changes.
 - Tests: `python3 -m unittest -v test_gaps` in `tools/ndi-watch` (pure, no NDI needed); CI runs them in `test-linux`.

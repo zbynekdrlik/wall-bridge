@@ -15,13 +15,16 @@ from dataclasses import dataclass, field
 GAP_FACTOR = 2.5
 # NDIlib_recv_timestamp_undefined: the sender did not stamp the frame.
 TIMESTAMP_UNDEFINED = 0x7FFFFFFFFFFFFFFF
-# A source silent for longer gets a new receiver, found by name (reconnect_due).
+# A source gone for longer gets a new receiver, found by name (reconnect_due).
 RECONNECT_S = 5.0
 
 
-def reconnect_due(now: float, last_frame: float, connected_at: float) -> bool:
-    """A receiver that lost its source goes back to the old port, whoever sends there now."""
-    return now - max(last_frame, connected_at) > RECONNECT_S
+def reconnect_due(now: float, last_frame: float, connected_at: float, connections: int) -> bool:
+    """A receiver that lost its source goes back to the old port, whoever sends there now.
+
+    One that is still connected keeps its source: that only sends nothing at the moment.
+    """
+    return connections == 0 and now - max(last_frame, connected_at) > RECONNECT_S
 
 
 @dataclass

@@ -71,6 +71,7 @@ def watch(name: str, log: Log) -> None:
         return
     log.write(name, "connect")
     connected_at = time.time()
+    reconnects = 0  # new receivers since the last frame
 
     tracker = Tracker()
     fmt = None
@@ -95,8 +96,10 @@ def watch(name: str, log: Log) -> None:
                     log.write(name, "format", now, xres=cur[0], yres=cur[1],
                               rate_n=cur[2], rate_d=cur[3], fourcc=cur[4])
                 if stalled:
-                    log.write(name, "resume", now, stalled_ms=round((now - last_frame) * 1000))
+                    log.write(name, "resume", now, stalled_ms=round((now - last_frame) * 1000),
+                              reconnects=reconnects)
                     stalled = False
+                reconnects = 0
                 gap = tracker.feed(now, stamp)
                 if gap:
                     send = None if gap.send_ms is None else round(gap.send_ms, 1)
@@ -112,13 +115,16 @@ def watch(name: str, log: Log) -> None:
                 tracker.reset()
                 log.write(name, "stall", now, since=utc(last_frame),
                           connections=ndi.recv_get_no_connections(recv))
-            if kind == ndi.FRAME_TYPE_NONE and reconnect_due(now, last_frame, connected_at):
+            if kind == ndi.FRAME_TYPE_NONE and reconnect_due(
+                now, last_frame, connected_at, ndi.recv_get_no_connections(recv)
+            ):
                 ndi.recv_destroy(recv)
                 recv = connect(name)
                 if recv is None:
                     log.write(name, "error", reason="recv_create_v3 returned None")
                     return
                 connected_at = time.time()
+                reconnects += 1
             tracker.tick(now)
             for s in tracker.take_finished():
                 log.write(name, "minute", s.start, frames=s.frames, gaps=s.gaps,
