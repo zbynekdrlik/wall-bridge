@@ -66,6 +66,14 @@ class TrackerTest(unittest.TestCase):
             t.feed(100 + i * FRAME, i * TICK)
         self.assertEqual(t.feed(100 + 124 * FRAME, 124 * TICK).side, "sender")
 
+    def test_pictures_let_go_during_a_stall_do_not_excuse_the_sender(self):
+        t = Tracker()
+        t.feed(99, 0)
+        t.reset()
+        for i in range(20):
+            t.feed(100 + i * FRAME, i * TICK, dropped=10 if i == 0 else 0)
+        self.assertEqual(t.feed(100 + 30 * FRAME, 30 * TICK).side, "sender")
+
     def test_two_frame_jitter_is_not_a_gap(self):
         t = Tracker()
         frames = [(100.0, 0), (100 + 2 * FRAME, 2 * TICK)]

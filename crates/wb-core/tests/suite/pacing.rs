@@ -446,15 +446,39 @@ fn a_pause_starts_a_new_beat() {
 }
 
 #[test]
-fn a_60_fps_source_keeps_its_beat_too() {
-    // Every 10th picture 0.6 vblanks late.
-    let arrivals: Vec<f64> = (0..600)
-        .map(|i| 0.3 + i as f64 + if i % 10 == 9 { 0.6 } else { 0.0 })
+fn a_change_to_60_fps_leaves_no_delay() {
+    for phase in 0..20 {
+        let first = phase as f64 / 20.0;
+        let arrivals: Vec<f64> = (0..200)
+            .map(|i| first + 2.0 * i as f64)
+            .chain((1..=400).map(|i| first + 398.0 + i as f64))
+            .collect();
+        let (w, delays) = replay(&arrivals);
+        let before = delays[150];
+        let after = delays[delays.len() - 1];
+        assert!(
+            after < before + 0.01,
+            "phase {phase}: {before} then {after}"
+        );
+        assert!(w.drops <= 1, "phase {phase}: {} drops", w.drops);
+    }
+}
+
+#[test]
+fn a_change_from_60_to_30_fps_is_even_at_once() {
+    let arrivals: Vec<f64> = (0..400)
+        .map(|i| 0.1 + i as f64)
+        .chain((1..=200).map(|i| 499.1 - 100.0 + 2.0 * i as f64))
         .collect();
     let (w, _) = replay(&arrivals);
-    let total: u64 = w.runs.iter().sum();
-    assert!(w.runs[0] + 1 >= total, "runs {:?}", w.runs);
-    assert_eq!(w.drops, 0);
+    assert_eq!(w.runs[2], 0, "runs {:?}", w.runs);
+}
+
+#[test]
+fn more_pictures_than_vblanks_do_not_stop_the_wall() {
+    let arrivals: Vec<f64> = (0..6000).map(|i| 0.3 + i as f64 * 0.98).collect();
+    let (w, _) = replay(&arrivals);
+    assert!(w.new * 100 >= w.vblanks * 98, "{} of {}", w.new, w.vblanks);
 }
 
 #[test]
