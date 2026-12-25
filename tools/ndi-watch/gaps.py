@@ -82,6 +82,7 @@ class Tracker:
         """Forget the last frame, e.g. after a reconnect (that pause is logged apart)."""
         self.last_recv = None
         self.last_send = None
+        self.pending_drops = 0
 
     def feed(self, recv: float, send: int, dropped: int = 0) -> Gap | None:
         """dropped: pictures the library let go since the last call."""
@@ -89,7 +90,7 @@ class Tracker:
         s = self.summary
         s.frames += 1
         s.dropped += dropped
-        if dropped:
+        if dropped and self.last_recv is not None:
             self.pending_drops += dropped
             self.pending_since = recv
         elif recv - self.pending_since > DROP_SEEN_S:

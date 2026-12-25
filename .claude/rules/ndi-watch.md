@@ -15,7 +15,7 @@ paths:
   - `systemctl --user` needs `XDG_RUNTIME_DIR=/run/user/$(id -u)` in this shell.
 - Log: `~/.local/state/ndi-watch/ndi-watch.YYYY-MM-DD.jsonl` (UTC).
   - `gap side=sender`: the sender's own timestamps jumped too, so songs-snv produced no frames. `side=transport`: frames were stamped on time but arrived late.
-  - `side=receiver` (since 25.12.2026, #54): our own receiver let pictures go because dev1 was too busy (`dropped`). Before, such gaps stood in the log as `side=sender`: do not trust old sender gaps from times when dev1 was loaded.
+  - `side=receiver` (since 25.12.2026, #54): our own receiver let pictures go because dev1 was too busy (`dropped`). Before, such gaps stood in the log as `side=sender`: do not trust old sender gaps from times when dev1 was loaded. If `recv_ms` is far above `send_ms` and `loop_ms` is small, a burst after a network pause may have filled the queue instead.
   - `side=unknown`: a frame had no sender timestamp. `loop_ms` on a gap: the longest time ndi-watch itself spent outside `recv_capture` since the previous frame; a gap close to it is on dev1, not on the network.
   - `stall`/`resume`: no frame for 1 s or more, then its length and the number of new receivers in it. `minute`: frames, gaps and max intervals per minute.
   - At 60 fps a gap is over 41.7 ms (2.5 frames); single 42-43 ms gaps also occur on an idle picture and are noise. A visible freeze is 150 ms or more.

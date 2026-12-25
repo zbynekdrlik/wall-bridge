@@ -7,7 +7,8 @@
 //! Arena is often late by more than half a refresh while it receives network pictures (#55), and
 //! there one picture alone cannot tell its interval. So as long as the pictures come in a steady
 //! beat (30 fps: every 2nd vblank), each is shown one beat after the last one, if it is there in
-//! time. A line of expected arrivals tells when the source itself has moved.
+//! time. A line of expected arrivals tells when the source itself has moved. At 60 fps there is no
+//! room to catch up after a late picture, so there each one is judged alone.
 
 use serde::Serialize;
 
@@ -21,6 +22,9 @@ const INTERVAL_ALPHA: f64 = 0.05;
 const BEAT_TOLERANCE: f64 = 0.15;
 /// This many pictures with such a mean make it one; a pause starts the count again.
 const BEAT_PICTURES: u32 = 10;
+/// So many pictures after a moved one may still wait for their turn. Then one is dropped, or a
+/// source at 60 fps would stay late for good.
+const MOVED_PICTURES: u32 = 3;
 /// Weight of an arrival's distance from the line of expected arrivals in moving that line.
 const LINE_ALPHA: f64 = 0.05;
 /// An arrival this far off the line says nothing about it, unless the next one is off too.
@@ -76,8 +80,8 @@ struct Beat {
     line: f64,
     /// The vblank it is shown at.
     shown_at: u64,
-    /// The beat moved it from the vblank it says by itself.
-    moved: bool,
+    /// The pictures after it that may still be moved behind it.
+    moved: u32,
     /// It was further off the line than [`LINE_OFF_VB`].
     off: bool,
     /// Pictures so far with the mean interval on a whole number.
@@ -215,11 +219,15 @@ impl Pacer {
         let by_itself = alone;
         // After a picture the beat has moved, or that one would never be seen.
         let alone = match self.beat {
-            Some(last) if last.moved => alone.max(last.shown_at + 1),
+            Some(last) if last.moved > 0 => alone.max(last.shown_at + 1),
             _ => alone,
         };
+        let moved = match self.beat {
+            Some(last) if alone != by_itself => last.moved - 1,
+            _ => 0,
+        };
         let step = self.interval_vb.round();
-        let steady = step >= 1.0 && within(self.interval_vb - step, BEAT_TOLERANCE);
+        let steady = step >= 2.0 && within(self.interval_vb - step, BEAT_TOLERANCE);
         let err = self.beat.map(|last| now_vb - (last.line + step));
         let beat = match (self.beat, err) {
             (Some(last), Some(err)) if steady && within(err, LINE_LOST_VB) => {
@@ -229,15 +237,16 @@ impl Pacer {
                     (true, false) => now_vb - err,
                     (false, _) => now_vb - err + LINE_ALPHA * err,
                 };
-                let shown_at = if last.pictures < BEAT_PICTURES {
-                    alone
+                let (shown_at, moved) = if last.pictures < BEAT_PICTURES {
+                    (alone, moved)
                 } else {
-                    on_beat(last.shown_at, step as u64, line, now_vb)
+                    let at = on_beat(last.shown_at, step as u64, line, now_vb);
+                    (at, if at == by_itself { 0 } else { MOVED_PICTURES })
                 };
                 Beat {
                     line,
                     shown_at,
-                    moved: shown_at != by_itself,
+                    moved,
                     off: off && !last.off,
                     pictures: last.pictures.saturating_add(1),
                 }
@@ -245,7 +254,7 @@ impl Pacer {
             _ => Beat {
                 line: now_vb,
                 shown_at: alone,
-                moved: alone != by_itself,
+                moved,
                 off: false,
                 pictures: 0,
             },
