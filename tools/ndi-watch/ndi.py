@@ -50,6 +50,10 @@ class VideoFrame(c.Structure):
         return self.fourcc_raw.to_bytes(4, "little").decode("ascii", "replace")
 
 
+class Performance(c.Structure):
+    _fields_ = [("video", c.c_int64), ("audio", c.c_int64), ("metadata", c.c_int64)]
+
+
 class Ndi:
     """One loaded and initialized NDI library."""
 
@@ -66,6 +70,7 @@ class Ndi:
             ("NDIlib_recv_capture_v2", c.c_int, [p, c.POINTER(VideoFrame), p, p, c.c_uint32]),
             ("NDIlib_recv_free_video_v2", None, [p, c.POINTER(VideoFrame)]),
             ("NDIlib_recv_get_no_connections", c.c_int, [p]),
+            ("NDIlib_recv_get_performance", None, [p, p, c.POINTER(Performance)]),
         ):
             f = getattr(lib, name)
             f.restype, f.argtypes = result, args
@@ -98,3 +103,9 @@ class Ndi:
 
     def connections(self, recv: int) -> int:
         return self._lib.NDIlib_recv_get_no_connections(recv)
+
+    def dropped(self, recv: int) -> int:
+        """Video frames this receiver let go since it was made."""
+        d = Performance()
+        self._lib.NDIlib_recv_get_performance(recv, None, c.byref(d))
+        return d.video

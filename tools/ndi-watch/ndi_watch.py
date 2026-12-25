@@ -57,6 +57,7 @@ def watch(name: str, library: str, log: Log) -> None:
     log.write(name, "connect", library=os.path.realpath(library), version=lib.version())
     connected_at = time.time()
     reconnects = 0  # new receivers since the last frame
+    dropped = 0  # pictures this receiver let go so far
 
     tracker = Tracker()
     fmt = None
@@ -85,12 +86,13 @@ def watch(name: str, library: str, log: Log) -> None:
                               reconnects=reconnects)
                     stalled = False
                 reconnects = 0
-                gap = tracker.feed(now, stamp)
+                before, dropped = dropped, lib.dropped(recv)
+                gap = tracker.feed(now, stamp, dropped - before)
                 if gap:
                     send = None if gap.send_ms is None else round(gap.send_ms, 1)
                     log.write(name, "gap", now, side=gap.side, recv_ms=round(gap.recv_ms, 1),
                               send_ms=send, expected_ms=round(gap.expected_ms, 2),
-                              loop_ms=round(loop_ms, 1), timecode=timecode)
+                              dropped=gap.dropped, loop_ms=round(loop_ms, 1), timecode=timecode)
                 last_frame = now
             elif kind == ndi.FRAME_STATUS_CHANGE:
                 log.write(name, "status_change", now,
@@ -113,10 +115,12 @@ def watch(name: str, library: str, log: Log) -> None:
                     return
                 connected_at = time.time()
                 reconnects += 1
+                dropped = 0
             tracker.tick(now)
             for s in tracker.take_finished():
                 log.write(name, "minute", s.start, frames=s.frames, gaps=s.gaps,
-                          sender_gaps=s.sender_gaps, max_recv_ms=round(s.max_recv_ms, 1),
+                          sender_gaps=s.sender_gaps, dropped=s.dropped,
+                          max_recv_ms=round(s.max_recv_ms, 1),
                           max_send_ms=round(s.max_send_ms, 1))
         except Exception as e:  # keep receiving; a dead watcher would end the whole service
             print(f"{utc(now)} {name} loop error: {e!r}", file=sys.stderr, flush=True)
