@@ -3,8 +3,10 @@
 Description=wall-bridge ndi-watch: frame gaps of the songs-snv NDI sources
 
 [Service]
+# Another library: `systemctl --user edit ndi-watch` with its own Environment=NDI_LIBRARY=...
+Environment=NDI_LIBRARY=%h/.local/share/ndi-watch/venv/lib/python3.12/site-packages/NDIlib/libndi.so.6
 WorkingDirectory=%h/devel/wall-bridge/tools/ndi-watch
-ExecStart=%h/.local/share/ndi-watch/venv/bin/python ndi_watch.py --log-dir %h/.local/state/ndi-watch "SONGS-SNV (Arena - BG)" "SONGS-SNV (Arena - TXT)" "SONGS-SNV (TXT)"
+ExecStart=%h/.local/share/ndi-watch/venv/bin/python ndi_watch.py --library ${NDI_LIBRARY} --log-dir %h/.local/state/ndi-watch "SONGS-SNV (Arena - BG)" "SONGS-SNV (Arena - TXT)" "SONGS-SNV (TXT)"
 Restart=always
 RestartSec=10
 StandardOutput=null
