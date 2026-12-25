@@ -155,12 +155,15 @@ fn phase_mean_converges_to_arrival_phase() {
     assert!((got - 0.3).abs() < 1e-4, "{got}");
 }
 
-/// Settles the phase mean at `phase`, one picture per vblank.
+/// Settles the phase mean at `phase`, pictures 2 and 3 vblanks apart: no steady beat, so each
+/// picture is judged by its phase alone. The last one comes at the last vblank.
 fn settled(phase: f64) -> Pacer {
     let mut p = Pacer::new(5);
-    for _ in 0..400 {
+    for i in 0..1000 {
         p.on_vblank();
-        p.arrive(phase);
+        if i % 5 == 1 || i % 5 == 4 {
+            p.arrive(phase);
+        }
     }
     p
 }
@@ -343,13 +346,17 @@ const SONGS: [&str; 2] = [
     include_str!("../data/arrivals_songs_2.txt"),
 ];
 
-/// Replays arrival times in vblanks. Returns the window, and for each picture shown its delay.
+/// Replays arrival times in vblanks. Returns the window without the first 80 vblanks (the phase
+/// settles, the beat is found), and the delay of every picture shown.
 fn replay(arrivals: &[f64]) -> (wb_core::pacing::PacingWindow, Vec<f64>) {
     let mut p = Pacer::new(5);
     let mut at = [0.0; 5];
     let mut delays = Vec::new();
     let mut next = arrivals.iter().peekable();
     for vb in 0..arrivals.last().unwrap().ceil() as u64 + 4 {
+        if vb == 80 {
+            p.window();
+        }
         if let Show::New(slot) = p.on_vblank() {
             delays.push(vb as f64 - at[slot]);
         }
@@ -377,7 +384,7 @@ fn late_pictures_of_a_steady_source_keep_the_beat() {
             let (w, delays) = replay(&arrivals);
             // 49 s: at most 3 uneven pictures in 10 s, where each picture judged alone gave 7 to 15.
             assert!(uneven(&w) <= 15, "phase {phase}: runs {:?}", w.runs);
-            assert!(w.drops <= 2, "phase {phase}: {} drops", w.drops);
+            assert_eq!(w.drops, 0, "phase {phase}");
             let mean = delays.iter().sum::<f64>() / delays.len() as f64;
             assert!((1.2..1.75).contains(&mean), "phase {phase}: delay {mean}");
             // Shown at the vblank after its arrival at the earliest, with time to copy it.
@@ -436,4 +443,16 @@ fn a_pause_starts_a_new_beat() {
     let (_, delays) = replay(&beat(|i| if i >= 100 { 7.3 } else { 0.0 }));
     assert!((delays[100] - 1.2).abs() < 0.01, "delay {}", delays[100]);
     assert!((delays[110] - 1.2).abs() < 0.01, "delay {}", delays[110]);
+}
+
+#[test]
+fn a_60_fps_source_keeps_its_beat_too() {
+    // Every 10th picture 0.6 vblanks late.
+    let arrivals: Vec<f64> = (0..600)
+        .map(|i| 0.3 + i as f64 + if i % 10 == 9 { 0.6 } else { 0.0 })
+        .collect();
+    let (w, _) = replay(&arrivals);
+    let total: u64 = w.runs.iter().sum();
+    assert!(w.runs[0] + 1 >= total, "runs {:?}", w.runs);
+    assert_eq!(w.drops, 0);
 }
