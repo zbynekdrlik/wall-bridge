@@ -11,7 +11,7 @@ paths:
 - It runs on dev1 (10.77.9.195, same LAN), not on the production PCs. Receiving at the highest bandwidth reuses the sender's single encode; the lowest bandwidth would make the songs-snv laptop encode an extra proxy stream.
 - Service: systemd `--user` unit `ndi-watch` (linger is on). The unit file is a symlink from `~/.config/systemd/user/` to `tools/ndi-watch/ndi-watch.service`, so it runs the dev checkout.
   - Venv: `~/.local/share/ndi-watch/venv` (`pip install -r tools/ndi-watch/requirements.txt`). `ndi-python` bundles libndi; nothing system-wide.
-  - The library is a path, `NDI_LIBRARY` in the unit (#54); `ndi.py` calls it over ctypes. The closed one is `NDIlib/libndi.so.6` in the venv. The `connect` event names the file and version in use.
+  - The library is a path, `NDI_LIBRARY` in the unit (#54); `ndi.py` calls it over ctypes. nstack since 25.12.2026: `gh release download v<version> -R zbynekdrlik/nstack -p 'libnstack.so*'` into `~/.local/share/ndi-watch/nstack/<version>/`, then the path in the unit. The way back is the closed one, `NDIlib/libndi.so.6` in the venv. The `connect` event names the file and version in use.
   - `systemctl --user` needs `XDG_RUNTIME_DIR=/run/user/$(id -u)` in this shell.
 - Log: `~/.local/state/ndi-watch/ndi-watch.YYYY-MM-DD.jsonl` (UTC).
   - `gap side=sender`: the sender's own timestamps jumped too, so songs-snv produced no frames. `side=transport`: frames were stamped on time but arrived late.
