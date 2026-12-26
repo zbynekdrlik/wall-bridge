@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Stop'
 $script:EngineTask = 'WallBridge Engine'
 $script:WatchdogTask = 'WallBridge Watchdog'
 $script:TrayTask = 'WallBridge Tray'
+$script:TrayEndTask = 'WallBridge Tray End'
 $script:UpdateTask = 'WallBridge Update'
 $script:TaskPath = '\WallBridge\'
 
@@ -212,6 +213,37 @@ function Stop-Engines([string]$Root, [int]$WaitS = 15, [int]$Port = 8930, [int]$
     }
 }
 
+# Ends the installed tray through its own '--end', so Windows takes the icon away with it: after a
+# kill a dead icon stays in the taskbar (#57). '--end' finds the icon only in the session of the
+# desktop user, and the autoupdate runs as SYSTEM, so a short task calls it as that user. What is
+# left (the tray of 1.0.1 and before does not know '--end') is stopped by Stop-Engines.
+function Stop-Tray([string]$Root, [int]$WaitS = 6) {
+    if (-not (Get-Process -Name 'wall-bridge-tray' -ErrorAction SilentlyContinue)) { return }
+    try {
+        $tray = Get-ScheduledTask -TaskPath $script:TaskPath -TaskName $script:TrayTask -ErrorAction Stop
+        $action = New-ScheduledTaskAction -Execute $tray.Actions[0].Execute -Argument '--end'
+        $principal = New-ScheduledTaskPrincipal -UserId $tray.Principal.UserId -LogonType Interactive -RunLevel Limited
+        Register-ScheduledTask -TaskName $script:TrayEndTask -TaskPath $script:TaskPath -Action $action `
+            -Principal $principal -Force -ErrorAction Stop | Out-Null
+        Start-ScheduledTask -TaskPath $script:TaskPath -TaskName $script:TrayEndTask -ErrorAction Stop
+        # The process of '--end' has the same name: both have to be gone.
+        $deadline = (Get-Date).AddSeconds($WaitS)
+        while ((Get-Process -Name 'wall-bridge-tray' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 200
+        }
+        if (Get-Process -Name 'wall-bridge-tray' -ErrorAction SilentlyContinue) {
+            Write-InstallLog $Root "tray still running $WaitS s after it was asked to end"
+        } else {
+            Write-InstallLog $Root 'tray ended by itself'
+        }
+    } catch {
+        # Never fail an install over it: Stop-Engines stops the process.
+        Write-InstallLog $Root "tray could not be asked to end: $($_.Exception.Message)"
+    } finally {
+        Unregister-ScheduledTask -TaskPath $script:TaskPath -TaskName $script:TrayEndTask -Confirm:$false -ErrorAction SilentlyContinue
+    }
+}
+
 # Windows starts GraphicsPerfSvc by itself every 10 000 refreshes (166.67 s). Its DxgKrnl trace
 # session makes the kernel suspend the GPU scheduler for 8-20 ms, and the wall misses a refresh
 # (#38). The hourly update task calls this too: a Windows update can restore the default.
@@ -236,5 +268,5 @@ function Disable-GraphicsPerfMonitor([string]$Root) {
 }
 
 Export-ModuleMember -Function Get-ExeVersion, Invoke-WithEngineRestore, Get-PrunableVersions, Get-DefaultConfig, Install-AppFiles, `
-    Register-EngineTask, Register-WatchdogTask, Register-TrayTask, Register-UpdateTask, Request-EngineStop, Stop-Engines, `
+    Register-EngineTask, Register-WatchdogTask, Register-TrayTask, Register-UpdateTask, Request-EngineStop, Stop-Tray, Stop-Engines, `
     Write-InstallLog, Disable-GraphicsPerfMonitor

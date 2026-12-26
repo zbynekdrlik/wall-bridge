@@ -201,6 +201,52 @@ Describe 'Stop-Engines graceful' {
     }
 }
 
+Describe 'Stop-Tray' {
+    BeforeEach {
+        $root = Join-Path $TestDrive ([guid]::NewGuid())
+        $state = @{ Running = $true }
+        Mock -ModuleName WallBridge.Install Get-Process { if ($state.Running) { [pscustomobject]@{ ProcessName = 'wall-bridge-tray'; Id = 4242 } } } -ParameterFilter { $Name }
+        Mock -ModuleName WallBridge.Install Get-ScheduledTask {
+            [pscustomobject]@{
+                Actions   = @([pscustomobject]@{ Execute = 'C:\wb\app\1.0.2\wall-bridge-tray.exe' })
+                Principal = [pscustomobject]@{ UserId = 'Resolume' }
+            }
+        }
+        Mock -ModuleName WallBridge.Install Register-ScheduledTask {}
+        Mock -ModuleName WallBridge.Install Start-ScheduledTask { $state.Running = $false }
+        Mock -ModuleName WallBridge.Install Unregister-ScheduledTask {}
+        Mock -ModuleName WallBridge.Install Stop-Process {}
+    }
+    It 'asks the installed tray to end, as the desktop user, and kills nothing' {
+        # Its icon is found only in the session of the user; the autoupdate runs as SYSTEM (#57).
+        Stop-Tray $root
+        Should -Invoke -ModuleName WallBridge.Install Register-ScheduledTask -Times 1 -Exactly -ParameterFilter {
+            $TaskName -eq 'WallBridge Tray End' -and $Action.Arguments -eq '--end' -and
+            $Action.Execute -eq 'C:\wb\app\1.0.2\wall-bridge-tray.exe' -and
+            $Principal.UserId -eq 'Resolume' -and "$($Principal.LogonType)" -eq 'Interactive'
+        }
+        Should -Invoke -ModuleName WallBridge.Install Unregister-ScheduledTask -Times 1 -Exactly -ParameterFilter { $TaskName -eq 'WallBridge Tray End' }
+        Should -Invoke -ModuleName WallBridge.Install Stop-Process -Times 0 -Exactly
+        Get-Content (Join-Path $root 'logs\install.log') -Raw | Should -Match 'tray ended by itself'
+    }
+    It 'goes on when the tray does not end, as the one of 1.0.1' {
+        Mock -ModuleName WallBridge.Install Start-ScheduledTask {}
+        { Stop-Tray $root -WaitS 1 } | Should -Not -Throw
+        Get-Content (Join-Path $root 'logs\install.log') -Raw | Should -Match 'tray still running'
+        Should -Invoke -ModuleName WallBridge.Install Unregister-ScheduledTask -Times 1 -Exactly
+    }
+    It 'goes on when there is no tray task' {
+        Mock -ModuleName WallBridge.Install Get-ScheduledTask { throw 'no such task' }
+        { Stop-Tray $root } | Should -Not -Throw
+        Get-Content (Join-Path $root 'logs\install.log') -Raw | Should -Match 'no such task'
+    }
+    It 'does nothing when no tray runs' {
+        $state.Running = $false
+        Stop-Tray $root
+        Should -Invoke -ModuleName WallBridge.Install Register-ScheduledTask -Times 0 -Exactly
+    }
+}
+
 Describe 'Stop-Engines keeps the watchdog from restarting the engine' {
     It 'disables the watchdog and engine tasks before the stop request' {
         $root = Join-Path $TestDrive 'nowatch'

@@ -24,6 +24,8 @@ Write-InstallLog $Root "installing $version from $Source"
 Disable-GraphicsPerfMonitor -Root $Root
 
 $dir = Invoke-WithEngineRestore -Root $Root -Action {
+    # First, while the wall still shows its picture.
+    Stop-Tray $Root
     Stop-Engines $Root -Port $apiPort
     $dir = Install-AppFiles -Source $Source -Root $Root -Version $version
     $exe = Join-Path $dir 'wall-bridge.exe'

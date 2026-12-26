@@ -137,24 +137,38 @@ if ($child.Count -ne 1 -or $child[0].ParentProcessId -ne $engine[0].Id) {
 }
 Step "sockets: $($connected.Count) of $($sockets.sockets) with a display, read by pid $($child[0].ProcessId)"
 
-# 5. The tray runs from this version's folder and its icon is promoted to the taskbar.
+# 5. The tray runs from this version's folder, once, and its icon is in the taskbar, unless the
+# operator hid the one of the version before: that choice stays (#57).
 $trayExe = Join-Path $app 'wall-bridge-tray.exe'
 $tray = @(Get-Process wall-bridge-tray -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $trayExe })
 if ($tray.Count -ne 1) { throw "expected one tray from $app, found $($tray.Count)" }
-$promoted = $null
+function Get-TrayIcons {
+    Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue |
+        ForEach-Object { Get-ItemProperty $_.PSPath } |
+        Where-Object { $_.PSObject.Properties['ExecutablePath'] -and $_.ExecutablePath -like '*\wall-bridge-tray.exe' } |
+        ForEach-Object {
+            $v = $null
+            [pscustomobject]@{
+                Path     = $_.ExecutablePath
+                Version  = if ([version]::TryParse((Split-Path (Split-Path $_.ExecutablePath) -Leaf), [ref]$v)) { $v } else { [version]'0.0.0' }
+                Promoted = if ($_.PSObject.Properties['IsPromoted']) { $_.IsPromoted } else { $null }
+            }
+        }
+}
+$icon = $null
 $deadline = (Get-Date).AddSeconds(60)
 while ((Get-Date) -lt $deadline) {
-    $promoted = Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue |
-        ForEach-Object { Get-ItemProperty $_.PSPath } |
-        Where-Object { $_.ExecutablePath -eq $trayExe } |
-        Select-Object -First 1
-    if ($promoted -and $promoted.PSObject.Properties['IsPromoted'] -and $promoted.IsPromoted -eq 1) { break }
+    $icons = @(Get-TrayIcons)
+    $icon = $icons | Where-Object { $_.Path -eq $trayExe } | Select-Object -First 1
+    $before = $icons | Where-Object { $icon -and $_.Version -lt $icon.Version -and $null -ne $_.Promoted } |
+        Sort-Object Version | Select-Object -Last 1
+    $hidden = $icon -and $icon.Promoted -ne 1 -and ($icon.Promoted -eq 0 -or ($before -and $before.Promoted -eq 0))
+    if ($icon -and ($icon.Promoted -eq 1 -or $hidden)) { break }
     Start-Sleep -Seconds 3
 }
-if (-not $promoted -or -not $promoted.PSObject.Properties['IsPromoted'] -or $promoted.IsPromoted -ne 1) {
-    throw "tray icon of $trayExe is not promoted to the taskbar"
-}
-Step "tray pid $($tray[0].Id), icon promoted"
+if (-not $icon) { throw "Windows does not know the tray icon of $trayExe" }
+if ($icon.Promoted -ne 1 -and -not $hidden) { throw "tray icon of $trayExe is not in the taskbar" }
+Step "tray pid $($tray[0].Id), icon $(if ($hidden) { 'hidden by the operator' } else { 'in the taskbar' })"
 
 # 6. The dashboard is this version's Leptos app (#31) and gets live state over /api/ws.
 # The DOM itself (version, state, rows, clean console) is read by Playwright: CI dashboard-e2e
