@@ -72,9 +72,9 @@ jobs:
         with: { name: wb-ui-dist, path: crates/wb-ui/dist }
       - uses: Swatinem/rust-cache@v2
       - run: cargo test $PURE_CRATES
-      - name: ndi-watch gap logic
+      - name: ndi-watch gap logic and library binding
         working-directory: tools/ndi-watch
-        run: python3 -m unittest -v test_gaps
+        run: python3 -m unittest -v test_gaps test_ndi
 
   coverage:
     runs-on: ubuntu-latest

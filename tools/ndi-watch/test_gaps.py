@@ -38,6 +38,42 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(len(gaps), 1)
         self.assertEqual(gaps[0].side, "transport")
 
+    def test_pictures_our_receiver_let_go_are_not_the_senders_gap(self):
+        t = Tracker()
+        for i in range(10):
+            t.feed(100 + i * FRAME, i * TICK)
+        # Four pictures let go here: the next one is five frames later on both clocks.
+        gap = t.feed(100 + 14 * FRAME, 14 * TICK, dropped=4)
+        self.assertEqual((gap.side, gap.dropped), ("receiver", 4))
+        self.assertEqual((t.summary.gaps, t.summary.sender_gaps, t.summary.dropped), (1, 0, 4))
+
+    def test_the_count_may_come_a_frame_before_the_jump(self):
+        t = Tracker()
+        for i in range(10):
+            t.feed(100 + i * FRAME, i * TICK, dropped=3 if i == 9 else 0)
+        self.assertEqual(t.feed(100 + 13 * FRAME, 13 * TICK).side, "receiver")
+
+    def test_a_sender_pause_with_one_picture_let_go_stays_the_senders(self):
+        t = Tracker()
+        for i in range(10):
+            t.feed(100 + i * FRAME, i * TICK)
+        self.assertEqual(t.feed(100 + 20 * FRAME, 20 * TICK, dropped=1).side, "sender")
+
+    def test_an_old_count_does_not_excuse_a_later_sender_gap(self):
+        t = Tracker()
+        t.feed(100, 0, dropped=5)
+        for i in range(1, 120):
+            t.feed(100 + i * FRAME, i * TICK)
+        self.assertEqual(t.feed(100 + 124 * FRAME, 124 * TICK).side, "sender")
+
+    def test_pictures_let_go_during_a_stall_do_not_excuse_the_sender(self):
+        t = Tracker()
+        t.feed(99, 0)
+        t.reset()
+        for i in range(20):
+            t.feed(100 + i * FRAME, i * TICK, dropped=10 if i == 0 else 0)
+        self.assertEqual(t.feed(100 + 30 * FRAME, 30 * TICK).side, "sender")
+
     def test_two_frame_jitter_is_not_a_gap(self):
         t = Tracker()
         frames = [(100.0, 0), (100 + 2 * FRAME, 2 * TICK)]
@@ -104,17 +140,20 @@ class ReconnectTest(unittest.TestCase):
     """The ports of the songs PC change at its restart, so a silent source is looked up again."""
 
     def test_a_source_that_sends_keeps_its_receiver(self):
-        self.assertFalse(reconnect_due(now=1000.0, last_frame=999.9, connected_at=0.0))
+        self.assertFalse(reconnect_due(now=1000.0, last_frame=999.9, connected_at=0.0, connections=0))
 
     def test_a_short_pause_keeps_the_receiver(self):
-        self.assertFalse(reconnect_due(1000.0 + RECONNECT_S, last_frame=1000.0, connected_at=0.0))
+        self.assertFalse(reconnect_due(1000.0 + RECONNECT_S, last_frame=1000.0, connected_at=0.0, connections=0))
 
     def test_a_silent_source_gets_a_new_receiver(self):
-        self.assertTrue(reconnect_due(1000.1 + RECONNECT_S, last_frame=1000.0, connected_at=0.0))
+        self.assertTrue(reconnect_due(1000.1 + RECONNECT_S, last_frame=1000.0, connected_at=0.0, connections=0))
 
     def test_the_new_receiver_gets_its_time_too(self):
-        self.assertFalse(reconnect_due(1100.0, last_frame=1000.0, connected_at=1099.0))
-        self.assertTrue(reconnect_due(1100.0, last_frame=1000.0, connected_at=1094.0))
+        self.assertFalse(reconnect_due(1100.0, last_frame=1000.0, connected_at=1099.0, connections=0))
+        self.assertTrue(reconnect_due(1100.0, last_frame=1000.0, connected_at=1094.0, connections=0))
+
+    def test_a_connected_source_that_pauses_keeps_its_receiver(self):
+        self.assertFalse(reconnect_due(1100.0, last_frame=1000.0, connected_at=0.0, connections=1))
 
 
 if __name__ == "__main__":

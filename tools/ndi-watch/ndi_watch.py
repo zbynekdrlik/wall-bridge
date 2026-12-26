@@ -1,10 +1,10 @@
 """Watch NDI sources for frame gaps and log them as JSON lines (ticket #15).
 
 Runs on dev1, on the SNV LAN, so the production PCs carry no extra load beyond one more
-NDI connection on the sender. Each source gets its own process: libndi-python holds the whole
-process for about 1 s when it drops a receiver whose source is missing.
+NDI connection on the sender. Each source gets its own process: a library that takes long to
+drop a receiver, or dies, does not hold up the others.
 
-    ndi_watch.py --log-dir DIR "SONGS-SNV (Arena - BG)" ...
+    ndi_watch.py --library libnstack.so --log-dir DIR "SONGS-SNV (Arena - BG)" ...
 
 Sources go by name only: their ports change with every restart of the songs PC.
 
@@ -20,11 +20,11 @@ import sys
 import time
 from datetime import datetime, timezone
 
-import NDIlib as ndi
-
+import ndi
 from gaps import Tracker, reconnect_due
 
 STALL_S = 1.0  # no frame for this long: log a stall, log the resume with its length
+RECV_NAME = "wall-bridge ndi-watch (dev1)"
 
 
 def utc(ts: float) -> str:
@@ -47,30 +47,17 @@ class Log:
         print(line, flush=True)
 
 
-def connect(name: str):
-    """A new receiver for the source of this name, or None."""
-    src = ndi.Source()
-    src.ndi_name = name
-    cfg = ndi.RecvCreateV3()
-    cfg.color_format = ndi.RECV_COLOR_FORMAT_FASTEST
-    cfg.bandwidth = ndi.RECV_BANDWIDTH_HIGHEST
-    cfg.ndi_recv_name = "wall-bridge ndi-watch (dev1)"
-    recv = ndi.recv_create_v3(cfg)
-    if recv is not None:
-        ndi.recv_connect(recv, src)
-    return recv
-
-
-def watch(name: str, log: Log) -> None:
-    if not ndi.initialize():
-        log.write(name, "error", reason="NDI initialize failed")
+def watch(name: str, library: str, log: Log) -> None:
+    try:
+        lib = ndi.Ndi(library)
+        recv = lib.connect(name, RECV_NAME)
+    except (OSError, AttributeError, RuntimeError) as e:
+        log.write(name, "error", reason=str(e))
         return
-    recv = connect(name)
-    if recv is None:
-        log.write(name, "error", reason="recv_create_v3 returned None")
-        return
-    log.write(name, "connect")
+    log.write(name, "connect", library=os.path.realpath(library), version=lib.version())
     connected_at = time.time()
+    reconnects = 0  # new receivers since the last frame
+    dropped = 0  # pictures this receiver let go so far
 
     tracker = Tracker()
     fmt = None
@@ -80,65 +67,73 @@ def watch(name: str, log: Log) -> None:
     # with a large loop_ms is on this receiver, not on the network or the sender.
     busy_ms = 0.0
     while True:
-        kind, v, a, m = ndi.recv_capture_v2(recv, 200)
+        kind, v = lib.capture(recv, 200)
         now = time.time()
         try:
-            if kind == ndi.FRAME_TYPE_VIDEO:
-                cur = (v.xres, v.yres, v.frame_rate_N, v.frame_rate_D, str(v.FourCC))
+            if kind == ndi.FRAME_VIDEO:
+                cur = (v.xres, v.yres, v.rate_n, v.rate_d, v.fourcc)
                 stamp, timecode = v.timestamp, v.timecode
                 loop_ms, busy_ms = busy_ms, 0.0
                 kind = None  # freed here, never again in finally
-                ndi.recv_free_video_v2(recv, v)
+                lib.free(recv, v)
                 if cur != fmt:
                     fmt = cur
                     tracker.set_rate(cur[2], cur[3])
                     log.write(name, "format", now, xres=cur[0], yres=cur[1],
                               rate_n=cur[2], rate_d=cur[3], fourcc=cur[4])
                 if stalled:
-                    log.write(name, "resume", now, stalled_ms=round((now - last_frame) * 1000))
+                    log.write(name, "resume", now, stalled_ms=round((now - last_frame) * 1000),
+                              reconnects=reconnects)
                     stalled = False
-                gap = tracker.feed(now, stamp)
+                reconnects = 0
+                before, dropped = dropped, lib.dropped(recv)
+                gap = tracker.feed(now, stamp, dropped - before)
                 if gap:
                     send = None if gap.send_ms is None else round(gap.send_ms, 1)
                     log.write(name, "gap", now, side=gap.side, recv_ms=round(gap.recv_ms, 1),
                               send_ms=send, expected_ms=round(gap.expected_ms, 2),
-                              loop_ms=round(loop_ms, 1), timecode=timecode)
+                              dropped=gap.dropped, loop_ms=round(loop_ms, 1), timecode=timecode)
                 last_frame = now
-            elif kind == ndi.FRAME_TYPE_STATUS_CHANGE:
+            elif kind == ndi.FRAME_STATUS_CHANGE:
                 log.write(name, "status_change", now,
-                          connections=ndi.recv_get_no_connections(recv))
+                          connections=lib.connections(recv))
             if not stalled and now - last_frame > STALL_S:
                 stalled = True
                 tracker.reset()
                 log.write(name, "stall", now, since=utc(last_frame),
-                          connections=ndi.recv_get_no_connections(recv))
-            if kind == ndi.FRAME_TYPE_NONE and reconnect_due(now, last_frame, connected_at):
-                ndi.recv_destroy(recv)
-                recv = connect(name)
-                if recv is None:
-                    log.write(name, "error", reason="recv_create_v3 returned None")
+                          connections=lib.connections(recv))
+            if kind == ndi.FRAME_ERROR:
+                time.sleep(0.2)  # comes back at once, unlike a capture that found nothing
+            if kind in (ndi.FRAME_NONE, ndi.FRAME_ERROR) and reconnect_due(
+                now, last_frame, connected_at, lib.connections(recv)
+            ):
+                lib.destroy(recv)
+                try:
+                    recv = lib.connect(name, RECV_NAME)
+                except RuntimeError as e:
+                    log.write(name, "error", reason=str(e))
                     return
                 connected_at = time.time()
+                reconnects += 1
+                dropped = 0
             tracker.tick(now)
             for s in tracker.take_finished():
                 log.write(name, "minute", s.start, frames=s.frames, gaps=s.gaps,
-                          sender_gaps=s.sender_gaps, max_recv_ms=round(s.max_recv_ms, 1),
+                          sender_gaps=s.sender_gaps, dropped=s.dropped,
+                          max_recv_ms=round(s.max_recv_ms, 1),
                           max_send_ms=round(s.max_send_ms, 1))
         except Exception as e:  # keep receiving; a dead watcher would end the whole service
             print(f"{utc(now)} {name} loop error: {e!r}", file=sys.stderr, flush=True)
             time.sleep(1)
         finally:
-            if kind == ndi.FRAME_TYPE_VIDEO:
-                ndi.recv_free_video_v2(recv, v)
-            elif kind == ndi.FRAME_TYPE_AUDIO:
-                ndi.recv_free_audio_v2(recv, a)
-            elif kind == ndi.FRAME_TYPE_METADATA:
-                ndi.recv_free_metadata(recv, m)
+            if kind == ndi.FRAME_VIDEO:
+                lib.free(recv, v)
         busy_ms = max(busy_ms, (time.time() - now) * 1000)
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--library", required=True, help="libnstack.so or libndi.so.6")
     p.add_argument("--log-dir", required=True)
     p.add_argument("sources", nargs="+", help="NDI source names")
     args = p.parse_args()
@@ -146,7 +141,8 @@ def main() -> int:
     log.write("-", "start", sources=args.sources, stall_s=STALL_S, pid=os.getpid())
     watchers = []
     for name in args.sources:
-        t = multiprocessing.Process(target=watch, args=(name, log), name=name, daemon=True)
+        t = multiprocessing.Process(target=watch, args=(name, args.library, log), name=name,
+                                    daemon=True)
         t.start()
         watchers.append(t)
     while all(t.is_alive() for t in watchers):

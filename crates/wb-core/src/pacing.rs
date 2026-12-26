@@ -3,6 +3,12 @@
 //! Each new picture is shown at a fixed delay (2 vblanks) after the vblank interval it was
 //! written in. The interval is decided against the arrival phase's running circular mean, so a
 //! picture written near a vblank is never split between two intervals (no 1/3 runs).
+//!
+//! Arena is often late by more than half a refresh while it receives network pictures (#55), and
+//! there one picture alone cannot tell its interval. So as long as the pictures come in a steady
+//! beat (30 fps: every 2nd vblank), each is shown one beat after the last one, if it is there in
+//! time. A line of expected arrivals tells when the source itself has moved. At 60 fps there is no
+//! room to catch up after a late picture, so there each one is judged alone.
 
 use serde::Serialize;
 
@@ -12,6 +18,25 @@ const SHOW_DELAY_VB: u64 = 2;
 const PHASE_ALPHA: f64 = 0.03;
 /// Weight of a new inter-arrival interval in its running mean.
 const INTERVAL_ALPHA: f64 = 0.05;
+/// The mean interval is a beat when it is this close to a whole number of vblanks.
+const BEAT_TOLERANCE: f64 = 0.15;
+/// This many pictures with such a mean make it one; a pause starts the count again.
+const BEAT_PICTURES: u32 = 10;
+/// So many pictures after a moved one may still wait for their turn. Then one is dropped, or a
+/// source at 60 fps would stay late for good.
+const MOVED_PICTURES: u32 = 3;
+/// Weight of an arrival's distance from the line of expected arrivals in moving that line.
+const LINE_ALPHA: f64 = 0.05;
+/// An arrival this far off the line says nothing about it, unless the next one is off too.
+const LINE_OFF_VB: f64 = 0.7;
+/// An arrival this far off is a new start at once: a pause, or a scene that began.
+const LINE_LOST_VB: f64 = 1.5;
+/// From the line to the middle of the vblanks a picture may be shown at.
+const LINE_DELAY_VB: f64 = SHOW_DELAY_VB as f64 - 0.5;
+/// The beat moves to the line's own vblank when it is further from it than this.
+const BEAT_SLACK_VB: f64 = 0.9;
+/// A picture has to be there this long before the vblank it is shown at (3.3 ms), for the copy.
+const COPY_VB: f64 = 0.2;
 /// Arrival histogram size; runs of 9 or more vblanks share the last bucket.
 const RUN_BUCKETS: usize = 9;
 /// A run this long (vblanks) is a hold worth logging on its own, with its time (#15).
@@ -48,6 +73,21 @@ pub struct PacingWindow {
     pub arrival_ms_p90: f64,
 }
 
+/// The beat of the source, as of its last picture.
+#[derive(Debug, Clone, Copy)]
+struct Beat {
+    /// When the last picture was expected (vblanks).
+    line: f64,
+    /// The vblank it is shown at.
+    shown_at: u64,
+    /// The pictures after it that may still be moved behind it.
+    moved: u32,
+    /// It was further off the line than [`LINE_OFF_VB`].
+    off: bool,
+    /// Pictures so far with the mean interval on a whole number.
+    pictures: u32,
+}
+
 pub struct Pacer {
     ring_len: usize,
     vb_index: u64,
@@ -58,6 +98,7 @@ pub struct Pacer {
     phase_s: f64,
     interval_vb: f64,
     last_arrival_vb: Option<f64>,
+    beat: Option<Beat>,
     run: u64,
     /// Length of a run >= LONG_HOLD_VB closed at the last `on_vblank`, until taken.
     long_hold: Option<u64>,
@@ -76,6 +117,7 @@ impl Pacer {
             phase_s: 0.0,
             interval_vb: 2.0,
             last_arrival_vb: None,
+            beat: None,
             run: 0,
             long_hold: None,
             win: PacingWindow::default(),
@@ -158,8 +200,6 @@ impl Pacer {
         } else {
             self.vb_index
         };
-        self.queue.push_back((slot, belongs + SHOW_DELAY_VB));
-
         let now_vb = self.vb_index as f64 + off_vb;
         if let Some(prev) = self.last_arrival_vb {
             let iv = now_vb - prev;
@@ -168,7 +208,59 @@ impl Pacer {
             }
         }
         self.last_arrival_vb = Some(now_vb);
+        let at = self.show_at(now_vb, belongs + SHOW_DELAY_VB);
+        self.queue.push_back((slot, at));
         slot
+    }
+
+    /// The vblank a picture that arrived at `now_vb` is shown at: on the beat when there is one,
+    /// else `alone`, what the picture by itself says.
+    fn show_at(&mut self, now_vb: f64, alone: u64) -> u64 {
+        let by_itself = alone;
+        // After a picture the beat has moved, or that one would never be seen.
+        let alone = match self.beat {
+            Some(last) if last.moved > 0 => alone.max(last.shown_at + 1),
+            _ => alone,
+        };
+        let moved = match self.beat {
+            Some(last) if alone != by_itself => last.moved - 1,
+            _ => 0,
+        };
+        let step = self.interval_vb.round();
+        let steady = step >= 2.0 && within(self.interval_vb - step, BEAT_TOLERANCE);
+        let err = self.beat.map(|last| now_vb - (last.line + step));
+        let beat = match (self.beat, err) {
+            (Some(last), Some(err)) if steady && within(err, LINE_LOST_VB) => {
+                let off = !within(err, LINE_OFF_VB);
+                let line = match (off, last.off) {
+                    (true, true) => now_vb, // twice in a row: the source has moved
+                    (true, false) => now_vb - err,
+                    (false, _) => now_vb - err + LINE_ALPHA * err,
+                };
+                let (shown_at, moved) = if last.pictures < BEAT_PICTURES {
+                    (alone, moved)
+                } else {
+                    let at = on_beat(last.shown_at, step as u64, line, now_vb);
+                    (at, if at == by_itself { 0 } else { MOVED_PICTURES })
+                };
+                Beat {
+                    line,
+                    shown_at,
+                    moved,
+                    off: off && !last.off,
+                    pictures: last.pictures.saturating_add(1),
+                }
+            }
+            _ => Beat {
+                line: now_vb,
+                shown_at: alone,
+                moved,
+                off: false,
+                pictures: 0,
+            },
+        };
+        self.beat = Some(beat);
+        beat.shown_at
     }
 
     /// Returns the counters since the last call and starts a new window.
@@ -197,4 +289,22 @@ impl Pacer {
         }
         self.run = 0;
     }
+}
+
+/// The vblank for a picture that arrived at `now_vb`, `step` after the last one's `shown_at`.
+fn on_beat(shown_at: u64, step: u64, line: f64, now_vb: f64) -> u64 {
+    let ideal = line + LINE_DELAY_VB;
+    let next = shown_at + step;
+    let at = if within(next as f64 - ideal, BEAT_SLACK_VB) {
+        next
+    } else {
+        ideal.round() as u64
+    };
+    let earliest = (now_vb + COPY_VB).ceil() as u64;
+    // After the last picture, or that one would never be seen.
+    at.max(earliest).max(shown_at + 1)
+}
+
+fn within(x: f64, limit: f64) -> bool {
+    (-limit..=limit).contains(&x)
 }

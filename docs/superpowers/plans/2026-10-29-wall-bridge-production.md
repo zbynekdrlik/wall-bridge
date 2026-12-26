@@ -241,7 +241,7 @@
 - `autoupdate.ps1`:
   - SYSTEM task at startup + every 6 h; channel stable.
   - Download any time; install only 03:00–05:00 local.
-  - SHA256 check; patch-only on the same major.minor; never downgrade.
+  - SHA256 check; any higher version (since 1.0.0, #52); never downgrade.
   - Kill-switch file.
   - After install, poll status 30 s → roll back to `app\<previous>` if not `ok`.
   - Any error → log + exit 0.
