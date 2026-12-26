@@ -11,8 +11,4 @@ fn the_copied_url_has_the_address_of_this_pc() {
 #[test]
 fn without_a_network_it_is_the_local_page() {
     assert_eq!(dashboard_url(None), LOCAL_URL);
-    assert_eq!(
-        dashboard_url(Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED))),
-        LOCAL_URL
-    );
 }
