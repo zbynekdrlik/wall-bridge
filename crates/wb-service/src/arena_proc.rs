@@ -63,6 +63,12 @@ impl ArenaProc {
     }
 }
 
+/// Keeps a process at full speed also while another window is the active one.
+#[cfg(test)]
+fn keep_speed(_pid: u32) -> Result<()> {
+    Ok(())
+}
+
 /// The running process of this exe name that started last.
 fn newest(exe: &str) -> Result<Option<(ArenaId, Handle)>> {
     let mut found: Option<(ArenaId, Handle)> = None;
@@ -118,6 +124,11 @@ fn pids(exe: &str) -> Result<Vec<u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::System::Threading::{
+        GetProcessInformation, ProcessPowerThrottling, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        PROCESS_POWER_THROTTLING_STATE,
+    };
 
     #[test]
     fn finds_a_running_process_with_its_start_time() {
@@ -132,6 +143,41 @@ mod tests {
             id.started_ms
         );
         assert!(newest("no-such-program.exe").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_process_without_the_active_window_keeps_its_speed() {
+        // Windows slows a program whose window is not the active one: Arena lost 22 to 31
+        // refreshes a minute instead of 1 to 2 (#55).
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "pause"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+        let h = Handle(unsafe { OpenProcess(access, false, child.id()) }.unwrap());
+        let read = || {
+            let mut t = PROCESS_POWER_THROTTLING_STATE {
+                Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                ..Default::default()
+            };
+            let size = size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32;
+            let at = std::ptr::from_mut(&mut t).cast();
+            unsafe { GetProcessInformation(h.0, ProcessPowerThrottling, at, size) }.unwrap();
+            (t.ControlMask, t.StateMask)
+        };
+        assert_eq!(read(), (0, 0), "Windows decides");
+        let set = keep_speed(child.id());
+        let after = read();
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        set.unwrap();
+        // Both are decided, and both are off: full speed, and its timer is honoured.
+        let both = PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+        assert_eq!(after, (both, 0));
+        assert!(keep_speed(0).is_err(), "no such process");
     }
 
     #[test]
