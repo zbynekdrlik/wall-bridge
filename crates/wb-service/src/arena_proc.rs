@@ -8,8 +8,11 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Threading::{
-    GetExitCodeProcess, GetProcessTimes, OpenProcess, WaitForSingleObject,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, ProcessPowerThrottling,
+    SetProcessInformation, WaitForSingleObject, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+    PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
+    PROCESS_SYNCHRONIZE,
 };
 
 const EXE: &str = "Arena.exe";
@@ -56,6 +59,14 @@ impl ArenaProc {
             self.known = None;
         }
         self.known = newest(EXE).map_err(|e| format!("{EXE} lookup: {e}"))?;
+        if let Some((id, _)) = &self.known {
+            match keep_speed(id.pid) {
+                Ok(()) => tracing::info!(arena = ?id, "arena keeps its speed without the focus"),
+                Err(e) => {
+                    tracing::warn!(arena = ?id, err = ?e, "arena slows down without the focus")
+                }
+            }
+        }
         Ok(Seen {
             running: self.known.as_ref().map(|(id, _)| *id),
             ended: self.ended,
@@ -63,10 +74,23 @@ impl ArenaProc {
     }
 }
 
-/// Keeps a process at full speed also while another window is the active one.
-#[cfg(test)]
-fn keep_speed(_pid: u32) -> Result<()> {
-    Ok(())
+/// Keeps a process at full speed also while another window is the active one. Windows gives a
+/// program that is not in focus a lower quality of service and may ignore its timer requests:
+/// Arena, receiving NDI, then lost 22 to 31 refreshes a minute instead of 1 to 2 (#55,
+/// 26.12.2026). It holds until the process ends.
+fn keep_speed(pid: u32) -> Result<()> {
+    let decided = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        StateMask: 0,
+    };
+    let size = size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32;
+    let at = std::ptr::from_ref(&decided).cast();
+    unsafe {
+        let h = Handle(OpenProcess(PROCESS_SET_INFORMATION, false, pid)?);
+        SetProcessInformation(h.0, ProcessPowerThrottling, at, size)
+    }
 }
 
 /// The running process of this exe name that started last.
@@ -124,11 +148,7 @@ fn pids(exe: &str) -> Result<Vec<u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::System::Threading::{
-        GetProcessInformation, ProcessPowerThrottling, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
-        PROCESS_POWER_THROTTLING_STATE,
-    };
+    use windows::Win32::System::Threading::GetProcessInformation;
 
     #[test]
     fn finds_a_running_process_with_its_start_time() {
