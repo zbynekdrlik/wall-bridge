@@ -147,10 +147,10 @@ function Get-TrayIcons {
         ForEach-Object { Get-ItemProperty $_.PSPath } |
         Where-Object { $_.PSObject.Properties['ExecutablePath'] -and $_.ExecutablePath -like '*\wall-bridge-tray.exe' } |
         ForEach-Object {
-            $v = $null
+            $folder = Split-Path (Split-Path $_.ExecutablePath) -Leaf
             [pscustomobject]@{
                 Path     = $_.ExecutablePath
-                Version  = if ([version]::TryParse((Split-Path (Split-Path $_.ExecutablePath) -Leaf), [ref]$v)) { $v } else { [version]'0.0.0' }
+                Version  = if ($folder -match '^v?(\d+\.\d+\.\d+)$') { [version]$Matches[1] } else { $null }
                 Promoted = if ($_.PSObject.Properties['IsPromoted']) { $_.IsPromoted } else { $null }
             }
         }
@@ -160,8 +160,8 @@ $deadline = (Get-Date).AddSeconds(60)
 while ((Get-Date) -lt $deadline) {
     $icons = @(Get-TrayIcons)
     $icon = $icons | Where-Object { $_.Path -eq $trayExe } | Select-Object -First 1
-    $before = $icons | Where-Object { $icon -and $_.Version -lt $icon.Version -and $null -ne $_.Promoted } |
-        Sort-Object Version | Select-Object -Last 1
+    $before = $icons | Where-Object { $icon -and $_.Version -and $_.Version -lt $icon.Version -and $null -ne $_.Promoted } |
+        Sort-Object Version, Promoted | Select-Object -Last 1
     $hidden = $icon -and $icon.Promoted -ne 1 -and ($icon.Promoted -eq 0 -or ($before -and $before.Promoted -eq 0))
     if ($icon -and ($icon.Promoted -eq 1 -or $hidden)) { break }
     Start-Sleep -Seconds 3

@@ -223,8 +223,9 @@ function Stop-Tray([string]$Root, [int]$WaitS = 6) {
         $tray = Get-ScheduledTask -TaskPath $script:TaskPath -TaskName $script:TrayTask -ErrorAction Stop
         $action = New-ScheduledTaskAction -Execute $tray.Actions[0].Execute -Argument '--end'
         $principal = New-ScheduledTaskPrincipal -UserId $tray.Principal.UserId -LogonType Interactive -RunLevel Limited
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
         Register-ScheduledTask -TaskName $script:TrayEndTask -TaskPath $script:TaskPath -Action $action `
-            -Principal $principal -Force -ErrorAction Stop | Out-Null
+            -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
         Start-ScheduledTask -TaskPath $script:TaskPath -TaskName $script:TrayEndTask -ErrorAction Stop
         # The process of '--end' has the same name: both have to be gone.
         $deadline = (Get-Date).AddSeconds($WaitS)

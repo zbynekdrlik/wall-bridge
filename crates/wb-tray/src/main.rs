@@ -21,14 +21,13 @@ mod shell {
     use std::process::ExitCode;
     use tracing::{error, info, warn};
     use wb_tray::url::{dashboard_url, LOCAL_URL};
-    use wb_tray::view::{icon_pixel, view, Status, ICON_SIZE};
+    use wb_tray::view::{icon_pixel, view, Light, Status, View, ICON_SIZE};
     use wstack_tray::{ask, copy, open, own_address, Picture, Shown, Tray};
 
     /// A session has one icon of this name.
     const NAME: &str = "wall-bridge-tray";
 
-    fn shown(status: Option<&Status>) -> Shown {
-        let v = view(status);
+    fn shown(v: View) -> Shown {
         Shown {
             picture: Picture::draw(ICON_SIZE, |x, y| icon_pixel(v.light, x, y)),
             line: v.line,
@@ -73,9 +72,14 @@ mod shell {
                 }
                 told = problem;
             }
-            shown(status.ok().as_ref())
+            shown(view(status.ok().as_ref()))
         };
-        let ended = Tray::new(NAME, shown(None))
+        // Until the first answer nobody knows how the engine is.
+        let first = View {
+            light: Light::Grey,
+            line: "wall-bridge: …".into(),
+        };
+        let ended = Tray::new(NAME, shown(first))
             .line("Otvoriť wall-bridge", || open(LOCAL_URL))
             .line("Kopírovať URL", || copy(&dashboard_url(own_address())))
             .gap()

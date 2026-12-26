@@ -223,9 +223,11 @@ Describe 'Stop-Tray' {
         Should -Invoke -ModuleName WallBridge.Install Register-ScheduledTask -Times 1 -Exactly -ParameterFilter {
             $TaskName -eq 'WallBridge Tray End' -and $Action.Arguments -eq '--end' -and
             $Action.Execute -eq 'C:\wb\app\1.0.2\wall-bridge-tray.exe' -and
-            $Principal.UserId -eq 'Resolume' -and "$($Principal.LogonType)" -eq 'Interactive'
+            $Principal.UserId -eq 'Resolume' -and "$($Principal.LogonType)" -in 'Interactive', '3' -and
+            -not $Settings.DisallowStartIfOnBatteries
         }
         Should -Invoke -ModuleName WallBridge.Install Unregister-ScheduledTask -Times 1 -Exactly -ParameterFilter { $TaskName -eq 'WallBridge Tray End' }
+        Should -Invoke -ModuleName WallBridge.Install Start-ScheduledTask -Times 1 -Exactly -ParameterFilter { $TaskName -eq 'WallBridge Tray End' }
         Should -Invoke -ModuleName WallBridge.Install Stop-Process -Times 0 -Exactly
         Get-Content (Join-Path $root 'logs\install.log') -Raw | Should -Match 'tray ended by itself'
     }
