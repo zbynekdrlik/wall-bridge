@@ -85,18 +85,12 @@ pub fn view(status: Option<&Status>) -> View {
     View { light, line }
 }
 
-/// A 16×16 RGBA picture of the wall (three panels) in the light's colour.
-pub fn icon_rgba(light: Light) -> Vec<u8> {
-    const N: usize = 16;
-    // The wall: three panels side by side (x 0-4, 6-9, 11-15), one pixel apart, rows 4-11.
-    // A plain disc looked like DanteSync's icon in the same tray (owner 30.10.2026).
-    let [r, g, b] = light.rgb();
-    let mut px = Vec::with_capacity(N * N * 4);
-    for y in 0..N {
-        for x in 0..N {
-            let panel = (4..=11).contains(&y) && x != 5 && x != 10;
-            px.extend_from_slice(&if panel { [r, g, b, 255] } else { [0, 0, 0, 0] });
-        }
-    }
-    px
+/// The icon is so many pixels wide and high.
+pub const ICON_SIZE: u32 = 16;
+
+/// The colour of one pixel of the icon, `None` where it is clear: the wall, three panels side by
+/// side (x 0-4, 6-9, 11-15), one pixel apart, rows 4-11. A plain disc looked like DanteSync's
+/// icon in the same tray (owner 30.10.2026).
+pub fn icon_pixel(light: Light, x: u32, y: u32) -> Option<[u8; 3]> {
+    ((4..=11).contains(&y) && x != 5 && x != 10).then(|| light.rgb())
 }
