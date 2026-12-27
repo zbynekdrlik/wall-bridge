@@ -28,9 +28,23 @@ $version = (Get-Content (Join-Path $dir 'VERSION') -Raw).Trim()
 Step "bundle $name, version $version, sha ok"
 
 # 2. Install over production (the real install path: tasks, rollback copy, restart).
+# A tray since 1.0.2 ends when the installer asks it to, so Windows keeps no dead icon (#57).
+# Without this check a broken '--end' stays unseen: Stop-Engines stops the process anyway.
+$installLog = Join-Path $Root 'logs\install.log'
+$logLines = if (Test-Path $installLog) { @(Get-Content $installLog).Count } else { 0 }
+$endsItself = @(Get-Process wall-bridge-tray -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -and (Split-Path (Split-Path $_.Path) -Leaf) -match '^v?(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge [version]'1.0.2'
+    }).Count -gt 0
 $installedMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 & (Join-Path $dir 'install.ps1') -Source $dir
 Step 'installed'
+if ($endsItself) {
+    $trayLines = @(Get-Content $installLog | Select-Object -Skip $logLines | Where-Object { $_ -match 'tray ' })
+    if (-not ($trayLines -match 'tray ended by itself')) {
+        throw "the tray of the version before did not end when asked: $($trayLines -join ' | ')"
+    }
+    Step 'the tray of the version before ended by itself'
+}
 
 # 3. The installed engine reports this version and a healthy wall.
 $deadline = (Get-Date).AddSeconds($OkWithinS)
