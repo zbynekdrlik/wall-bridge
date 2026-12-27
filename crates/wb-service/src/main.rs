@@ -201,7 +201,7 @@ fn main() {
                 })
                 .expect("scene thread");
             } else {
-                info!("scene reconnect disabled in config");
+                info!("scene reconnect disabled in config: arena is not watched and may slow down without the focus");
             }
             wb_service::priority::spawn_helper("crash-keep", move || {
                 wb_service::crash_keep::run(paths)

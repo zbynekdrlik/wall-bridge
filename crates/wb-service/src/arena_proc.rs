@@ -166,7 +166,7 @@ mod tests {
     }
 
     #[test]
-    fn a_process_without_the_active_window_keeps_its_speed() {
+    fn windows_no_longer_decides_the_speed_of_a_process() {
         // Windows slows a program whose window is not the active one: Arena lost 22 to 31
         // refreshes a minute instead of 1 to 2 (#55).
         let mut child = std::process::Command::new("cmd")
