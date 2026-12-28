@@ -34,6 +34,7 @@ paths:
 - **Arena crash dumps (#39, 19.12.):** BugSplat 8.6 makes `%TEMP%\BugSplat\Arena-<ver>\<guid>\` at every Arena start, holding only `BugSplat.log` (UTF-16) and `BugSplatCrashData.json`. A crash adds the dump. The next start posts every other session folder to Resolume and deletes it, ~30 s after the crash.
   - WER sees none of these crashes: there are no Application Error events, and BugSplat's WER module is off. So WER LocalDumps catches nothing.
   - The engine's `crash-keep` thread copies a crash folder, Arena's log and the newest `%TEMP%\temp_*.mem.txt` into `C:\ProgramData\WallBridge\crashes\arena\<app>\<guid>\` within 1 s.
+  - A new folder there is read when it is found, and a crash during a show gets a ticket of its own. Known and harmless for the wall: two access violations in the teardown after a person quit Arena (22.12. `Arena.exe+0x17b894b`, 27.12. `+0x1d90d3c`; Arena's log ends with `Clean up Compositon`).
   - Never write test files into the real BugSplat folder: the next start would post them as a crash.
 - **`conhost.exe --headless` tasks:** `Stop-ScheduledTask` ends conhost but leaves the PowerShell child running. Stop the child by its pid as well.
 - **Pacing history (#36):** `GET :8930/api/windows?since_ms=<unix ms>` gives the last hour of 10 s windows as JSON (runs, missed_vblanks, lock_timeouts, show_us_max, arrival p50/p90; windows tile exactly). Use it over parsing `engine.*.log`; the log is still needed for older windows and for fields the API lacks (probe_us_max, holds, slow probes).
