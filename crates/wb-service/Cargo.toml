@@ -11,7 +11,8 @@ path = "src/main.rs"
 wb-core = { path = "../wb-core" }
 axum = { version = "0.8", features = ["ws"] }
 # The Leptos dashboard (crates/wb-ui, built by Trunk) is embedded in the exe (#31).
-rust-embed = { version = "8", features = ["mime-guess", "include-exclude"] }
+rust-embed = { version = "8", features = ["include-exclude"] }
+wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "sync", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -58,5 +58,11 @@
   .bar { position: fixed; left: 0; right: 0; bottom: 0; background: Canvas; border-top: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; }
 </style>
 </head>
-<body></body>
+<body>
+<p id="loading">Načítavam…</p>
+<div id="failed" role="alert" hidden>
+<p>Stránka sa nenačítala.</p>
+<button onclick="location.reload()">Skúsiť znova</button>
+</div>
+</body>
 </html>
