@@ -315,3 +315,65 @@ fn a_look_tells_when_it_was_asked_and_answered() {
     assert_eq!(poll(&mut other, &ctx, &dst), Probe::New);
     assert_ne!(other.last_look().opening, third.opening);
 }
+
+/// The least area that is always seen (#60): it holds a whole tile of the look.
+const SEEN: u32 = 7;
+
+#[test]
+fn a_small_change_anywhere_is_a_new_picture() {
+    let (dev, ctx) = device();
+    let (w, h) = (642, 361); // no multiple of a tile or a shader group
+    let tex = texture(&dev, w, h, true);
+    let res: IDXGIResource = tex.cast().unwrap();
+    let handle = unsafe { res.GetSharedHandle() }.unwrap().0 as usize as u32;
+    let dst = texture(&dev, w, h, false);
+    let mut r = Reader::new(&dev, "wb-test-small", None).unwrap();
+    r.open(handle).unwrap();
+    fill(&ctx, &tex, w, h, 100);
+    assert_eq!(poll(&mut r, &ctx, &dst), Probe::New);
+    // Every corner, every offset within a tile, and all over the picture.
+    let mut spots = vec![(0, 0), (w - SEEN, 0), (0, h - SEEN), (w - SEEN, h - SEEN)];
+    spots.extend((0..16).map(|i| (100 + i % 4, 60 + i / 4)));
+    spots.extend((0..60).map(|i| (i * 97 % (w - SEEN), i * 61 % (h - SEEN))));
+    for (x, y) in spots {
+        let spot = Crop {
+            x,
+            y,
+            width: SEEN,
+            height: SEEN,
+        };
+        // One step of brightness is enough, there and back.
+        for v in [101, 100] {
+            fill_rect(&ctx, &tex, spot, v);
+            assert_eq!(poll(&mut r, &ctx, &dst), Probe::New, "({x},{y}) to {v}");
+            assert_eq!(poll(&mut r, &ctx, &dst), Probe::Same, "({x},{y}) at {v}");
+        }
+    }
+}
+
+#[test]
+fn a_shape_that_only_moves_is_a_new_picture() {
+    let (dev, ctx) = device();
+    let tex = texture(&dev, 640, 360, true);
+    let res: IDXGIResource = tex.cast().unwrap();
+    let handle = unsafe { res.GetSharedHandle() }.unwrap().0 as usize as u32;
+    let dst = texture(&dev, 640, 360, false);
+    let mut r = Reader::new(&dev, "wb-test-move", None).unwrap();
+    r.open(handle).unwrap();
+    // The same colours in the same amount at every step: only the place tells.
+    for x in 0..40 {
+        fill(&ctx, &tex, 640, 360, 0);
+        fill_rect(
+            &ctx,
+            &tex,
+            Crop {
+                x: 300 + x,
+                y: 200,
+                width: 16,
+                height: 16,
+            },
+            255,
+        );
+        assert_eq!(poll(&mut r, &ctx, &dst), Probe::New, "step {x}");
+    }
+}
