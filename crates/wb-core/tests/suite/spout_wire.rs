@@ -1,7 +1,4 @@
-use wb_core::preset::Crop;
-use wb_core::spout_wire::{
-    parse_info, parse_names, sample_boxes, sample_boxes_in, INFO_LEN, NAME_SLOT, SAMPLES,
-};
+use wb_core::spout_wire::{parse_info, parse_names, INFO_LEN, NAME_SLOT};
 
 fn info_bytes(handle: u32, w: u32, h: u32, format: u32) -> Vec<u8> {
     let mut b = vec![0u8; INFO_LEN];
@@ -61,98 +58,55 @@ fn full_width_name_has_no_terminator() {
     assert_eq!(parse_names(&b), vec!["x".repeat(NAME_SLOT)]);
 }
 
-#[test]
-fn sample_boxes_spread_inside_the_frame() {
-    let boxes = sample_boxes(7680, 1080);
-    assert_eq!(boxes.len(), SAMPLES as usize);
-    assert_eq!(boxes[0], (240, 135)); // MVP: x = (2k+1) w / 32, y = ((k % 4) * 2 + 1) h / 8
-    assert_eq!(boxes[4], (2160, 135)); // the y pattern repeats every 4 boxes
-    assert_eq!(boxes[5], (2640, 405));
-    assert_eq!(boxes[15], (7440, 945));
-    for &(x, y) in &boxes {
-        assert!(x + 8 <= 7680 && y + 8 <= 1080);
-    }
-}
-
-#[test]
-fn sample_boxes_clamp_on_tiny_frames() {
-    for &(x, y) in &sample_boxes(16, 8) {
-        assert!(x <= 8 && y == 0, "({x},{y})");
-    }
-}
-
-#[test]
-fn a_slice_is_probed_inside_itself_only() {
-    let slice = Crop {
-        x: 1920,
-        y: 1080,
-        width: 1920,
-        height: 1080,
-    };
-    let boxes = sample_boxes_in(slice);
-    assert_eq!(boxes.len(), SAMPLES as usize);
-    assert_eq!(boxes[0], (1980, 1215));
-    for &(x, y) in &boxes {
-        assert!((1920..=3832).contains(&x) && (1080..=2152).contains(&y));
-    }
-    // The whole picture as a slice is probed as it always was.
-    let whole = Crop {
-        x: 0,
-        y: 0,
-        width: 7680,
-        height: 1080,
-    };
-    assert_eq!(sample_boxes_in(whole), sample_boxes(7680, 1080));
-}
-
 mod held_content {
-    use wb_core::spout_wire::{classify_sig, Content};
+    use wb_core::spout_wire::{Content, Signature};
 
-    /// BGRA bytes of `n` pixels, all of colour (b, g, r).
-    fn px(n: usize, b: u8, g: u8, r: u8) -> Vec<u8> {
-        (0..n).flat_map(|_| [b, g, r, 255]).collect()
+    /// What a picture shows whose R, G and B lie between `lo` and `hi`.
+    fn shows(lo: [u32; 3], hi: [u32; 3]) -> Content {
+        Signature::from_words([7, 9, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]]).content()
     }
 
     #[test]
     fn all_black_is_black() {
-        assert_eq!(classify_sig(&px(64, 0, 0, 0)), Content::Black);
-        // Video black with a little noise, at the threshold.
-        let mut s = px(64, 16, 16, 16);
-        s[0] = 0;
-        assert_eq!(classify_sig(&s), Content::Black);
+        assert_eq!(shows([0; 3], [0; 3]), Content::Black);
+        // Video black with noise, at the threshold.
+        assert_eq!(shows([0; 3], [16; 3]), Content::Black);
     }
 
     #[test]
     fn one_colour_above_black_is_solid() {
-        assert_eq!(classify_sig(&px(64, 17, 17, 17)), Content::Solid);
-        assert_eq!(classify_sig(&px(64, 200, 10, 10)), Content::Solid);
+        assert_eq!(shows([17; 3], [17; 3]), Content::Solid);
+        assert_eq!(shows([10, 10, 200], [10, 10, 200]), Content::Solid);
         // Noise of up to 4 per channel still counts as one colour.
-        let mut s = px(64, 100, 100, 100);
-        s[4] = 102;
-        s[8] = 98;
-        assert_eq!(classify_sig(&s), Content::Solid);
+        assert_eq!(shows([98; 3], [102; 3]), Content::Solid);
     }
 
     #[test]
     fn varied_content_is_image() {
-        let mut s = px(64, 100, 100, 100);
-        s[4] = 105;
-        assert_eq!(classify_sig(&s), Content::Image);
-        let mut s = px(64, 0, 0, 0);
-        s[2] = 17; // one red value above black
-        assert_eq!(classify_sig(&s), Content::Image);
+        for c in 0..3 {
+            let mut hi = [100; 3];
+            hi[c] = 105;
+            assert_eq!(shows([100; 3], hi), Content::Image, "channel {c}");
+            let mut hi = [0; 3];
+            hi[c] = 17; // one value above black
+            assert_eq!(shows([0; 3], hi), Content::Image, "channel {c}");
+        }
     }
 
     #[test]
-    fn alpha_is_ignored_and_empty_is_unknown() {
-        let mut s = px(4, 0, 0, 0);
-        s[3] = 0;
-        s[7] = 128;
-        assert_eq!(classify_sig(&s), Content::Black);
-        assert_eq!(classify_sig(&[]), Content::Unknown);
-        assert_eq!(classify_sig(&[0, 0, 0]), Content::Unknown);
-        // A single pixel is enough.
-        assert_eq!(classify_sig(&px(1, 0, 0, 0)), Content::Black);
+    fn a_picture_without_pixels_is_unknown() {
+        assert_eq!(
+            Signature::from_words(Signature::START).content(),
+            Content::Unknown
+        );
+    }
+
+    #[test]
+    fn the_sums_tell_pictures_of_the_same_colours_apart() {
+        let with = |s0, s1| Signature::from_words([s0, s1, 0, 0, 0, 255, 255, 255]);
+        assert_eq!(with(1, 2), with(1, 2));
+        assert_ne!(with(1, 2), with(3, 2));
+        assert_ne!(with(1, 2), with(1, 3));
     }
 
     #[test]

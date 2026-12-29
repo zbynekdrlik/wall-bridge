@@ -12,8 +12,8 @@ fn a_slow_poll_names_its_start_offset_outcome_and_every_step() {
         outcome: "new",
         steps: PollSteps {
             lock_us: 1,
-            boxes_us: 2,
-            boxes_flush_us: 3,
+            ask_us: 2,
+            ask_flush_us: 3,
             map_us: 4,
             copy_us: 5,
             copy_flush_us: 9_978,
@@ -21,7 +21,7 @@ fn a_slow_poll_names_its_start_offset_outcome_and_every_step() {
     };
     assert_eq!(
         p.label(),
-        "02:02:05.372/+10412/9993/new/l1,b2,bf3,m4,c5,cf9978"
+        "02:02:05.372/+10412/9993/new/l1,a2,af3,m4,c5,cf9978"
     );
 }
 

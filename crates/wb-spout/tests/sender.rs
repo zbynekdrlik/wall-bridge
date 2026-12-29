@@ -5,8 +5,9 @@
 #![cfg(windows)]
 
 use std::ffi::CString;
+use std::sync::{Mutex, MutexGuard};
 use wb_core::preset::Crop;
-use wb_core::spout_wire::{INFO_LEN, NAME_SLOT};
+use wb_core::spout_wire::{Content, INFO_LEN, NAME_SLOT};
 use wb_spout::{list_senders, Probe, Reader};
 use windows::core::{Interface, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, INVALID_HANDLE_VALUE};
@@ -98,15 +99,21 @@ impl Drop for Mapping {
     }
 }
 
+/// The list of senders is one for the whole session: two tests at once would overwrite it.
+static LIST: Mutex<()> = Mutex::new(());
+
 struct TestSender {
     _info: Mapping,
     _names: Mapping,
     _mutex: HANDLE,
     tex: ID3D11Texture2D,
     handle: u32,
+    /// Last: given back when the mappings are gone.
+    _list: MutexGuard<'static, ()>,
 }
 
 fn sender(dev: &ID3D11Device, name: &str, w: u32, h: u32) -> TestSender {
+    let list = LIST.lock().unwrap_or_else(|e| e.into_inner());
     let tex = texture(dev, w, h, true);
     let res: IDXGIResource = tex.cast().unwrap();
     let handle = unsafe { res.GetSharedHandle().unwrap() }.0 as usize as u32;
@@ -123,6 +130,7 @@ fn sender(dev: &ID3D11Device, name: &str, w: u32, h: u32) -> TestSender {
         .collect();
     let mutex = unsafe { CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr())).unwrap() };
     TestSender {
+        _list: list,
         _info: mapping(name, &info),
         _names: mapping("SpoutSenderNames", &names),
         _mutex: mutex,
@@ -131,7 +139,7 @@ fn sender(dev: &ID3D11Device, name: &str, w: u32, h: u32) -> TestSender {
     }
 }
 
-/// Polls until the probe is no longer `Busy` (the GPU finished the probe-box copy).
+/// Polls until the probe is no longer `Busy` (the GPU finished the look).
 fn poll(r: &mut Reader, ctx: &ID3D11DeviceContext, dst: &ID3D11Texture2D) -> Probe {
     for _ in 0..10_000 {
         match r.poll(ctx, 2, || dst.clone()).unwrap() {
@@ -314,4 +322,110 @@ fn a_look_tells_when_it_was_asked_and_answered() {
     other.open(handle).unwrap();
     assert_eq!(poll(&mut other, &ctx, &dst), Probe::New);
     assert_ne!(other.last_look().opening, third.opening);
+}
+
+#[test]
+fn one_changed_pixel_anywhere_is_a_new_picture() {
+    let (dev, ctx) = device();
+    let (w, h) = (642, 361); // no multiple of a shader group
+    let tex = texture(&dev, w, h, true);
+    let res: IDXGIResource = tex.cast().unwrap();
+    let handle = unsafe { res.GetSharedHandle() }.unwrap().0 as usize as u32;
+    let dst = texture(&dev, w, h, false);
+    let mut r = Reader::new(&dev, "wb-test-small", None).unwrap();
+    r.open(handle).unwrap();
+    fill(&ctx, &tex, w, h, 100);
+    assert_eq!(poll(&mut r, &ctx, &dst), Probe::New);
+    // One pixel: in every corner, side by side, and all over the picture.
+    let mut spots = vec![(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)];
+    spots.extend((0..16).map(|i| (100 + i % 4, 60 + i / 4)));
+    spots.extend((0..60).map(|i| (i * 97 % w, i * 61 % h)));
+    for (x, y) in spots {
+        let spot = Crop {
+            x,
+            y,
+            width: 1,
+            height: 1,
+        };
+        // One step of brightness is enough, there and back.
+        for v in [101, 100] {
+            fill_rect(&ctx, &tex, spot, v);
+            assert_eq!(poll(&mut r, &ctx, &dst), Probe::New, "({x},{y}) to {v}");
+            assert_eq!(poll(&mut r, &ctx, &dst), Probe::Same, "({x},{y}) at {v}");
+        }
+    }
+}
+
+#[test]
+fn a_shape_that_only_moves_is_a_new_picture() {
+    let (dev, ctx) = device();
+    let tex = texture(&dev, 640, 360, true);
+    let res: IDXGIResource = tex.cast().unwrap();
+    let handle = unsafe { res.GetSharedHandle() }.unwrap().0 as usize as u32;
+    let dst = texture(&dev, 640, 360, false);
+    let mut r = Reader::new(&dev, "wb-test-move", None).unwrap();
+    r.open(handle).unwrap();
+    // The same colours in the same amount at every step: only the place tells.
+    for x in 0..40 {
+        fill(&ctx, &tex, 640, 360, 0);
+        fill_rect(
+            &ctx,
+            &tex,
+            Crop {
+                x: 300 + x,
+                y: 200,
+                width: 16,
+                height: 16,
+            },
+            255,
+        );
+        assert_eq!(poll(&mut r, &ctx, &dst), Probe::New, "step {x}");
+    }
+}
+
+/// What the holds in the log and the freeze after a crash go by (#15, #48).
+#[test]
+fn a_look_tells_black_and_one_colour_from_an_image() {
+    let (dev, ctx) = device();
+    let tex = texture(&dev, 640, 360, true);
+    let res: IDXGIResource = tex.cast().unwrap();
+    let handle = unsafe { res.GetSharedHandle() }.unwrap().0 as usize as u32;
+    let dst = texture(&dev, 640, 360, false);
+    let mut r = Reader::new(&dev, "wb-test-content", None).unwrap();
+    assert_eq!(r.last_content(), Content::Unknown);
+    r.open(handle).unwrap();
+    let mut shows = |bgra: [u8; 4]| {
+        let half = bgra.repeat(640 * 180);
+        for top in [0, 180] {
+            let b = D3D11_BOX {
+                left: 0,
+                top,
+                front: 0,
+                right: 640,
+                bottom: top + 180,
+                back: 1,
+            };
+            // The upper half stays grey 100 for the pictures of two colours.
+            if top == 180 || bgra[3] == 255 {
+                unsafe { ctx.UpdateSubresource(&tex, 0, Some(&b), half.as_ptr() as _, 640 * 4, 0) };
+            }
+        }
+        unsafe { ctx.Flush() };
+        assert_eq!(poll(&mut r, &ctx, &dst), Probe::New, "{bgra:?}");
+        r.last_content()
+    };
+    assert_eq!(shows([16, 16, 16, 255]), Content::Black);
+    // One channel above black, each in turn.
+    assert_eq!(shows([17, 0, 0, 255]), Content::Solid);
+    assert_eq!(shows([0, 17, 0, 255]), Content::Solid);
+    assert_eq!(shows([0, 0, 17, 255]), Content::Solid);
+    assert_eq!(shows([100, 100, 100, 255]), Content::Solid);
+    // One channel differs in the lower half, down and up.
+    for c in 0..3 {
+        for v in [95, 105] {
+            let mut bgra = [100, 100, 100, 0];
+            bgra[c] = v;
+            assert_eq!(shows(bgra), Content::Image, "channel {c} at {v}");
+        }
+    }
 }

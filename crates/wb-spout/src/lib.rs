@@ -1,6 +1,9 @@
 //! Spout receiver: reads Arena's shared texture (DX11 legacy shared handle) and detects
-//! new pictures by sampling 16 probe boxes, as the MVP did.
+//! new pictures by a signature of the whole picture (`look`, #60).
 #![cfg(windows)]
+
+pub mod look;
+pub mod shader;
 
 use std::ffi::CString;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,11 +13,10 @@ use wb_core::miss_diag::PollSteps;
 use wb_core::preset::Crop;
 use wb_core::sender::SenderSeen;
 use wb_core::spout_lock::LockGate;
-use wb_core::spout_wire::{self, TextureInfo, INFO_LEN, SAMPLES};
+use wb_core::spout_wire::{self, Signature, TextureInfo, INFO_LEN};
 use windows::core::{Error, Result, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, E_FAIL, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Threading::*;
@@ -65,7 +67,7 @@ pub fn read_info(name: &str) -> Option<TextureInfo> {
 pub enum Probe {
     /// Arena held the mutex longer than the probe may wait.
     LockTimeout,
-    /// The GPU has not finished sampling the probe boxes yet; ask again shortly.
+    /// The GPU has not finished looking at the picture yet; ask again shortly.
     Busy,
     /// Same picture as last time.
     Same,
@@ -76,6 +78,7 @@ pub enum Probe {
 struct Open {
     handle: u32,
     tex: ID3D11Texture2D,
+    view: ID3D11ShaderResourceView,
     width: u32,
     height: u32,
     mutex: Option<HANDLE>,
@@ -84,12 +87,13 @@ struct Open {
 pub struct Reader {
     name: String,
     device: ID3D11Device,
-    stage: ID3D11Texture2D,
+    looker: look::Looker,
     open: Option<Open>,
     /// The slice to read; `None` = the whole picture (#40).
     crop: Option<Crop>,
-    prev_sig: Vec<u8>,
-    /// Probe boxes are queued on the GPU and not read back yet.
+    /// Of the last new picture.
+    prev_sig: Option<Signature>,
+    /// A look is queued on the GPU and not read back yet.
     pending: bool,
     /// Bypasses Arena's mutex when it stays unobtainable (an abandoned, kept owner, #20).
     gate: LockGate,
@@ -98,36 +102,19 @@ pub struct Reader {
     epoch: std::time::Instant,
     /// What the last `poll` spent its time on (#38).
     steps: PollSteps,
-    /// The last sampling of the texture.
+    /// When the last look at the texture was asked and answered.
     look: Look,
 }
 
 impl Reader {
     pub fn new(device: &ID3D11Device, name: &str, crop: Option<Crop>) -> Result<Reader> {
-        let desc = D3D11_TEXTURE2D_DESC {
-            Width: 8 * SAMPLES,
-            Height: 8,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Usage: D3D11_USAGE_STAGING,
-            BindFlags: 0,
-            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-            MiscFlags: 0,
-        };
-        let mut stage = None;
-        unsafe { device.CreateTexture2D(&desc, None, Some(&mut stage))? };
         Ok(Reader {
             name: name.to_string(),
             device: device.clone(),
-            stage: stage.ok_or_else(|| Error::from(E_FAIL))?,
+            looker: look::Looker::new(device)?,
             open: None,
             crop,
-            prev_sig: vec![],
+            prev_sig: None,
             pending: false,
             gate: LockGate::default(),
             bypassed: 0,
@@ -169,6 +156,7 @@ impl Reader {
         unsafe { tex.GetDesc(&mut d) };
         self.open = Some(Open {
             handle,
+            view: look::view(&self.device, &tex)?,
             tex,
             width: d.Width,
             height: d.Height,
@@ -196,9 +184,9 @@ impl Reader {
         self.reset_samples();
     }
 
-    /// Forget the last samples and any readback in flight.
+    /// Forget the last signature and any readback in flight.
     fn reset_samples(&mut self) {
-        self.prev_sig.clear();
+        self.prev_sig = None;
         self.pending = false;
         // Unique among all readers: a new one replaces this one after a driver reset.
         static OPENINGS: AtomicU64 = AtomicU64::new(1);
@@ -236,8 +224,8 @@ impl Reader {
         self.crop.unwrap_or(whole).within(o.width, o.height)
     }
 
-    /// Probes the sender once and never blocks on the GPU: it queues the probe-box copy,
-    /// and reads it back only when the GPU is done (`Busy` until then). Waits for Arena's
+    /// Probes the sender once and never blocks on the GPU: it queues a look at
+    /// the picture and reads it back only when the GPU is done (`Busy` until then). Waits for Arena's
     /// mutex at most `max_wait_ms`. On a new picture, `dst()` names the texture to copy it
     /// into (while Arena's mutex is held); a picture larger than `dst` is cropped top-left.
     /// A slice that lies wholly outside the picture never gives a new one: `size` is `None`.
@@ -274,7 +262,6 @@ impl Reader {
         let (Some(region), Some(o)) = (self.region(), &self.open) else {
             return Ok(Probe::Same);
         };
-        let (right, bottom) = (region.x + region.width, region.y + region.height);
         let now = self.epoch.elapsed().as_millis() as u64;
         let gate = &mut self.gate;
         let bypassed = &mut self.bypassed;
@@ -314,67 +301,27 @@ impl Reader {
             };
             let t = Instant::now();
             self.look.asked = t;
-            for (k, (x, y)) in spout_wire::sample_boxes_in(region).into_iter().enumerate() {
-                let b = D3D11_BOX {
-                    left: x,
-                    top: y,
-                    front: 0,
-                    right: (x + 8).min(right),
-                    bottom: (y + 8).min(bottom),
-                    back: 1,
-                };
-                unsafe {
-                    ctx.CopySubresourceRegion(
-                        &self.stage,
-                        0,
-                        k as u32 * 8,
-                        0,
-                        0,
-                        &o.tex,
-                        0,
-                        Some(&b),
-                    )
-                };
-            }
+            self.looker.ask(ctx, &o.view, region);
             let flush_t = Instant::now();
-            steps.boxes_us += flush_t.duration_since(t).as_micros() as u64;
+            steps.ask_us += flush_t.duration_since(t).as_micros() as u64;
             unsafe { ctx.Flush() };
-            steps.boxes_flush_us += flush_t.elapsed().as_micros() as u64;
+            steps.ask_flush_us += flush_t.elapsed().as_micros() as u64;
             unlock(o.mutex, held);
             self.pending = true;
         }
 
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         let t = Instant::now();
-        let map = unsafe {
-            ctx.Map(
-                &self.stage,
-                0,
-                D3D11_MAP_READ,
-                D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
-                Some(&mut mapped),
-            )
-        };
+        let answer = self.looker.answer(ctx);
         steps.map_us += t.elapsed().as_micros() as u64;
-        match map {
-            Ok(()) => self.look.read = Instant::now(),
+        let sig = match answer {
             Err(e) if e.code() == DXGI_ERROR_WAS_STILL_DRAWING => return Ok(Probe::Busy),
-            Err(e) => {
+            r => {
                 self.pending = false;
-                return Err(e);
+                r?
             }
-        }
-        let row = (8 * SAMPLES * 4) as usize;
-        let mut sig = Vec::with_capacity(row * 8);
-        for r in 0..8 {
-            unsafe {
-                let p = (mapped.pData as *const u8).add(r * mapped.RowPitch as usize);
-                sig.extend_from_slice(std::slice::from_raw_parts(p, row));
-            }
-        }
-        unsafe { ctx.Unmap(&self.stage, 0) };
-        self.pending = false;
-        if sig == self.prev_sig {
+        };
+        self.look.read = Instant::now();
+        if self.prev_sig == Some(sig) {
             return Ok(Probe::Same);
         }
 
@@ -411,7 +358,7 @@ impl Reader {
         unsafe { ctx.Flush() };
         steps.copy_flush_us += flush_t.elapsed().as_micros() as u64;
         unlock(o.mutex, held);
-        self.prev_sig = sig;
+        self.prev_sig = Some(sig);
         Ok(Probe::New)
     }
 
@@ -420,9 +367,10 @@ impl Reader {
         std::mem::take(&mut self.bypassed)
     }
 
-    /// What the last new picture showed (black, one colour, image), from its probe boxes.
+    /// What the last new picture showed (black, one colour, image).
     pub fn last_content(&self) -> spout_wire::Content {
-        spout_wire::classify_sig(&self.prev_sig)
+        self.prev_sig
+            .map_or(spout_wire::Content::Unknown, |s| s.content())
     }
 }
 
