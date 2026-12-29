@@ -15,9 +15,15 @@ for (const [what, address] of [
 
     // The button is the way back once the program comes.
     await page.unroute(address);
+    const seen: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "error" || m.type() === "warning") seen.push(`${m.type()}: ${m.text()}`);
+    });
+    page.on("pageerror", (e) => seen.push(`pageerror: ${e.message}`));
     await page.getByRole("button", { name: "Skúsiť znova" }).click();
     await expect(page.locator("#state")).toBeVisible();
     await expect(page.locator("#loading")).toHaveCount(0);
     await expect(page.locator("#failed")).toHaveCount(0);
+    expect(seen).toEqual([]);
   });
 }

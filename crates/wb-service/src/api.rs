@@ -444,10 +444,11 @@ async fn push_status(mut socket: WebSocket, s: ApiState, peer: SocketAddr) {
 /// The dashboard's files; `/` is `index.html`. Unknown paths are 404.
 async fn ui_file(request: HttpRequest) -> Response {
     let files = |name: &str| Ui::get(name).map(|f| f.data);
-    wstack_page::answer(files, &request).unwrap_or_else(|| {
-        debug!(path = request.uri().path(), "no such dashboard file");
-        StatusCode::NOT_FOUND.into_response()
-    })
+    let answer = wstack_page::answer(files, &request)
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response());
+    let (path, status) = (request.uri().path(), answer.status().as_u16());
+    debug!(path, status, "dashboard file");
+    answer
 }
 
 /// Header the stop request must carry. A web page in a browser on this PC can POST to

@@ -221,21 +221,25 @@ async fn dashboard_serves_the_leptos_app() {
 }
 
 #[tokio::test]
-async fn wasm_and_script_are_served_with_their_types() {
+async fn the_program_is_served_with_its_types() {
     let (_, _, body) = get_typed("/").await;
     let html = String::from_utf8(body).unwrap();
-    let asset = |ext: &str| -> String {
-        let end = html.find(ext).expect("asset in page") + ext.len();
-        let start = html[..end].rfind('/').unwrap();
-        html[start..end].to_string()
+    // What the loader is told to fetch, and the loader itself.
+    let asset = |attribute: &str| -> String {
+        let from = html.find(attribute).expect("asset in page") + attribute.len();
+        html[from..].split('"').next().unwrap().to_string()
     };
-    let (code, ct, wasm) = get_typed(&asset("_bg.wasm")).await;
+    let (code, ct, wasm) = get_typed(&asset("data-wasm=\"")).await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(ct, "application/wasm");
     assert_eq!(&wasm[..4], b"\0asm");
-    let (code, ct, _) = get_typed(&asset(".js")).await;
-    assert_eq!(code, StatusCode::OK);
-    assert!(ct.contains("javascript"), "{ct}");
+    let script = asset("data-js=\"");
+    assert!(script.starts_with("/wb-ui-"), "{script}");
+    for path in [script.as_str(), "/wstack-load.js"] {
+        let (code, ct, _) = get_typed(path).await;
+        assert_eq!(code, StatusCode::OK, "{path}");
+        assert!(ct.contains("javascript"), "{path}: {ct}");
+    }
 }
 
 #[tokio::test]
