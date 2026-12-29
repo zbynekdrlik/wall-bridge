@@ -384,6 +384,46 @@ async fn only_hashed_assets_are_cached_forever() {
     }
 }
 
+/// A file that keeps its name comes again only when it changed (#66).
+#[tokio::test]
+async fn an_unchanged_page_does_not_come_again() {
+    let ask = |known: Option<String>| async move {
+        let app = router(
+            Arc::new(RwLock::new(status())),
+            windows(),
+            Arc::default(),
+            presets(),
+            inventory(),
+            Default::default(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let mut req = Request::get("/");
+        if let Some(mark) = known {
+            req = req.header("if-none-match", mark);
+        }
+        app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap()
+    };
+    let first = ask(None).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let mark = first.headers().get("etag").expect("no ETag").clone();
+    let again = ask(Some(mark.to_str().unwrap().into())).await;
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    let body = again.into_body().collect().await.unwrap().to_bytes();
+    assert!(body.is_empty());
+    let other = ask(Some("\"another\"".into())).await;
+    assert_eq!(other.status(), StatusCode::OK);
+}
+
+/// Only what the page has is a file of it: a mistyped API address is no page.
+#[tokio::test]
+async fn unknown_addresses_are_not_the_page() {
+    for path in ["/api/statsu", "/nothing.js", "/../Cargo.toml"] {
+        let (code, _, body) = get_typed(path).await;
+        assert_eq!(code, StatusCode::NOT_FOUND, "{path}");
+        assert!(body.is_empty(), "{path}");
+    }
+}
+
 #[tokio::test]
 async fn ws_connections_are_capped() {
     let app = router(
