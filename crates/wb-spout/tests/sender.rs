@@ -5,6 +5,7 @@
 #![cfg(windows)]
 
 use std::ffi::CString;
+use std::sync::{Mutex, MutexGuard};
 use wb_core::preset::Crop;
 use wb_core::spout_wire::{Content, INFO_LEN, NAME_SLOT};
 use wb_spout::{list_senders, Probe, Reader};
@@ -98,7 +99,11 @@ impl Drop for Mapping {
     }
 }
 
+/// The list of senders is one for the whole session: two tests at once would overwrite it.
+static LIST: Mutex<()> = Mutex::new(());
+
 struct TestSender {
+    _list: MutexGuard<'static, ()>,
     _info: Mapping,
     _names: Mapping,
     _mutex: HANDLE,
@@ -107,6 +112,7 @@ struct TestSender {
 }
 
 fn sender(dev: &ID3D11Device, name: &str, w: u32, h: u32) -> TestSender {
+    let list = LIST.lock().unwrap_or_else(|e| e.into_inner());
     let tex = texture(dev, w, h, true);
     let res: IDXGIResource = tex.cast().unwrap();
     let handle = unsafe { res.GetSharedHandle().unwrap() }.0 as usize as u32;
@@ -123,6 +129,7 @@ fn sender(dev: &ID3D11Device, name: &str, w: u32, h: u32) -> TestSender {
         .collect();
     let mutex = unsafe { CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr())).unwrap() };
     TestSender {
+        _list: list,
         _info: mapping(name, &info),
         _names: mapping("SpoutSenderNames", &names),
         _mutex: mutex,
