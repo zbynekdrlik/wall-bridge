@@ -78,8 +78,8 @@ impl Content {
     }
 }
 
-/// A picture in 32 bytes (#60), added up on the GPU from pixels all over it: two pictures with the
-/// same signature count as one.
+/// A picture in 32 bytes (#60), added up on the GPU from all its pixels: two pictures with the same
+/// signature count as one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Signature {
     /// Two sums over a hash of each pixel's colour and place.

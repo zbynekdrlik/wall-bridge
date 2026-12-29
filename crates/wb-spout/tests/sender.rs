@@ -103,12 +103,13 @@ impl Drop for Mapping {
 static LIST: Mutex<()> = Mutex::new(());
 
 struct TestSender {
-    _list: MutexGuard<'static, ()>,
     _info: Mapping,
     _names: Mapping,
     _mutex: HANDLE,
     tex: ID3D11Texture2D,
     handle: u32,
+    /// Last: given back when the mappings are gone.
+    _list: MutexGuard<'static, ()>,
 }
 
 fn sender(dev: &ID3D11Device, name: &str, w: u32, h: u32) -> TestSender {
@@ -323,13 +324,10 @@ fn a_look_tells_when_it_was_asked_and_answered() {
     assert_ne!(other.last_look().opening, third.opening);
 }
 
-/// The least area that is always seen (#60): it holds a whole tile of the look.
-const SEEN: u32 = 7;
-
 #[test]
-fn a_small_change_anywhere_is_a_new_picture() {
+fn one_changed_pixel_anywhere_is_a_new_picture() {
     let (dev, ctx) = device();
-    let (w, h) = (642, 361); // no multiple of a tile or a shader group
+    let (w, h) = (642, 361); // no multiple of a shader group
     let tex = texture(&dev, w, h, true);
     let res: IDXGIResource = tex.cast().unwrap();
     let handle = unsafe { res.GetSharedHandle() }.unwrap().0 as usize as u32;
@@ -338,32 +336,16 @@ fn a_small_change_anywhere_is_a_new_picture() {
     r.open(handle).unwrap();
     fill(&ctx, &tex, w, h, 100);
     assert_eq!(poll(&mut r, &ctx, &dst), Probe::New);
-    // The last two columns and the last row are part of tiles that reach out of the picture.
-    let edge = |x, y, width, height| Crop {
-        x,
-        y,
-        width,
-        height,
-    };
-    for (i, c) in [edge(w - 2, 0, 2, h), edge(0, h - 1, w, 1)]
-        .into_iter()
-        .enumerate()
-    {
-        for v in [101, 100] {
-            fill_rect(&ctx, &tex, c, v);
-            assert_eq!(poll(&mut r, &ctx, &dst), Probe::New, "edge {i} to {v}");
-        }
-    }
-    // Every corner, every offset within a tile, and all over the picture.
-    let mut spots = vec![(0, 0), (w - SEEN, 0), (0, h - SEEN), (w - SEEN, h - SEEN)];
+    // One pixel: in every corner, side by side, and all over the picture.
+    let mut spots = vec![(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)];
     spots.extend((0..16).map(|i| (100 + i % 4, 60 + i / 4)));
-    spots.extend((0..60).map(|i| (i * 97 % (w - SEEN), i * 61 % (h - SEEN))));
+    spots.extend((0..60).map(|i| (i * 97 % w, i * 61 % h)));
     for (x, y) in spots {
         let spot = Crop {
             x,
             y,
-            width: SEEN,
-            height: SEEN,
+            width: 1,
+            height: 1,
         };
         // One step of brightness is enough, there and back.
         for v in [101, 100] {

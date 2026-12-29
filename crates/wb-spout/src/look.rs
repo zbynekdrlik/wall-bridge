@@ -1,10 +1,9 @@
 //! One look at the sender's picture, taken on the GPU (#60): a signature of 32 bytes that differs
 //! when the picture does.
 //!
-//! The shader reads one pixel of every 4×4 tile, at a spot that differs from tile to tile, so a
-//! regular pattern in the picture cannot hide between the pixels. A changed area of 7×7 px holds a
-//! whole tile, wherever it lies, and is always seen. Reading every pixel would cost 16 times as
-//! much, up to 1000 times a second, on the GPU that Arena draws with.
+//! The shader reads every pixel: a thin edge is all that changes when a small shape moves by one
+//! pixel, and a sample of the pixels misses it. A sample would not save much either, its tiles
+//! still have to be fetched from the GPU's memory.
 
 use crate::shader;
 use wb_core::preset::Crop;
@@ -14,12 +13,12 @@ use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
-/// Pixels along one side of a shader group: 8×8 threads of 4×4 tiles of 4×4 pixels.
-const GROUP: u32 = 128;
+/// Pixels along one side of a shader group: 8×8 threads of 8×8 pixels.
+const GROUP: u32 = 64;
 const BYTES: u32 = (SIGNATURE_WORDS * 4) as u32;
 
 /// `result` is `Signature`'s words. The sums are the same in whatever order the GPU works. A
-/// thread adds up its 16 tiles, a group its 64 threads, and only then all groups together, so few
+/// thread adds up its 64 pixels, a group its 64 threads, and only then all groups together, so few
 /// writes meet at the same address.
 const SHADER: &str = "
 Texture2D<float4> picture : register(t0);
@@ -43,14 +42,13 @@ void cs(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     uint2 sum = 0;
     uint3 lo = 255, hi = 0;
-    for (uint i = 0; i < 16; i++) {
-        uint2 corner = (id.xy * 4 + uint2(i & 3, i >> 2)) * 4;
-        if (any(corner >= size)) continue;
-        uint place = mix(corner.x | (corner.y << 16));
-        uint2 at = min(corner + uint2(place & 3, (place >> 2) & 3), size - 1);
+    for (uint i = 0; i < 64; i++) {
+        uint2 at = id.xy * 8 + uint2(i & 7, i >> 3);
+        if (any(at >= size)) continue;
         uint3 c = uint3(picture.Load(int3(origin + at, 0)).rgb * 255.0 + 0.5);
         uint value = c.r | (c.g << 8) | (c.b << 16);
-        sum += uint2(mix(value ^ place), mix(value * 0x9e3779b1 + ~place));
+        uint place = at.x | (at.y << 16);
+        sum += uint2(mix(value ^ (place * 0x9e3779b1)), mix(value * 0xcc9e2d51 + place * 0x1b873593));
         lo = min(lo, c);
         hi = max(hi, c);
     }
