@@ -142,8 +142,16 @@ fn sender(dev: &ID3D11Device, name: &str, w: u32, h: u32) -> TestSender {
 
 /// Polls until the probe is no longer `Busy` (the GPU finished the look).
 fn poll(r: &mut Reader, ctx: &ID3D11DeviceContext, dst: &ID3D11Texture2D) -> Probe {
+    poll_into(r, ctx, || dst.clone())
+}
+
+fn poll_into(
+    r: &mut Reader,
+    ctx: &ID3D11DeviceContext,
+    dst: impl Fn() -> ID3D11Texture2D,
+) -> Probe {
     for _ in 0..10_000 {
-        match r.poll(ctx, 2, || dst.clone()).unwrap() {
+        match r.poll(ctx, 2, &dst).unwrap() {
             Probe::Busy => std::thread::sleep(std::time::Duration::from_micros(100)),
             p => return p,
         }
@@ -338,16 +346,10 @@ fn a_picture_published_during_a_look_is_neither_lost_nor_doubled() {
     r.open(handle).unwrap();
     fill(&ctx, &tex, w, h, 10);
     // `dst` is asked for once the look at 10 is answered, before the picture is copied there.
-    let first = loop {
-        let publish = || {
-            fill(&ctx, &tex, w, h, 200);
-            dst.clone()
-        };
-        match r.poll(&ctx, 2, publish).unwrap() {
-            Probe::Busy => std::thread::sleep(std::time::Duration::from_micros(100)),
-            p => break p,
-        }
-    };
+    let first = poll_into(&mut r, &ctx, || {
+        fill(&ctx, &tex, w, h, 200);
+        dst.clone()
+    });
     assert_eq!(first, Probe::New);
     assert_eq!(r.last_content(), Content::Black);
     assert!(pixels(&dev, &ctx, &dst, w, h).iter().all(|&v| v == 10));
