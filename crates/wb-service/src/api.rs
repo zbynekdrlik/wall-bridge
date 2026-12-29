@@ -11,8 +11,8 @@ use crate::inventory::InventorySource;
 use crate::numbers::Numbers;
 use crate::presets::{Edit, PresetStore, SaveError};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Query, State};
-use axum::http::{header, HeaderMap, StatusCode, Uri};
+use axum::extract::{ConnectInfo, Query, Request as HttpRequest, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -442,36 +442,13 @@ async fn push_status(mut socket: WebSocket, s: ApiState, peer: SocketAddr) {
 }
 
 /// The dashboard's files; `/` is `index.html`. Unknown paths are 404.
-async fn ui_file(uri: Uri) -> Response {
-    let path = uri.path().trim_start_matches('/');
-    let path = if path.is_empty() { "index.html" } else { path };
-    match Ui::get(path) {
-        Some(f) => {
-            debug!(path, bytes = f.data.len(), "dashboard file");
-            let mime = f.metadata.mimetype().to_string();
-            // Only Trunk's hashed JS/WASM (a new name every build) may be cached for good;
-            // the page, service worker, manifest and icon keep their names across upgrades.
-            let hashed =
-                path.starts_with("wb-ui-") && (path.ends_with(".js") || path.ends_with(".wasm"));
-            let cache = if hashed {
-                "public, max-age=31536000, immutable"
-            } else {
-                "no-cache"
-            };
-            (
-                [
-                    (header::CONTENT_TYPE, mime),
-                    (header::CACHE_CONTROL, cache.into()),
-                ],
-                f.data.into_owned(),
-            )
-                .into_response()
-        }
-        None => {
-            debug!(path, "no such dashboard file");
-            StatusCode::NOT_FOUND.into_response()
-        }
-    }
+async fn ui_file(request: HttpRequest) -> Response {
+    let files = |name: &str| Ui::get(name).map(|f| f.data);
+    let answer = wstack_page::answer(files, &request)
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response());
+    let (path, status) = (request.uri().path(), answer.status().as_u16());
+    debug!(path, status, "dashboard file");
+    answer
 }
 
 /// Header the stop request must carry. A web page in a browser on this PC can POST to

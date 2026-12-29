@@ -221,21 +221,25 @@ async fn dashboard_serves_the_leptos_app() {
 }
 
 #[tokio::test]
-async fn wasm_and_script_are_served_with_their_types() {
+async fn the_program_is_served_with_its_types() {
     let (_, _, body) = get_typed("/").await;
     let html = String::from_utf8(body).unwrap();
-    let asset = |ext: &str| -> String {
-        let end = html.find(ext).expect("asset in page") + ext.len();
-        let start = html[..end].rfind('/').unwrap();
-        html[start..end].to_string()
+    // What the loader is told to fetch, and the loader itself.
+    let asset = |attribute: &str| -> String {
+        let from = html.find(attribute).expect("asset in page") + attribute.len();
+        html[from..].split('"').next().unwrap().to_string()
     };
-    let (code, ct, wasm) = get_typed(&asset("_bg.wasm")).await;
+    let (code, ct, wasm) = get_typed(&asset("data-wasm=\"")).await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(ct, "application/wasm");
     assert_eq!(&wasm[..4], b"\0asm");
-    let (code, ct, _) = get_typed(&asset(".js")).await;
-    assert_eq!(code, StatusCode::OK);
-    assert!(ct.contains("javascript"), "{ct}");
+    let script = asset("data-js=\"");
+    assert!(script.starts_with("/wb-ui-"), "{script}");
+    for path in [script.as_str(), "/wstack-load.js"] {
+        let (code, ct, _) = get_typed(path).await;
+        assert_eq!(code, StatusCode::OK, "{path}");
+        assert!(ct.contains("javascript"), "{path}: {ct}");
+    }
 }
 
 #[tokio::test]
@@ -381,6 +385,46 @@ async fn only_hashed_assets_are_cached_forever() {
     assert!(cache(wasm.to_string()).await.contains("immutable"));
     for p in ["/", "/sw.js", "/manifest.webmanifest", "/icon.svg"] {
         assert_eq!(cache(p.to_string()).await, "no-cache", "{p}");
+    }
+}
+
+/// A file that keeps its name comes again only when it changed (#66).
+#[tokio::test]
+async fn an_unchanged_page_does_not_come_again() {
+    let ask = |known: Option<String>| async move {
+        let app = router(
+            Arc::new(RwLock::new(status())),
+            windows(),
+            Arc::default(),
+            presets(),
+            inventory(),
+            Default::default(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let mut req = Request::get("/");
+        if let Some(mark) = known {
+            req = req.header("if-none-match", mark);
+        }
+        app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap()
+    };
+    let first = ask(None).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let mark = first.headers().get("etag").expect("no ETag").clone();
+    let again = ask(Some(mark.to_str().unwrap().into())).await;
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    let body = again.into_body().collect().await.unwrap().to_bytes();
+    assert!(body.is_empty());
+    let other = ask(Some("\"another\"".into())).await;
+    assert_eq!(other.status(), StatusCode::OK);
+}
+
+/// Only what the page has is a file of it: a mistyped API address is no page.
+#[tokio::test]
+async fn unknown_addresses_are_not_the_page() {
+    for path in ["/api/statsu", "/nothing.js", "/../Cargo.toml"] {
+        let (code, _, body) = get_typed(path).await;
+        assert_eq!(code, StatusCode::NOT_FOUND, "{path}");
+        assert!(body.is_empty(), "{path}");
     }
 }
 
