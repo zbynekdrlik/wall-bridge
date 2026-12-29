@@ -6,7 +6,7 @@
 
 use std::ffi::CString;
 use wb_core::preset::Crop;
-use wb_core::spout_wire::{INFO_LEN, NAME_SLOT};
+use wb_core::spout_wire::{Content, INFO_LEN, NAME_SLOT};
 use wb_spout::{list_senders, Probe, Reader};
 use windows::core::{Interface, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, INVALID_HANDLE_VALUE};
@@ -331,6 +331,22 @@ fn a_small_change_anywhere_is_a_new_picture() {
     r.open(handle).unwrap();
     fill(&ctx, &tex, w, h, 100);
     assert_eq!(poll(&mut r, &ctx, &dst), Probe::New);
+    // The last two columns and the last row are part of tiles that reach out of the picture.
+    let edge = |x, y, width, height| Crop {
+        x,
+        y,
+        width,
+        height,
+    };
+    for (i, c) in [edge(w - 2, 0, 2, h), edge(0, h - 1, w, 1)]
+        .into_iter()
+        .enumerate()
+    {
+        for v in [101, 100] {
+            fill_rect(&ctx, &tex, c, v);
+            assert_eq!(poll(&mut r, &ctx, &dst), Probe::New, "edge {i} to {v}");
+        }
+    }
     // Every corner, every offset within a tile, and all over the picture.
     let mut spots = vec![(0, 0), (w - SEEN, 0), (0, h - SEEN), (w - SEEN, h - SEEN)];
     spots.extend((0..16).map(|i| (100 + i % 4, 60 + i / 4)));
@@ -375,5 +391,52 @@ fn a_shape_that_only_moves_is_a_new_picture() {
             255,
         );
         assert_eq!(poll(&mut r, &ctx, &dst), Probe::New, "step {x}");
+    }
+}
+
+/// What the holds in the log and the freeze after a crash go by (#15, #48).
+#[test]
+fn a_look_tells_black_and_one_colour_from_an_image() {
+    let (dev, ctx) = device();
+    let tex = texture(&dev, 640, 360, true);
+    let res: IDXGIResource = tex.cast().unwrap();
+    let handle = unsafe { res.GetSharedHandle() }.unwrap().0 as usize as u32;
+    let dst = texture(&dev, 640, 360, false);
+    let mut r = Reader::new(&dev, "wb-test-content", None).unwrap();
+    assert_eq!(r.last_content(), Content::Unknown);
+    r.open(handle).unwrap();
+    let mut shows = |bgra: [u8; 4]| {
+        let half = bgra.repeat(640 * 180);
+        for top in [0, 180] {
+            let b = D3D11_BOX {
+                left: 0,
+                top,
+                front: 0,
+                right: 640,
+                bottom: top + 180,
+                back: 1,
+            };
+            // The upper half stays grey 100 for the pictures of two colours.
+            if top == 180 || bgra[3] == 255 {
+                unsafe { ctx.UpdateSubresource(&tex, 0, Some(&b), half.as_ptr() as _, 640 * 4, 0) };
+            }
+        }
+        unsafe { ctx.Flush() };
+        assert_eq!(poll(&mut r, &ctx, &dst), Probe::New, "{bgra:?}");
+        r.last_content()
+    };
+    assert_eq!(shows([16, 16, 16, 255]), Content::Black);
+    // One channel above black, each in turn.
+    assert_eq!(shows([17, 0, 0, 255]), Content::Solid);
+    assert_eq!(shows([0, 17, 0, 255]), Content::Solid);
+    assert_eq!(shows([0, 0, 17, 255]), Content::Solid);
+    assert_eq!(shows([100, 100, 100, 255]), Content::Solid);
+    // One channel differs in the lower half, down and up.
+    for c in 0..3 {
+        for v in [95, 105] {
+            let mut bgra = [100, 100, 100, 0];
+            bgra[c] = v;
+            assert_eq!(shows(bgra), Content::Image, "channel {c} at {v}");
+        }
     }
 }

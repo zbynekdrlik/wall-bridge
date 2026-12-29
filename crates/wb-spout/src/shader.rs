@@ -23,7 +23,8 @@ type D3DCompileFn = unsafe extern "system" fn(
     errors: *mut Option<ID3DBlob>,
 ) -> windows::core::HRESULT;
 
-/// Loaded when an output is opened, never linked: without the DLL the engine still starts.
+/// Loaded when an output is opened, never linked: without the DLL (part of Windows) the engine
+/// and its dashboard still start and say why no output runs.
 fn compiler() -> Result<D3DCompileFn> {
     unsafe {
         let dll = LoadLibraryExW(w!("d3dcompiler_47.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)?;
