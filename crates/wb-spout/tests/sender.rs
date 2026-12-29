@@ -1,7 +1,8 @@
 //! Runs on Windows (CI windows-latest, WARP device): an in-process Spout sender built from the
 //! same shared-memory layout Arena publishes, read back through `Reader`.
 //! Never run the whole file on a PC with a live Spout sender: `sender()` overwrites the real
-//! `SpoutSenderNames` list. `a_slice_is_read_alone` publishes nothing and is safe there.
+//! `SpoutSenderNames` list. The tests that never call `sender()` publish nothing and are safe
+//! there, one by one (`--exact`), like `a_slice_is_read_alone`.
 #![cfg(windows)]
 
 use std::ffi::CString;
@@ -141,8 +142,16 @@ fn sender(dev: &ID3D11Device, name: &str, w: u32, h: u32) -> TestSender {
 
 /// Polls until the probe is no longer `Busy` (the GPU finished the look).
 fn poll(r: &mut Reader, ctx: &ID3D11DeviceContext, dst: &ID3D11Texture2D) -> Probe {
+    poll_into(r, ctx, || dst.clone())
+}
+
+fn poll_into(
+    r: &mut Reader,
+    ctx: &ID3D11DeviceContext,
+    dst: impl Fn() -> ID3D11Texture2D,
+) -> Probe {
     for _ in 0..10_000 {
-        match r.poll(ctx, 2, || dst.clone()).unwrap() {
+        match r.poll(ctx, 2, &dst).unwrap() {
             Probe::Busy => std::thread::sleep(std::time::Duration::from_micros(100)),
             p => return p,
         }
@@ -324,10 +333,41 @@ fn a_look_tells_when_it_was_asked_and_answered() {
     assert_ne!(other.last_look().opening, third.opening);
 }
 
+/// Arena can publish the next picture while the GPU still looks at the last one.
+#[test]
+fn a_picture_published_during_a_look_is_neither_lost_nor_doubled() {
+    let (dev, ctx) = device();
+    let (w, h) = (640, 360);
+    let tex = texture(&dev, w, h, true);
+    let res: IDXGIResource = tex.cast().unwrap();
+    let handle = unsafe { res.GetSharedHandle() }.unwrap().0 as usize as u32;
+    let dst = texture(&dev, w, h, false);
+    let mut r = Reader::new(&dev, "wb-test-race", None).unwrap();
+    r.open(handle).unwrap();
+    fill(&ctx, &tex, w, h, 10);
+    // `dst` is asked for once the look at 10 is answered, before the picture is copied there.
+    let first = poll_into(&mut r, &ctx, || {
+        fill(&ctx, &tex, w, h, 200);
+        dst.clone()
+    });
+    assert_eq!(first, Probe::New);
+    assert_eq!(r.last_content(), Content::Black);
+    assert!(pixels(&dev, &ctx, &dst, w, h).iter().all(|&v| v == 10));
+    assert_eq!(poll(&mut r, &ctx, &dst), Probe::New);
+    assert_eq!(r.last_content(), Content::Solid);
+    assert!(pixels(&dev, &ctx, &dst, w, h).iter().all(|&v| v == 200));
+    assert_eq!(poll(&mut r, &ctx, &dst), Probe::Same);
+}
+
 #[test]
 fn one_changed_pixel_anywhere_is_a_new_picture() {
+    // No multiple of a shader group, and the wall's own size.
+    one_changed_pixel(642, 361, 60);
+    one_changed_pixel(7680, 1080, 12);
+}
+
+fn one_changed_pixel(w: u32, h: u32, all_over: u32) {
     let (dev, ctx) = device();
-    let (w, h) = (642, 361); // no multiple of a shader group
     let tex = texture(&dev, w, h, true);
     let res: IDXGIResource = tex.cast().unwrap();
     let handle = unsafe { res.GetSharedHandle() }.unwrap().0 as usize as u32;
@@ -339,7 +379,7 @@ fn one_changed_pixel_anywhere_is_a_new_picture() {
     // One pixel: in every corner, side by side, and all over the picture.
     let mut spots = vec![(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)];
     spots.extend((0..16).map(|i| (100 + i % 4, 60 + i / 4)));
-    spots.extend((0..60).map(|i| (i * 97 % w, i * 61 % h)));
+    spots.extend((0..all_over).map(|i| (i * 997 % w, i * 61 % h)));
     for (x, y) in spots {
         let spot = Crop {
             x,
@@ -352,6 +392,40 @@ fn one_changed_pixel_anywhere_is_a_new_picture() {
             fill_rect(&ctx, &tex, spot, v);
             assert_eq!(poll(&mut r, &ctx, &dst), Probe::New, "({x},{y}) to {v}");
             assert_eq!(poll(&mut r, &ctx, &dst), Probe::Same, "({x},{y}) at {v}");
+        }
+    }
+}
+
+/// The same pixels, two of them in each other's place.
+#[test]
+fn two_swapped_pixels_are_a_new_picture() {
+    let (dev, ctx) = device();
+    let tex = texture(&dev, 640, 360, true);
+    let res: IDXGIResource = tex.cast().unwrap();
+    let handle = unsafe { res.GetSharedHandle() }.unwrap().0 as usize as u32;
+    let dst = texture(&dev, 640, 360, false);
+    let mut r = Reader::new(&dev, "wb-test-swap", None).unwrap();
+    r.open(handle).unwrap();
+    fill(&ctx, &tex, 640, 360, 100);
+    let at = |(x, y)| Crop {
+        x,
+        y,
+        width: 1,
+        height: 1,
+    };
+    // Neighbours, one thread and one group apart, and across the picture.
+    for (a, b) in [
+        ((0, 0), (1, 0)),
+        ((3, 5), (11, 5)),
+        ((20, 20), (84, 20)),
+        ((20, 20), (20, 84)),
+        ((0, 0), (639, 359)),
+    ] {
+        for (va, vb) in [(10, 250), (250, 10)] {
+            fill_rect(&ctx, &tex, at(a), va);
+            fill_rect(&ctx, &tex, at(b), vb);
+            assert_eq!(poll(&mut r, &ctx, &dst), Probe::New, "{a:?} {b:?} {va}");
+            assert_eq!(poll(&mut r, &ctx, &dst), Probe::Same, "{a:?} {b:?} {va}");
         }
     }
 }

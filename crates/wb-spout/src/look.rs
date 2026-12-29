@@ -6,7 +6,6 @@
 //! still have to be fetched from the GPU's memory.
 
 use crate::shader;
-use wb_core::preset::Crop;
 use wb_core::spout_wire::{Signature, SIGNATURE_WORDS};
 use windows::core::{s, Error, Interface, Result};
 use windows::Win32::Foundation::E_FAIL;
@@ -23,7 +22,6 @@ const BYTES: u32 = (SIGNATURE_WORDS * 4) as u32;
 const SHADER: &str = "
 Texture2D<float4> picture : register(t0);
 RWByteAddressBuffer result : register(u0);
-cbuffer Region : register(b0) { uint2 origin; uint2 size; };
 groupshared uint sum0, sum1, r0, g0, b0_, r1, g1, b1;
 
 uint mix(uint h) {
@@ -40,12 +38,14 @@ void cs(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
         r1 = 0; g1 = 0; b1 = 0;
     }
     GroupMemoryBarrierWithGroupSync();
+    uint2 size;
+    picture.GetDimensions(size.x, size.y);
     uint2 sum = 0;
     uint3 lo = 255, hi = 0;
     for (uint i = 0; i < 64; i++) {
         uint2 at = id.xy * 8 + uint2(i & 7, i >> 3);
         if (any(at >= size)) continue;
-        uint3 c = uint3(picture.Load(int3(origin + at, 0)).rgb * 255.0 + 0.5);
+        uint3 c = uint3(picture.Load(int3(at, 0)).rgb * 255.0 + 0.5);
         uint value = c.r | (c.g << 8) | (c.b << 16);
         uint place = at.x | (at.y << 16);
         sum += uint2(mix(value ^ (place * 0x9e3779b1)), mix(value * 0xcc9e2d51 + place * 0x1b873593));
@@ -68,7 +68,6 @@ void cs(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
 
 pub struct Looker {
     shader: ID3D11ComputeShader,
-    region: ID3D11Buffer,
     result: ID3D11Buffer,
     result_view: ID3D11UnorderedAccessView,
     stage: ID3D11Buffer,
@@ -104,15 +103,6 @@ impl Looker {
         unsafe { device.CreateUnorderedAccessView(&result, Some(&raw), Some(&mut result_view))? };
         Ok(Looker {
             shader: cs.ok_or_else(|| Error::from(E_FAIL))?,
-            region: buffer(
-                device,
-                D3D11_BUFFER_DESC {
-                    ByteWidth: 16,
-                    Usage: D3D11_USAGE_DEFAULT,
-                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
-                    ..Default::default()
-                },
-            )?,
             result,
             result_view: result_view.ok_or_else(|| Error::from(E_FAIL))?,
             stage: buffer(
@@ -127,24 +117,22 @@ impl Looker {
         })
     }
 
-    /// Queues a look at `region` of the picture; `answer` has it when the GPU is done. The caller
+    /// Queues a look at the picture of `size`; `answer` has it when the GPU is done. The caller
     /// flushes.
-    pub fn ask(&self, ctx: &ID3D11DeviceContext, picture: &ID3D11ShaderResourceView, region: Crop) {
-        let place = [region.x, region.y, region.width, region.height];
+    pub fn ask(
+        &self,
+        ctx: &ID3D11DeviceContext,
+        picture: &ID3D11ShaderResourceView,
+        (width, height): (u32, u32),
+    ) {
         unsafe {
-            ctx.UpdateSubresource(&self.region, 0, None, place.as_ptr() as _, 0, 0);
             ctx.UpdateSubresource(&self.result, 0, None, Signature::START.as_ptr() as _, 0, 0);
             ctx.CSSetShader(&self.shader, None);
-            ctx.CSSetConstantBuffers(0, Some(&[Some(self.region.clone())]));
             ctx.CSSetShaderResources(0, Some(&[Some(picture.clone())]));
             let view = Some(self.result_view.clone());
             ctx.CSSetUnorderedAccessViews(0, 1, Some(&view), None);
-            ctx.Dispatch(
-                region.width.div_ceil(GROUP),
-                region.height.div_ceil(GROUP),
-                1,
-            );
-            // Arena draws into the picture: it does not stay bound here.
+            ctx.Dispatch(width.div_ceil(GROUP), height.div_ceil(GROUP), 1);
+            // The next look first copies into the picture: it does not stay bound here.
             ctx.CSSetShaderResources(0, Some(&[None]));
             ctx.CSSetUnorderedAccessViews(0, 1, Some(&None), None);
             ctx.CopyResource(&self.stage, &self.result);

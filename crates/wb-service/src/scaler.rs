@@ -1,6 +1,6 @@
 //! Draws a picture of another size over the whole output (#40): the reader copies the sender's
-//! picture or slice into `input`, one shader pass draws it into the ring slot. Arena's mutex is
-//! held only for the copy, as without scaling.
+//! picture or slice into `input`, one shader pass draws it into the ring slot. The
+//! reader has let go of Arena's mutex by then, as without scaling.
 
 use crate::pass::{self, Pass};
 use tracing::{error, info};
