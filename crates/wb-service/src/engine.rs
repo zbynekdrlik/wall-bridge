@@ -359,7 +359,7 @@ fn display_state(monitor: &str, scanout: Option<&Scanout>) -> DisplayState {
     }
 }
 
-/// Only a broken D3D device at startup returns an error.
+/// Only a D3D device or a shader that cannot be made at startup returns an error.
 /// Runs until `halt` (graceful stop, `POST /api/stop`, or another preset), then returns `Ok(())`
 /// with the Spout texture closed and the display target dropped; never inside a probe, so Arena's
 /// SpoutAccessMutex is never held at exit (#20).

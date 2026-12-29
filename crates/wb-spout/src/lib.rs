@@ -17,6 +17,7 @@ use wb_core::spout_wire::{self, Signature, TextureInfo, INFO_LEN};
 use windows::core::{Error, Result, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, E_FAIL, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Threading::*;
@@ -78,10 +79,45 @@ pub enum Probe {
 struct Open {
     handle: u32,
     tex: ID3D11Texture2D,
-    view: ID3D11ShaderResourceView,
-    width: u32,
-    height: u32,
     mutex: Option<HANDLE>,
+    /// `None` when the slice lies wholly outside the picture.
+    own: Option<Own>,
+}
+
+/// The reader's own copy of what it reads. The look and the copy to `dst` both take this one:
+/// Arena can publish the next picture while the GPU still looks (#63).
+struct Own {
+    tex: ID3D11Texture2D,
+    view: ID3D11ShaderResourceView,
+    region: Crop,
+}
+
+impl Own {
+    fn new(device: &ID3D11Device, sender: &D3D11_TEXTURE2D_DESC, region: Crop) -> Result<Own> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: region.width,
+            Height: region.height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: sender.Format,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let mut tex = None;
+        unsafe { device.CreateTexture2D(&desc, None, Some(&mut tex))? };
+        let tex: ID3D11Texture2D = tex.ok_or_else(|| Error::from(E_FAIL))?;
+        Ok(Own {
+            view: look::view(device, &tex)?,
+            tex,
+            region,
+        })
+    }
 }
 
 pub struct Reader {
@@ -154,12 +190,22 @@ impl Reader {
         let tex = tex.ok_or_else(|| Error::from(E_FAIL))?;
         let mut d = D3D11_TEXTURE2D_DESC::default();
         unsafe { tex.GetDesc(&mut d) };
-        self.open = Some(Open {
-            handle,
-            view: look::view(&self.device, &tex)?,
-            tex,
+        let whole = Crop {
+            x: 0,
+            y: 0,
             width: d.Width,
             height: d.Height,
+        };
+        let own = self
+            .crop
+            .unwrap_or(whole)
+            .within(d.Width, d.Height)
+            .map(|region| Own::new(&self.device, &d, region))
+            .transpose()?;
+        self.open = Some(Open {
+            handle,
+            own,
+            tex,
             mutex: open_mutex(&self.name),
         });
         self.reset_samples();
@@ -210,24 +256,14 @@ impl Reader {
 
     /// Size of what is read: the slice as far as it lies in the open texture, or all of it.
     pub fn size(&self) -> Option<(u32, u32)> {
-        self.region().map(|r| (r.width, r.height))
+        let own = self.open.as_ref()?.own.as_ref()?;
+        Some((own.region.width, own.region.height))
     }
 
-    fn region(&self) -> Option<Crop> {
-        let o = self.open.as_ref()?;
-        let whole = Crop {
-            x: 0,
-            y: 0,
-            width: o.width,
-            height: o.height,
-        };
-        self.crop.unwrap_or(whole).within(o.width, o.height)
-    }
-
-    /// Probes the sender once and never blocks on the GPU: it queues a look at
-    /// the picture and reads it back only when the GPU is done (`Busy` until then). Waits for Arena's
-    /// mutex at most `max_wait_ms`. On a new picture, `dst()` names the texture to copy it
-    /// into (while Arena's mutex is held); a picture larger than `dst` is cropped top-left.
+    /// Probes the sender once and never blocks on the GPU: it queues a copy of the picture and a
+    /// look at that copy, and reads the look back only when the GPU is done (`Busy` until then).
+    /// Waits for Arena's mutex at most `max_wait_ms`. On a new picture, `dst()` names the texture
+    /// that gets the very picture that was looked at; one larger than `dst` is cropped top-left.
     /// A slice that lies wholly outside the picture never gives a new one: `size` is `None`.
     pub fn poll(
         &mut self,
@@ -259,7 +295,10 @@ impl Reader {
         dst: impl FnOnce() -> ID3D11Texture2D,
         steps: &mut PollSteps,
     ) -> Result<Probe> {
-        let (Some(region), Some(o)) = (self.region(), &self.open) else {
+        let Some(o) = &self.open else {
+            return Ok(Probe::Same);
+        };
+        let Some(own) = &o.own else {
             return Ok(Probe::Same);
         };
         let now = self.epoch.elapsed().as_millis() as u64;
@@ -301,7 +340,9 @@ impl Reader {
             };
             let t = Instant::now();
             self.look.asked = t;
-            self.looker.ask(ctx, &o.view, region);
+            copy(ctx, &own.tex, &o.tex, own.region);
+            self.looker
+                .ask(ctx, &own.view, (own.region.width, own.region.height));
             let flush_t = Instant::now();
             steps.ask_us += flush_t.duration_since(t).as_micros() as u64;
             unsafe { ctx.Flush() };
@@ -325,39 +366,18 @@ impl Reader {
             return Ok(Probe::Same);
         }
 
-        let t = Instant::now();
-        let got = lock(o.mutex);
-        steps.lock_us += t.elapsed().as_micros() as u64;
-        let Some(held) = got else {
-            // prev_sig stays: the next probe sees the change again.
-            return Ok(Probe::LockTimeout);
-        };
         let dst = dst();
         let t = Instant::now();
-        unsafe {
-            let mut dd = D3D11_TEXTURE2D_DESC::default();
-            dst.GetDesc(&mut dd);
-            if (dd.Width, dd.Height) == (o.width, o.height)
-                && (region.width, region.height) == (o.width, o.height)
-            {
-                ctx.CopyResource(&dst, &o.tex);
-            } else {
-                let b = D3D11_BOX {
-                    left: region.x,
-                    top: region.y,
-                    front: 0,
-                    right: region.x + region.width.min(dd.Width),
-                    bottom: region.y + region.height.min(dd.Height),
-                    back: 1,
-                };
-                ctx.CopySubresourceRegion(&dst, 0, 0, 0, 0, &o.tex, 0, Some(&b));
-            }
-        }
+        let whole = Crop {
+            x: 0,
+            y: 0,
+            ..own.region
+        };
+        copy(ctx, &dst, &own.tex, whole);
         let flush_t = Instant::now();
         steps.copy_us += flush_t.duration_since(t).as_micros() as u64;
         unsafe { ctx.Flush() };
         steps.copy_flush_us += flush_t.elapsed().as_micros() as u64;
-        unlock(o.mutex, held);
         self.prev_sig = Some(sig);
         Ok(Probe::New)
     }
@@ -372,6 +392,21 @@ impl Reader {
         self.prev_sig
             .map_or(spout_wire::Content::Unknown, |s| s.content())
     }
+}
+
+/// Queues a copy of `region` of `src` to the top left of `dst`, as much as fits.
+fn copy(ctx: &ID3D11DeviceContext, dst: &ID3D11Texture2D, src: &ID3D11Texture2D, region: Crop) {
+    let mut d = D3D11_TEXTURE2D_DESC::default();
+    unsafe { dst.GetDesc(&mut d) };
+    let b = D3D11_BOX {
+        left: region.x,
+        top: region.y,
+        front: 0,
+        right: region.x + region.width.min(d.Width),
+        bottom: region.y + region.height.min(d.Height),
+        back: 1,
+    };
+    unsafe { ctx.CopySubresourceRegion(dst, 0, 0, 0, 0, src, 0, Some(&b)) };
 }
 
 impl Drop for Reader {
