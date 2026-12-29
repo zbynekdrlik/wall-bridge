@@ -53,7 +53,7 @@ const REOPEN_BACKOFF_S: [u64; 4] = [1, 2, 5, 10];
 const WINDOW_S: u64 = 10;
 /// Sleep between sender probes when the picture did not change.
 const PROBE_SLEEP_US: u64 = 800;
-/// Sleep while the GPU is still sampling the probe boxes.
+/// Sleep while the GPU is still looking at the picture.
 const BUSY_SLEEP_US: u64 = 200;
 
 pub(crate) fn now_ms() -> u64 {

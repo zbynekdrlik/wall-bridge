@@ -1,14 +1,13 @@
 //! One shader pass that covers a whole texture, for the scaler (#40) and the fade (#48).
 
-use windows::core::{s, w, Error, Interface, Result, PCSTR};
+use wb_spout::shader::compile;
+use windows::core::{s, Error, Result};
 use windows::Win32::Foundation::E_FAIL;
-use windows::Win32::Graphics::Direct3D::Fxc::D3DCOMPILE_OPTIMIZATION_LEVEL3;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::Win32::System::LibraryLoader::{
-    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
-};
+
+pub use wb_spout::look::view;
 
 /// One triangle that covers the target; `uv` runs 0–1 over it from the top left. The pixel
 /// shader of the pass follows, with the entry `ps`.
@@ -23,59 +22,6 @@ V vs(uint id : SV_VertexID) {
 }
 ";
 
-type D3DCompileFn = unsafe extern "system" fn(
-    data: *const u8,
-    size: usize,
-    name: PCSTR,
-    defines: *const D3D_SHADER_MACRO,
-    include: *mut core::ffi::c_void,
-    entry: PCSTR,
-    target: PCSTR,
-    flags1: u32,
-    flags2: u32,
-    code: *mut Option<ID3DBlob>,
-    errors: *mut Option<ID3DBlob>,
-) -> windows::core::HRESULT;
-
-/// Loaded when an output is opened, never linked: without the DLL the engine still starts.
-fn compiler() -> Result<D3DCompileFn> {
-    unsafe {
-        let dll = LoadLibraryExW(w!("d3dcompiler_47.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)?;
-        let f = GetProcAddress(dll, s!("D3DCompile")).ok_or_else(Error::from_win32)?;
-        Ok(std::mem::transmute::<
-            unsafe extern "system" fn() -> isize,
-            D3DCompileFn,
-        >(f))
-    }
-}
-
-fn compile(f: D3DCompileFn, source: &str, entry: PCSTR, target: PCSTR) -> Result<Vec<u8>> {
-    let (mut code, mut errors) = (None, None);
-    let bytes = |b: &ID3DBlob| unsafe {
-        std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()).to_vec()
-    };
-    let r = unsafe {
-        f(
-            source.as_ptr(),
-            source.len(),
-            PCSTR::null(),
-            std::ptr::null(),
-            std::ptr::null_mut(),
-            entry,
-            target,
-            D3DCOMPILE_OPTIMIZATION_LEVEL3,
-            0,
-            &mut code,
-            &mut errors,
-        )
-    };
-    if let Err(e) = r.ok() {
-        let text = errors.as_ref().map(bytes).unwrap_or_default();
-        return Err(Error::new(e.code(), String::from_utf8_lossy(&text)));
-    }
-    code.as_ref().map(bytes).ok_or_else(|| Error::from(E_FAIL))
-}
-
 pub struct Pass {
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
@@ -85,11 +31,10 @@ pub struct Pass {
 impl Pass {
     /// `ps` = the source of the pixel shader.
     pub fn new(device: &ID3D11Device, ps: &str) -> Result<Pass> {
-        let f = compiler()?;
         let source = format!("{COMMON}{ps}");
         let (vs_code, ps_code) = (
-            compile(f, &source, s!("vs"), s!("vs_4_0"))?,
-            compile(f, &source, s!("ps"), s!("ps_4_0"))?,
+            compile(&source, s!("vs"), s!("vs_4_0"))?,
+            compile(&source, s!("ps"), s!("ps_4_0"))?,
         );
         let (mut vs, mut ps, mut sampler) = (None, None, None);
         let desc = D3D11_SAMPLER_DESC {
@@ -169,14 +114,6 @@ pub fn texture(
     let mut t = None;
     unsafe { device.CreateTexture2D(&desc, None, Some(&mut t))? };
     t.ok_or_else(|| Error::from(E_FAIL))
-}
-
-/// To draw from `t`.
-pub fn view(device: &ID3D11Device, t: &ID3D11Texture2D) -> Result<ID3D11ShaderResourceView> {
-    let resource: ID3D11Resource = t.cast()?;
-    let mut v = None;
-    unsafe { device.CreateShaderResourceView(&resource, None, Some(&mut v))? };
-    v.ok_or_else(|| Error::from(E_FAIL))
 }
 
 /// To draw into `t`.

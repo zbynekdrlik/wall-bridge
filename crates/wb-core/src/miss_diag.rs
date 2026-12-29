@@ -9,13 +9,13 @@ pub const SLOW_POLL_US: u64 = 4_000;
 /// What one `Reader::poll` call spent its time on, in µs. 0 = the step did not run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PollSteps {
-    /// Waits for Arena's mutex (before the probe-box copies and before a picture copy).
+    /// Waits for Arena's mutex (before a look and before a picture copy).
     pub lock_us: u64,
-    /// Queueing the probe-box copies.
-    pub boxes_us: u64,
-    /// The `Flush` after the probe-box copies.
-    pub boxes_flush_us: u64,
-    /// The `Map` of the probe readback (it never waits for the GPU).
+    /// Queueing a look at the picture.
+    pub ask_us: u64,
+    /// The `Flush` after it.
+    pub ask_flush_us: u64,
+    /// The `Map` of the look's answer (it never waits for the GPU).
     pub map_us: u64,
     /// Queueing the copy of a new picture.
     pub copy_us: u64,
@@ -37,18 +37,18 @@ pub struct SlowPoll {
 }
 
 impl SlowPoll {
-    /// `<UTC start>/+<offset µs>/<total µs>/<outcome>/l<lock>,b<boxes>,bf<flush>,m<map>,c<copy>,cf<flush>`.
+    /// `<UTC start>/+<offset µs>/<total µs>/<outcome>/l<lock>,a<ask>,af<flush>,m<map>,c<copy>,cf<flush>`.
     pub fn label(&self) -> String {
         let s = &self.steps;
         format!(
-            "{}/+{}/{}/{}/l{},b{},bf{},m{},c{},cf{}",
+            "{}/+{}/{}/{}/l{},a{},af{},m{},c{},cf{}",
             hms_utc(self.at_ms),
             self.offset_us,
             self.total_us,
             self.outcome,
             s.lock_us,
-            s.boxes_us,
-            s.boxes_flush_us,
+            s.ask_us,
+            s.ask_flush_us,
             s.map_us,
             s.copy_us,
             s.copy_flush_us

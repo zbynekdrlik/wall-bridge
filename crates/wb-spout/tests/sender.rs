@@ -131,7 +131,7 @@ fn sender(dev: &ID3D11Device, name: &str, w: u32, h: u32) -> TestSender {
     }
 }
 
-/// Polls until the probe is no longer `Busy` (the GPU finished the probe-box copy).
+/// Polls until the probe is no longer `Busy` (the GPU finished the look).
 fn poll(r: &mut Reader, ctx: &ID3D11DeviceContext, dst: &ID3D11Texture2D) -> Probe {
     for _ in 0..10_000 {
         match r.poll(ctx, 2, || dst.clone()).unwrap() {
