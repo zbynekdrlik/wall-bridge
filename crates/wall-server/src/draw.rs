@@ -1,6 +1,7 @@
 //! Draws the wall, sixty pictures a second, each at its time.
 
 use crate::beat::Beat;
+use crate::lines::Lines;
 use crate::patience::Waiting;
 use crate::pictures;
 use crate::pulse::Pulse;
@@ -11,6 +12,7 @@ use ndi_stream::Stream;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::thread;
 use std::time::Instant;
@@ -78,7 +80,7 @@ impl Tools {
 pub fn run(
     open: impl Fn() -> anyhow::Result<Tools>,
     orders: &Receiver<Order>,
-    said: &watch::Receiver<Said>,
+    lines: &Lines,
     mut asked: mpsc::Receiver<oneshot::Sender<Still>>,
     news: &mpsc::UnboundedSender<News>,
     is_on: &watch::Sender<bool>,
@@ -91,8 +93,9 @@ pub fn run(
         let tools = open()?;
         info!(card = tools.card.name, "the wall is on");
         pulse.beat();
+        lines.is_old.store(true, Ordering::Release);
         is_on.send_replace(true);
-        let end = work(tools, orders, said.clone(), &mut asked, news, pulse)?;
+        let end = work(tools, orders, lines, &mut asked, news, pulse)?;
         if matches!(end, End::Over) {
             break;
         }
@@ -105,7 +108,7 @@ pub fn run(
 fn work(
     mut tools: Tools,
     orders: &Receiver<Order>,
-    said: watch::Receiver<Said>,
+    lines: &Lines,
     asked: &mut mpsc::Receiver<oneshot::Sender<Still>>,
     news: &mpsc::UnboundedSender<News>,
     pulse: &Pulse,
@@ -123,7 +126,7 @@ fn work(
             .spawn_scoped(scope, move || {
                 send::run(&take, stream.as_ref(), asked, news, pulse)
             })?;
-        let drawn = draw(card, &ring, wall, orders, said, news, |going| {
+        let drawn = draw(card, &ring, wall, orders, lines, news, |going| {
             give.send(going).is_ok()
         });
         drop(give);
@@ -140,7 +143,7 @@ fn draw(
     ring: &Ring,
     mut wall: Wall,
     orders: &Receiver<Order>,
-    mut said: watch::Receiver<Said>,
+    lines: &Lines,
     news: &mpsc::UnboundedSender<News>,
     mut give: impl FnMut(Going) -> bool,
 ) -> anyhow::Result<End> {
@@ -152,6 +155,7 @@ fn draw(
     // The newest of it waits for its letters.
     let mut words = Said::default();
     let mut new_words = Waiting::none();
+    let mut said = lines.said.subscribe();
     said.mark_changed();
     let mut troubles = Vec::new();
     loop {
@@ -174,7 +178,7 @@ fn draw(
             }
         }
         // Who says it holds this only as long as a change of a text takes.
-        if said.has_changed().unwrap_or(false) {
+        if !lines.is_old.load(Ordering::Acquire) && said.has_changed().unwrap_or(false) {
             words.clone_from(&said.borrow_and_update());
             new_words.beside((), now);
         }

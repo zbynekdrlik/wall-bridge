@@ -8,6 +8,7 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{Instant, interval, sleep, timeout, timeout_at};
@@ -79,6 +80,9 @@ impl Default for Pace {
 #[derive(Debug, Default)]
 pub struct Lines {
     pub said: watch::Sender<Said>,
+    /// What is said may be from before the wall was off. Who draws says so when the wall is turned on, and
+    /// takes nothing until who listens has thrown that away.
+    pub is_old: AtomicBool,
     pub silent: watch::Sender<BTreeSet<Program>>,
 }
 

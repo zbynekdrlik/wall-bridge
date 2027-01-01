@@ -45,6 +45,7 @@ use std::future::{Future, pending};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 use store::Store;
@@ -121,10 +122,10 @@ pub async fn run(
                 stream: stream.transpose()?,
             })
         };
-        let (said, beats) = (lines.said.subscribe(), pulse.clone());
+        let (lines, beats) = (lines.clone(), pulse.clone());
         // Both threads end with the last sender of orders.
         let work = move || {
-            let done = draw::run(open, &to_draw, &said, asked, &news, &turned, &beats);
+            let done = draw::run(open, &to_draw, &lines, asked, &news, &turned, &beats);
             let _ = broke.send(done);
         };
         thread::Builder::new().name("wall".into()).spawn(work)?
@@ -247,20 +248,22 @@ async fn listen(
     mut is_on: watch::Receiver<bool>,
 ) {
     while is_on.wait_for(|is_on| *is_on).await.is_ok() {
+        // No line is open now. What was said is of another time, and the programs tell all that is so.
+        lines.said.send_replace(Said::default());
+        lines.is_old.store(false, Ordering::Release);
         // They end with this.
         let mut listening = JoinSet::new();
         for (program, address) in programs.clone() {
             let (lines, pace) = (lines.clone(), Pace::default());
             listening.spawn(lines::follow(program, address, lines, pace));
         }
-        if is_on.wait_for(|is_on| !is_on).await.is_err() {
+        // Any change is an end. The value may be as it was: it can be on again before this looks.
+        if is_on.changed().await.is_err() {
             return;
         }
         listening.shutdown().await;
-        // Nobody asks them, so nobody misses them. What they said is of another time when it is on again,
-        // and then they tell all that is so.
+        // Nobody asks them, so nobody misses them.
         lines.silent.send_replace(BTreeSet::new());
-        lines.said.send_replace(Said::default());
     }
 }
 
@@ -276,7 +279,7 @@ mod tests {
         let (turned, is_on) = watch::channel(true);
         let listening = tokio::spawn(listen(Vec::new(), lines.clone(), is_on));
         tokio::task::yield_now().await;
-        let verse = |said: &mut Said| _ = said.set(Words::Verse, "POKOJ");
+        let verse = |said: &mut Said| said.set(Words::Verse, "POKOJ");
         lines.said.send_modify(verse);
         // Who listens has not had a moment to see it.
         turned.send_replace(false);
