@@ -650,6 +650,43 @@ mod tests {
         assert_eq!(back.renamed["stred"], "vľavo");
     }
 
+    /// The names that the server is asked to change in the scenes.
+    fn asked(now: &Laying, was: &Laying) -> Names {
+        match now.ask(was) {
+            Command::Stage { renamed, .. } => renamed,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Scenes lie in the arrangement "Rozloženie". Somebody takes it away and makes another one, which is
+    /// called so too until they give it a name: the scenes of the old one are in this one then.
+    #[test]
+    fn review_scenes_do_not_go_from_what_was_removed_to_something_new() {
+        let mut was = Laying::default();
+        add_arrangement(&mut was);
+        let mut now = was.clone();
+        remove_arrangement(&mut now, 0);
+        let new = add_arrangement(&mut now);
+        assert!(rename(&mut now, new, "len stred"));
+        assert_eq!(asked(&now, &was), Names::new());
+    }
+
+    /// A panel gets another name, is removed, and its first name is given to a new one. The scenes know
+    /// that name, and it is there.
+    #[test]
+    fn review_scenes_stay_on_a_name_that_is_there_again() {
+        let was = Laying::default();
+        let mut now = was.clone();
+        assert!(rename(&mut now, Id::Panel(0), "krídlo"));
+        remove(&mut now, Id::Panel(0));
+        let new = add_panel(&mut now);
+        assert!(rename(&mut now, new, "vľavo"));
+        let renamed = asked(&now, &was);
+        let name = renamed.iter().find(|(_, was)| *was == "vľavo");
+        let name = name.map_or("vľavo", |(now, _)| now);
+        assert!(now.has(name), "{name} is not there: {renamed:?}");
+    }
+
     #[test]
     fn what_is_gone_is_in_no_arrangement() {
         let mut stage = Layout::default();

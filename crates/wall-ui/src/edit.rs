@@ -464,6 +464,92 @@ mod tests {
         assert!(back.scenes.contains_key("a"));
     }
 
+    /// The hall, and scenes of which one is on its left panel.
+    fn hall(panel: &str) -> State {
+        let mut state = State::default();
+        let place = wall_core::Place::from([0.0, 0.0, 9.0, 9.0]);
+        let source = wall_core::Source::File("a.mov".into());
+        let mut logo = wall_core::Element::new("logo", source, place);
+        (logo.place, logo.on) = (None, vec![panel.into()]);
+        state.media = vec!["a.mov".into()];
+        state.stage.panels[0].name = panel.into();
+        state.scenes = vec![wall_api::Named {
+            key: "a".into(),
+            scene: wall_core::Scene {
+                name: "A".into(),
+                fade: 1.0,
+                order: 1,
+                elements: vec![logo],
+            },
+        }];
+        state
+    }
+
+    /// Somebody changes a scene, goes to the stage without saving it, gives a panel another name there and
+    /// saves that. Nobody else is there.
+    #[test]
+    fn review_a_scene_that_is_not_saved_yet_gets_the_new_name_of_a_panel_too() {
+        let (before, after) = (hall("vľavo"), hall("krídlo"));
+        let was = Making::told(&before);
+        let mut one = ours_of(was.clone());
+        one.now.element_mut("a", 0).unwrap().each = true;
+        // What the server tells when the stage was saved: the name is another one in its scenes too.
+        let told = Making::told(&after);
+        one.follow(&told);
+        let wrong = one.now.wrong(&one.was, &after);
+        // The server refuses it, and then "Nechať moje" asks for nothing at all, see `send`.
+        let (mine, mut again) = (one.now.clone(), ours_of(told.clone()));
+        again.insist(&mine, &told);
+        let still = again.now.wrong(&again.was, &after);
+        assert_eq!((one.was == told, wrong, still), (true, vec![], vec![]));
+    }
+
+    /// The same when the scene is saved already: a step back there gives one that cannot be saved.
+    #[test]
+    fn review_a_step_back_in_a_scene_knows_the_new_name_of_a_panel() {
+        let (before, after) = (hall("vľavo"), hall("krídlo"));
+        let mut one = ours_of(Making::told(&before));
+        one.step(one.now.clone());
+        one.now.element_mut("a", 0).unwrap().each = true;
+        let sent = one.now.clone();
+        one.saved(&sent);
+        let mut told = Making::told(&after);
+        told.element_mut("a", 0).unwrap().each = true;
+        one.follow(&told);
+        one.now = one.past.pop().unwrap();
+        assert_eq!(one.now.wrong(&one.was, &after), Vec::<String>::new());
+    }
+
+    /// One person gives a panel another name and saves it. Another one has moved something meanwhile, and
+    /// wants to keep that ("Nechať moje"): the panel has its old name again, and the scenes the new one.
+    #[test]
+    fn review_who_insists_on_their_stage_takes_the_names_in_the_scenes_back_too() {
+        use crate::stage::Laying;
+        let (before, after) = (hall("vľavo"), hall("krídlo"));
+        let mut one = ours_of(Laying::told(&before));
+        one.now.panels[1].place.width = 800.0;
+        let told = Laying::told(&after);
+        one.follow(&told);
+        let mut again = ours_of(told.clone());
+        again.insist(&one.now, &told);
+        let Command::Stage { to, renamed, .. } = again.now.ask(&again.was) else {
+            panic!("it is a stage");
+        };
+        // As the server does it.
+        let mut scene = after.scenes[0].scene.clone();
+        scene.rename_places(&renamed);
+        let wrong: Vec<_> = scene.check(&after.look, &to);
+        assert_eq!(wrong, [], "the scene is on {:?}", scene.elements[0].on);
+    }
+
+    fn ours_of<T: Work>(now: T) -> Ours<T> {
+        Ours {
+            was: now.clone(),
+            now,
+            past: Vec::new(),
+        }
+    }
+
     #[test]
     fn a_hundred_steps_are_kept() {
         let mut one = ours(&[], [0, 0], [0, 0]);

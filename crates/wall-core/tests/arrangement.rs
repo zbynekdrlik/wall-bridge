@@ -267,3 +267,100 @@ fn a_picture_alone_has_no_gaps() {
     assert_eq!(windows[0].from, Place::from([0.0, 0.0, 300.0, 200.0]));
     assert_eq!(view.points().map(|side| side as f32), [1080.0, 720.0]);
 }
+
+/// A panel gets another name while a film is whole in each panel (`each`): the wall goes on as it was.
+#[test]
+fn review_a_film_whole_in_each_panel_goes_on_when_a_panel_gets_another_name() {
+    let mut layout = layout();
+    let look = Arc::default();
+    let mut stage = Stage::default();
+    stage.stand(&Arc::new(layout.clone()), 0.0);
+    stage.go(
+        scene("on = [\"stred\", \"pravé\"]\neach = true"),
+        &look,
+        0.0,
+    );
+    let of = |stage: &Stage, at: f64| {
+        let shown = stage.at(at);
+        let all = shown
+            .iter()
+            .map(|one| (one.laid.on[0].clone(), one.share, one.since));
+        all.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        of(&stage, 99.0),
+        [("stred".into(), 1.0, 0.0), ("pravé".into(), 1.0, 0.0)]
+    );
+    // As `draw` does it for `Order::Stand`.
+    layout.panels[1].name = "hlavný".into();
+    stage.rename_places(&[("hlavný".to_owned(), "stred".to_owned())].into());
+    stage.stand(&Arc::new(layout), 100.0);
+    let now = of(&stage, 100.01);
+    assert_eq!(
+        now,
+        [("hlavný".into(), 1.0, 0.0), ("pravé".into(), 1.0, 0.0)]
+    );
+}
+
+/// The same film was once on the stage and is there twice in the next scene: people see one film on both
+/// sides, and not the first picture of it on one side while it is in its middle on the other.
+#[test]
+fn review_both_parts_of_an_arrangement_show_the_same_moment_of_the_film() {
+    let layout = Arc::new(layout());
+    let look = Arc::default();
+    for before in ["place = [0, 0, 2000, 500]", "arranged = \"okolo\""] {
+        let mut stage = Stage::default();
+        stage.stand(&layout, 0.0);
+        stage.go(scene(before), &look, 0.0);
+        stage.go(scene("arranged = \"dvakrát\""), &look, 7.0);
+        let shown = stage.at(60.0);
+        let since: Vec<_> = shown
+            .iter()
+            .map(|one| (one.laid.element.name.as_str(), one.since))
+            .collect();
+        assert_eq!(since.len(), 2);
+        assert_eq!(since[0].1, since[1].1, "{before}: {since:?}");
+    }
+}
+
+/// Before #74 all of them began anew together when one more panel showed the film.
+#[test]
+fn review_a_film_whole_in_one_more_panel_is_at_the_same_moment_in_all_of_them() {
+    let layout = Arc::new(layout());
+    let look = Arc::default();
+    let mut stage = Stage::default();
+    stage.stand(&layout, 0.0);
+    stage.go(scene("on = [\"ľavé\"]\neach = true"), &look, 0.0);
+    stage.go(scene("on = [\"ľavé\", \"pravé\"]\neach = true"), &look, 7.0);
+    let shown = stage.at(60.0);
+    let since: Vec<_> = shown
+        .iter()
+        .map(|one| (one.laid.on.clone(), one.since))
+        .collect();
+    assert_eq!(since[0].1, since[1].1, "{since:?}");
+}
+
+/// What goes away in a change does so where it was, also when its panel gets another name meanwhile.
+#[test]
+fn review_what_leaves_is_seen_until_it_is_gone_when_its_panel_gets_another_name() {
+    let mut layout = layout();
+    let look = Arc::default();
+    let mut stage = Stage::default();
+    stage.stand(&Arc::new(layout.clone()), 0.0);
+    stage.go(scene("on = [\"stred\"]"), &look, 0.0);
+    let mut other = scene("on = [\"stred\"]");
+    (other.fade, other.elements[0].source) = (4.0, Source::File("b.mov".into()));
+    stage.go(other, &look, 10.0);
+    layout.panels[1].name = "hlavný".into();
+    stage.rename_places(&[("hlavný".to_owned(), "stred".to_owned())].into());
+    stage.stand(&Arc::new(layout.clone()), 11.0);
+    let shown = stage.at(11.0);
+    let leaves = shown
+        .iter()
+        .find(|one| one.laid.element.source == Source::File("a.mov".into()));
+    let on = &leaves.expect("it is at three quarters").laid.on;
+    assert!(
+        on.iter().all(|on| layout.has(on)),
+        "no panel shows it any more: {on:?}"
+    );
+}

@@ -417,3 +417,52 @@ fn failed(why: SaveError) -> Failed<Code> {
     };
     Failed::new(code, why.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::mpsc::channel;
+
+    /// The scene comes on while somebody saves the stage with a panel that has another name: the drawing has
+    /// told of the scene before it heard of the name, and that is heard here after the save.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn review_a_scene_that_comes_on_during_a_save_knows_the_new_name_of_its_panel() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["scenes", "days", "media"] {
+            fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        let scene = "name = \"Logo\"\n[[element]]\nname = \"logo\"\ncolour = \"#ff0000\"\non = [\"vľavo\"]\n";
+        fs::write(dir.path().join("scenes/logo.toml"), scene).unwrap();
+        fs::write(dir.path().join("look.toml"), "").unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        let (orders, ordered) = channel();
+        let (_films, films) = watch::channel(Vec::new());
+        let (_silent, silent) = watch::channel(BTreeSet::new());
+        let (_is_on, is_on) = watch::channel(true);
+        let today = || "2027-01-03".parse().unwrap();
+        let mut owner = Owner::new(store, orders, films, silent, is_on, today);
+        owner.start("logo", today(), false).unwrap();
+        let drawn = ordered.try_iter().find_map(|order| match order {
+            Order::Scene(scene, _) => Some(scene),
+            _ => None,
+        });
+
+        let hall = Layout::default();
+        let mut stage = hall.clone();
+        stage.panels[0].name = "krídlo".into();
+        let command = Command::Stage {
+            to: Box::new(stage),
+            was: Box::new(hall),
+            renamed: [("krídlo".into(), "vľavo".into())].into(),
+        };
+        owner.obey(command).unwrap();
+        owner.hear(News::On(drawn.unwrap()));
+        let on = owner.state.on.clone().unwrap();
+        // Else the page says that the wall has an older scene, and it comes back without the logo after
+        // somebody has looked at the test picture.
+        let scene = &owner.on.as_ref().unwrap().scene;
+        let on = (on.is_behind, scene.elements[0].on.clone());
+        assert_eq!(on, (false, vec!["krídlo".to_owned()]));
+    }
+}
