@@ -11,7 +11,7 @@ pub use day::{Day, NoDay};
 pub use look::{Across, Colour, Down, Look, Outline, Shadow, Style};
 pub use prepared::{Chosen, Days, Prepared};
 pub use scene::{Element, Fit, Paint, Place, Scene, Source, Vignette, Words, Wrong};
-pub use stage::{Shown, Stage};
+pub use stage::{Shown, Stage, is_alike};
 
 /// A screen of the wall is this wide. All lengths are in these points, from the top left corner.
 pub const SCREEN: f32 = 860.0;

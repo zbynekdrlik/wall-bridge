@@ -4,8 +4,14 @@ description = "The rules of the wall: its scenes, its look, what is prepared for
 version.workspace = true
 edition = "2024"
 
+[features]
+# The description of these types, for who sends them to others.
+schema = ["dep:schemars"]
+
 [dependencies]
+schemars = { version = "0.9", optional = true }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+serde_json = "1"
 toml = "0.8"

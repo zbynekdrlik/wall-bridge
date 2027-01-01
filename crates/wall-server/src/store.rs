@@ -16,6 +16,7 @@ use wall_core::{Day, Days, Look, Prepared, Scene, Style};
 /// So many old versions of each file are kept.
 const KEPT: usize = 30;
 const LOOK: &str = "look.toml";
+const NOW: &str = "now.toml";
 const FOLDERS: [&str; 5] = ["scenes", "days", "media", "fonts", "old"];
 const MEDIA: [&str; 4] = ["mov", "png", "jpg", "jpeg"];
 
@@ -51,12 +52,19 @@ impl Book {
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
     /// Something else is there than what the writer saw.
-    #[error("medzitým to niekto zmenil na: {0}")]
+    #[error("somebody has changed it meanwhile to {0:?}")]
     Changed(String),
-    #[error("nedá sa pripraviť: {0}")]
+    #[error("nothing like that can be prepared: {0}")]
     Nothing(String),
-    #[error("súbor {0} sa nedá uložiť: {1}")]
+    #[error("the file {0} could not be saved: {1}")]
     File(String, io::Error),
+}
+
+/// What was on the wall last. After a restart it is there again.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Kept {
+    pub scene: String,
+    pub day: Day,
 }
 
 pub struct Store {
@@ -67,6 +75,11 @@ pub struct Store {
 }
 
 impl Store {
+    /// Where a kind of files lies, such as `media`.
+    pub fn folder(&self, kind: &str) -> PathBuf {
+        self.dir.join(kind)
+    }
+
     /// Reads the folder. What is missing in it is made.
     pub fn open(dir: impl Into<PathBuf>) -> io::Result<Store> {
         let dir = dir.into();
@@ -142,6 +155,20 @@ impl Store {
         self.write(LOOK, &look)
     }
 
+    pub fn kept(&self) -> Option<Kept> {
+        let text = fs::read_to_string(self.dir.join(NOW)).ok()?;
+        let kept = toml::from_str(&text);
+        kept.inspect_err(|why| warn!(%why, "what was on the wall last cannot be read"))
+            .ok()
+    }
+
+    pub fn keep(&self, kept: &Kept) -> Result<(), SaveError> {
+        let _at_work = self.at_work.lock().unwrap_or_else(PoisonError::into_inner);
+        let text = toml::to_string(kept).map_err(io::Error::other);
+        text.and_then(|text| self.write_new(NOW, &text))
+            .map_err(|why| SaveError::File(NOW.into(), why))
+    }
+
     fn write(&self, file: &str, what: &impl serde::Serialize) -> Result<(), SaveError> {
         let text = toml::to_string(what).map_err(io::Error::other);
         text.and_then(|text| self.write_over(file, &text))
@@ -150,14 +177,20 @@ impl Store {
         Ok(())
     }
 
-    /// At no moment there is half a file, and what was there goes to the old ones.
-    fn write_over(&self, file: &str, text: &str) -> io::Result<()> {
+    /// At no moment there is half a file.
+    fn write_new(&self, file: &str, text: &str) -> io::Result<()> {
         let path = self.dir.join(file);
         let new = path.with_extension("new");
         let mut written = fs::File::create(&new)?;
         written.write_all(text.as_bytes())?;
         written.sync_all()?;
         drop(written);
+        fs::rename(new, path)
+    }
+
+    /// What was there goes to the old ones.
+    fn write_over(&self, file: &str, text: &str) -> io::Result<()> {
+        let path = self.dir.join(file);
         if path.exists() {
             let name = old_name(file);
             let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -175,7 +208,7 @@ impl Store {
                 fs::remove_file(too_old)?;
             }
         }
-        fs::rename(new, path)
+        self.write_new(file, text)
     }
 
     /// The old versions of a file, the oldest first.

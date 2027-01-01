@@ -274,6 +274,13 @@ fn what_is_wrong_is_said_in_words_for_people() {
 #[test]
 fn a_day_is_a_real_one() {
     assert_eq!(day("2027-01-03").to_string(), "2027-01-03");
+    let text = serde_json::to_string(&day("2027-01-03")).unwrap();
+    assert_eq!(text, "\"2027-01-03\"");
+    assert_eq!(
+        serde_json::from_str::<Day>(&text).unwrap(),
+        day("2027-01-03")
+    );
+    assert!(serde_json::from_str::<Day>("\"2027-02-30\"").is_err());
     assert!(day("2027-01-31") < day("2027-02-01") && day("2026-12-31") < day("2027-01-01"));
     for right in ["2028-02-29", "2000-02-29", "2027-04-30", "2027-12-31"] {
         assert_eq!(day(right).to_string(), right);
@@ -354,4 +361,16 @@ fn only_what_may_be_prepared_is_taken_from_a_day() {
 fn the_canvas_is_three_screens() {
     assert_eq!(CANVAS, [2580.0, 360.0]);
     assert_eq!(wall_core::SCREEN, 860.0);
+}
+
+#[test]
+fn a_scene_is_started_for_the_next_day_that_was_prepared() {
+    let days = days();
+    let prepared: Vec<Day> = days.0.keys().copied().collect();
+    let (first, last) = (prepared[0], *prepared.last().unwrap());
+    assert_eq!(days.next(day("2020-01-01")), first);
+    assert_eq!(days.next(first), first);
+    assert_eq!(days.next(last), last);
+    // Nothing is prepared after that.
+    assert_eq!(days.next(day("2099-01-01")), day("2099-01-01"));
 }

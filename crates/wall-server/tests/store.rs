@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
 use wall_core::{Colour, Day, Source, Style};
-use wall_server::store::{SaveError, Store};
+use wall_server::store::{Kept, SaveError, Store};
 
 const LOOK: &str = "seam = 10\n[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
 const UVITANIE: &str = "name = \"Uvítanie\"\norder = 20\n\
@@ -294,4 +294,24 @@ fn a_change_by_hand_is_seen_and_nothing_else_is_told() {
     let book = changes.borrow_and_update().clone();
     assert!(!book.scenes.contains_key("nova"));
     assert_eq!(book.media, ["a.mov", "b.mov"]);
+}
+
+#[test]
+fn what_was_on_the_wall_last_is_remembered() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    assert_eq!(store.kept(), None);
+    for (scene, day) in [("uvitanie", "2027-01-03"), ("kazen", "2027-01-10")] {
+        let kept = Kept {
+            scene: scene.into(),
+            day: day.parse().unwrap(),
+        };
+        store.keep(&kept).unwrap();
+        assert_eq!(Store::open(dir.path()).unwrap().kept(), Some(kept));
+    }
+    // It is no work of people, so there are no old versions of it, and it is no trouble.
+    assert_eq!(fs::read_dir(dir.path().join("old")).unwrap().count(), 0);
+    fs::write(dir.path().join("now.toml"), "scene = ").unwrap();
+    assert_eq!(store.kept(), None);
+    assert_eq!(store.now().troubles, []);
 }

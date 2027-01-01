@@ -7,11 +7,14 @@ use std::collections::BTreeMap;
 /// Of one day: by the key of the scene and the name of the element, a film or a text. It holds only
 /// what was chosen for this day.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct Prepared(pub BTreeMap<String, BTreeMap<String, String>>);
 
 /// All days that something was prepared for.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(transparent)]
 pub struct Days(pub BTreeMap<Day, Prepared>);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,6 +31,12 @@ impl FromIterator<(Day, Prepared)> for Days {
 }
 
 impl Days {
+    /// The day that a scene is started for when nobody says which: the nearest from today on that
+    /// something is prepared for. So a rehearsal on Saturday has what was prepared for Sunday.
+    pub fn next(&self, today: Day) -> Day {
+        self.0.range(today..).next().map_or(today, |(day, _)| *day)
+    }
+
     /// What was chosen for this day, or else for the last one before it.
     pub fn chosen(&self, day: Day, scene: &str, element: &str) -> Option<Chosen<'_>> {
         self.0.range(..=day).rev().find_map(|(from, prepared)| {

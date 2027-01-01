@@ -80,14 +80,13 @@ impl One {
     fn is_leaving(&self) -> bool {
         self.share.to == 0.0
     }
+}
 
-    /// Nobody can see a difference between the two.
-    fn looks_like(&self, other: &Element, look: &Look) -> bool {
-        let one = &self.element;
-        (one.source == other.source && one.place == other.place && one.fit == other.fit)
-            && one.paint == other.paint
-            && letters(one, &self.look) == letters(other, look)
-    }
+/// Nobody can see a difference between the two, each in its look.
+pub fn is_alike(one: &Element, its: &Look, other: &Element, look: &Look) -> bool {
+    (one.source == other.source && one.place == other.place && one.fit == other.fit)
+        && one.paint == other.paint
+        && letters(one, its) == letters(other, look)
 }
 
 /// How the letters of an element are written, when it has some.
@@ -109,7 +108,7 @@ impl Stage {
             let is_namesake = |one: &mut One| one.element.name == element.name;
             let mut is_there = false;
             for mut one in old.extract_if(.., is_namesake) {
-                if !is_there && one.looks_like(&element, look) {
+                if !is_there && is_alike(&one.element, &one.look, &element, look) {
                     is_there = true;
                     if one.is_leaving() {
                         one.share.turn(1.0, at, time);
@@ -166,7 +165,9 @@ impl Stage {
     pub fn lacks<'a>(&self, scene: &'a Scene, look: &Look) -> Vec<&'a Element> {
         let is_there = |element: &&Element| {
             let mut ones = self.ones.iter();
-            ones.any(|one| one.element.name == element.name && one.looks_like(element, look))
+            ones.any(|one| {
+                one.element.name == element.name && is_alike(&one.element, &one.look, element, look)
+            })
         };
         (scene.elements.iter())
             .filter(|element| !is_there(element))

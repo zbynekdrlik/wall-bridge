@@ -9,6 +9,7 @@ use std::fmt;
 const LONGEST: f32 = 10.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Scene {
     pub name: String,
@@ -65,6 +66,7 @@ pub enum Source {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Words {
     /// The name of the song that SongPlayer plays.
@@ -94,6 +96,7 @@ pub struct Place {
 
 /// What is done with a picture that has another shape than its place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Fit {
     /// It fills the place, and what is too much is cut off on both sides.
@@ -105,6 +108,7 @@ pub enum Fit {
 
 /// How an element is painted. Nothing is changed by default.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct Paint {
     /// How much of it is seen, 0 to 1.
@@ -147,6 +151,7 @@ impl Default for Paint {
 
 /// Darker from `from` to `to`; 0 is the middle, 1 the middle of the sides.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Vignette {
     pub from: f32,
@@ -166,8 +171,20 @@ fn is_hard(soft: &[f32; 4]) -> bool {
     *soft == [0.0; 4]
 }
 
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for Element {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Element".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        Written::json_schema(generator)
+    }
+}
+
 /// An element as it is in the file: one of `file` to `words` says what it is.
 #[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct Written {
     name: String,
