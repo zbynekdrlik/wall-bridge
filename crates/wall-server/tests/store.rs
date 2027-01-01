@@ -182,6 +182,33 @@ fn a_style_is_changed_and_the_rest_of_the_look_stays() {
     assert_eq!((look.seam, &look.styles["nadpis"]), (10.0, &yellow));
 }
 
+/// A file that somebody has changed is not replaced by that of a new version.
+#[test]
+fn a_new_version_brings_its_look_and_what_people_changed_stays() {
+    let dir = folder();
+    let look = dir.path().join("look.toml");
+    let store = Store::open(dir.path()).unwrap();
+    let was = store.now().look.styles["nadpis"].clone();
+    let large = Style {
+        size: 99.0,
+        ..was.clone()
+    };
+    store.style("nadpis", large.clone(), &was).unwrap();
+    assert_eq!(fs::read_to_string(&look).unwrap(), LOOK);
+    let newer =
+        LOOK.replace("seam = 10", "seam = 20") + "[style.verš]\nfont = \"b.ttf\"\nsize = 50\n";
+    fs::write(&look, newer).unwrap();
+    store.look_again();
+    let now = store.now().look.clone();
+    assert_eq!((now.seam, &now.styles["nadpis"]), (20.0, &large));
+    assert_eq!(now.styles["verš"].size, 50.0);
+    // Who changes it back has the style of the version again, also the one of the next.
+    store.style("nadpis", was, &large).unwrap();
+    fs::write(&look, LOOK.replace("size = 90", "size = 70")).unwrap();
+    store.look_again();
+    assert_eq!(store.now().look.styles["nadpis"].size, 70.0);
+}
+
 #[test]
 fn the_file_before_is_kept_and_thirty_of_them() {
     let dir = folder();
@@ -304,7 +331,8 @@ fn a_file_that_is_broken_at_the_start_comes_from_the_old_ones() {
     store.style("nadpis", large, &was).unwrap();
     drop(store);
     fs::write(dir.path().join("days/2027-01-03.toml"), "[uvit").unwrap();
-    fs::write(dir.path().join("look.toml"), "[style").unwrap();
+    // What the page changes is in this file since 1.1.2027, and not in `look.toml` any more.
+    fs::write(dir.path().join("styles.toml"), "[nad").unwrap();
     let store = Store::open(dir.path()).unwrap();
     assert_eq!(store.now().troubles.len(), 2);
     assert_eq!(store.now().look.styles["nadpis"], was);
