@@ -104,6 +104,7 @@ pub fn mark(state: &State, day: Day, named: &Named) -> String {
         }
     }
     state.look.seam.to_bits().hash(&mut mark);
+    serde_json::to_string(&state.stage).ok().hash(&mut mark);
     format!("{:x}", mark.finish())
 }
 
@@ -118,22 +119,9 @@ mod tests {
 
     fn state() -> State {
         let element = |name: &str, source, prepared| Element {
-            name: name.into(),
-            source,
-            place: wall_core::Place {
-                left: 0.0,
-                top: 0.0,
-                width: 10.0,
-                height: 10.0,
-                turn: 0.0,
-            },
-            fit: Default::default(),
             style: Some("nadpis".into()),
-            paint: Default::default(),
             prepared,
-            gives_way: false,
-            fade: None,
-            swells: false,
+            ..Element::new(name, source, wall_core::Place::from([0.0, 0.0, 10.0, 10.0]))
         };
         let scene = |key: &str, elements: &[Element]| Named {
             key: key.into(),

@@ -1,4 +1,4 @@
-import { test as base, expect, Page } from "@playwright/test";
+import { test as base, expect, Locator, Page } from "@playwright/test";
 import { execFileSync } from "child_process";
 import { readFileSync, writeFileSync } from "fs";
 
@@ -329,4 +329,199 @@ test("it fits a phone", async ({ page }) => {
   await page.getByRole("button", { name: "Naživo" }).click();
   await expect(page.getByText("Obrazov za sekundu")).toBeVisible();
   expect(await wide()).toBe(375);
+});
+
+/** The stage of the hall is there for every other test. */
+async function standAsInTheHall(page: Page, hall: unknown) {
+  const was = (await state(page)).stage;
+  const back = await page.request.post("/api/v1/command", { data: { name: "stage", args: { to: hall, was } } });
+  expect(back.ok()).toBe(true);
+}
+
+/** Drags from one place on a picture to another, both in its own points. */
+async function drag(page: Page, board: Locator, size: number[], from: number[], to: number[]) {
+  await board.scrollIntoViewIfNeeded();
+  const box = (await board.boundingBox())!;
+  const at = ([x, y]: number[]) => [box.x + (x * box.width) / size[0], box.y + (y * box.height) / size[1]] as const;
+  await page.mouse.move(...at(from));
+  await page.mouse.down();
+  await page.mouse.move(...at([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]));
+  await page.mouse.move(...at(to));
+  await page.mouse.up();
+}
+
+test("a stage is laid out with the mouse and by numbers, and is on the wall when it is saved", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Naživo" }).click();
+  await card(page, "Modrá").click();
+  await expectColour(page, onTheWall, BLUE);
+  const hall = (await state(page)).stage;
+  await page.getByRole("button", { name: "Pódium", exact: true }).click();
+  const board = page.getByRole("group", { name: "Pódium", exact: true });
+  const panel = page.getByRole("region", { name: "Panel" });
+  const save = page.getByRole("button", { name: "Uložiť" });
+  await expect(save).toBeDisabled();
+
+  // The left screen gets smaller by its numbers, and goes away from the edge with the mouse.
+  await board.getByRole("button", { name: "vľavo" }).click();
+  await panel.getByLabel("Šírka").first().fill("400");
+  await panel.getByLabel("Výška").first().fill("200,5");
+  await panel.getByLabel("Výška").first().press("ArrowDown");
+  await expect(panel.getByLabel("Výška").first()).toHaveValue("199,5");
+  await drag(page, board, [2580, 360], [200, 100], [320, 160]);
+  await expect(panel.getByLabel("Zľava").first()).toHaveValue("120");
+  await expect(panel.getByLabel("Zhora").first()).toHaveValue("60");
+  // Its corner, and then the arrow keys.
+  await drag(page, board, [2580, 360], [520, 259.5], [620, 299]);
+  await expect(panel.getByLabel("Šírka").first()).toHaveValue("500");
+  await board.getByRole("button", { name: "vľavo" }).press("Shift+ArrowRight");
+  await expect(panel.getByLabel("Zľava").first()).toHaveValue("130");
+  await panel.getByLabel("Meno").fill("krídlo");
+  await panel.getByLabel("Nová skupina").fill("boky");
+  await panel.getByLabel("Nová skupina").press("Enter");
+  await expect(panel.getByRole("button", { name: "boky" })).toHaveAttribute("aria-pressed", "true");
+  // One step for one thing that was done.
+  const back = page.getByRole("button", { name: "Späť" });
+  await back.click();
+  await expect(panel.getByRole("button", { name: "boky" })).toHaveCount(0);
+  await back.click();
+  await expect(panel.getByLabel("Meno")).toHaveValue("vľavo");
+  await back.click();
+  await expect(panel.getByLabel("Zľava").first()).toHaveValue("120");
+
+  // Nothing of it is on the wall yet.
+  expect((await state(page)).stage).toEqual(hall);
+  await expectColour(page, onTheWall, BLUE);
+  await save.click();
+  await expect(page.getByText("Neuložené zmeny")).toBeHidden();
+  const saved = (await state(page)).stage;
+  expect(saved.panel[0].place).toEqual([120, 60, 500, 239]);
+  // The blue does not begin before it.
+  await expectColour(page, onTheWall, [0, 0, 255]);
+  await standAsInTheHall(page, hall);
+});
+
+test("another output, a preset of Arena and what cannot be", async ({ page }) => {
+  await page.goto("/");
+  const hall = (await state(page)).stage;
+  await page.getByRole("button", { name: "Pódium", exact: true }).click();
+  const outputs = page.getByRole("region", { name: "Výstupy" });
+  await outputs.getByRole("button", { name: "+ Výstup" }).click();
+  const output = outputs.getByRole("group", { name: "Výstup Výstup", exact: true });
+  await output.getByLabel("Meno výstupu").fill("LED");
+  await page.getByLabel("Šírka pódia").focus();
+  const led = outputs.getByRole("group", { name: "Výstup LED", exact: true });
+  await expect(led).toBeVisible();
+
+  // A new panel gets its points there too.
+  await page.getByRole("button", { name: "+ Panel" }).click();
+  const panel = page.getByRole("region", { name: "Panel" });
+  await panel.getByRole("group", { name: "Pridať do výstupu" }).getByRole("button", { name: "LED" }).click();
+  const points = led.getByRole("group", { name: "Body vo výstupe LED" });
+  await drag(page, points, [1920, 1080], [90, 90], [690, 390]);
+  const at = panel.getByRole("group", { name: "Výstup LED" });
+  // A point of the mouse is several of the output.
+  await expect(at.getByLabel("Zľava")).toHaveValue(/^(599|600|601)$/);
+  await expect(at.getByLabel("Zhora")).toHaveValue(/^(299|300|301)$/);
+
+  // What does not fit is told, and cannot be saved.
+  await at.getByLabel("Zľava").fill("1900");
+  await at.getByLabel("Zľava").press("Tab");
+  const wrong = page.getByRole("region", { name: "Takto sa to nedá uložiť" });
+  await expect(wrong).toContainText("panel „Panel“ sa nezmestí do výstupu „LED“");
+  const save = page.getByRole("button", { name: "Uložiť" });
+  await expect(save).toBeDisabled();
+  await page.getByRole("button", { name: "Späť" }).click();
+  await expect(wrong).toHaveCount(0);
+  await expect(page.getByText("Zmenili sa výstupy, pri uložení stena na chvíľu zhasne.")).toBeVisible();
+  await save.click();
+  await expect.poll(async () => (await state(page)).stage.output.length).toBe(2);
+  await expect(page.getByText("Neuložené zmeny")).toBeHidden();
+
+  // Two halves of a composition, which two outputs show.
+  const corners = (left: number, right: number) =>
+    [[left, 0], [right, 0], [right, 360], [left, 360]].map(([x, y]) => `<v x="${x}" y="${y}" />`).join("");
+  const screen = (name: string, from: string) => `<Screen name="${name}"><OutputDevice>
+    <OutputDeviceCapture name="DeckLink_SDI 8" /></OutputDevice><layers><Slice uniqueId="1">
+    <Params name="Common"><Param name="Name" value="panel ${name}" /></Params>
+    <Params name="Input"><ParamChoice name="Input Source" value="0:1" /></Params>
+    <InputRect orientation="0">${from}</InputRect><OutputRect orientation="0">${corners(0, 640)}</OutputRect>
+    </Slice></layers></Screen>`;
+  const preset = `<XmlState name="A"><ScreenSetup name="ScreenSetup">
+    <CurrentCompositionTextureSize width="1280" height="360" />
+    <screens>${screen("A", corners(0, 640))}${screen("B", corners(640, 1280))}</screens></ScreenSetup></XmlState>`;
+  const file = { name: "GOODFEST.xml", mimeType: "text/xml", buffer: Buffer.from(preset) };
+  const choose = page.getByLabel("Preset výstupov z Areny");
+  await choose.setInputFiles(file);
+  const notes = page.getByRole("region", { name: "Z Areny treba skontrolovať" });
+  await expect(notes).toContainText("DeckLink_SDI 8");
+  const all = page.getByRole("region", { name: "Čo je na pódiu" });
+  await expect(all.getByRole("button", { name: "panel B" })).toBeVisible();
+  await expect(all.getByLabel("Šírka pódia")).toHaveValue("1280");
+  expect((await state(page)).stage.output).toHaveLength(2);
+  await page.getByRole("button", { name: "Zahodiť zmeny" }).click();
+  await expect(all.getByRole("button", { name: "stred" })).toBeVisible();
+  await expect(notes).toHaveCount(0);
+  await standAsInTheHall(page, hall);
+});
+
+test("a file that is no preset is refused in words", async ({ page, complaints }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Pódium", exact: true }).click();
+  const none = { name: "nič.xml", mimeType: "text/xml", buffer: Buffer.from("<a></a>") };
+  await page.getByLabel("Preset výstupov z Areny").setInputFiles(none);
+  await expect(page.getByText("v súbore nie je žiadny výstup s panelmi")).toBeVisible();
+  // The browser itself writes of an answer that is no.
+  expect(complaints.splice(0)).toHaveLength(1);
+});
+
+test("while the panels show their names every change is on the wall at once", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Naživo" }).click();
+  await card(page, "Modrá").click();
+  await expectColour(page, onTheWall, BLUE);
+  const hall = (await state(page)).stage;
+  await page.getByRole("button", { name: "Pódium", exact: true }).click();
+  const names = page.getByRole("button", { name: "Testovací obraz" });
+  await names.click();
+  await expect(names).toHaveAttribute("aria-pressed", "true");
+  const isBlue = async () => {
+    const found = await colour(page, "/api/v1/wall.jpg");
+    return found.every((channel, n) => Math.abs(channel - BLUE[n]) < 12);
+  };
+  await expect.poll(isBlue, { timeout: 15_000 }).toBe(false);
+  await page.getByRole("region", { name: "Čo je na pódiu" }).getByRole("button", { name: "stred" }).click();
+  const panel = page.getByRole("region", { name: "Panel" });
+  await panel.getByLabel("Šírka").first().fill("600");
+  await panel.getByLabel("Šírka").first().press("Tab");
+  await expect.poll(async () => (await state(page)).stage.panel[1].place[2]).toBe(600);
+  await expect(page.getByText("Neuložené zmeny")).toBeHidden();
+  await page.getByRole("button", { name: "Späť" }).click();
+  await expect.poll(async () => (await state(page)).stage.panel[1].place[2]).toBe(860);
+  await names.click();
+  await expect(names).toHaveAttribute("aria-pressed", "false");
+  // The scene is there again.
+  await expectColour(page, onTheWall, BLUE);
+
+  // Somebody else changes the stage while it is laid out here.
+  await panel.getByLabel("Meno").fill("môj");
+  await panel.getByLabel("Meno").press("Tab");
+  const other = structuredClone(hall);
+  other.panel[2].name = "cudzí";
+  await standAsInTheHall(page, other);
+  await page.getByRole("button", { name: "Uložiť" }).click();
+  await expect(page.getByText("Pódium medzitým zmenil niekto iný")).toBeVisible();
+  await expect(panel.getByLabel("Meno")).toHaveValue("stred");
+  await page.getByRole("button", { name: "Nechať moje" }).click();
+  await expect.poll(async () => (await state(page)).stage.panel.map((one: { name: string }) => one.name)).toEqual(["vľavo", "môj", "vpravo"]);
+  await standAsInTheHall(page, hall);
+});
+
+test("the stage fits a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Pódium", exact: true }).click();
+  await page.getByRole("group", { name: "Pódium", exact: true }).getByRole("button", { name: "stred" }).click();
+  await expect(page.getByRole("region", { name: "Panel" }).getByLabel("Meno")).toHaveValue("stred");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 });

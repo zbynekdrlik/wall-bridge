@@ -36,6 +36,8 @@ jobs:
         with: { tool: "trunk@0.22.2,wasm-bindgen-cli@0.2.130" }
       - name: Clippy (wasm32)
         run: cargo clippy -p wall-ui --all-targets --target wasm32-unknown-unknown -- -D warnings
+      - name: Tests of what the page reckons by itself
+        run: cargo test -p wall-ui
       - name: Build of the page (Trunk)
         working-directory: crates/wall-ui
         run: trunk build --release

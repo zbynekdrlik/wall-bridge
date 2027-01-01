@@ -16,16 +16,17 @@ main.old { opacity: .5; }
 .day { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .day .ws-field { width: auto; }
 
-/* Three screens: the wall has an edge between them, and so has its picture. */
-.wall { position: relative; display: block; width: 100%; aspect-ratio: 2580 / 360; overflow: hidden; border-radius: 6px; background: #000; }
+/* A picture of the stage. What is no panel looks as the page does, and so do the edges of panels. */
+main { --ratio: 7.1667; }
+.wall { position: relative; display: block; width: 100%; aspect-ratio: var(--ratio); overflow: hidden; border-radius: 6px; background: #000; }
 .wall img { display: block; width: 100%; height: 100%; color: var(--muted); font-size: var(--text-note); }
-.wall::after { content: ""; position: absolute; inset: 0; pointer-events: none; --seam: 1.5px;
-  background: linear-gradient(90deg, transparent calc(33.333% - var(--seam)), var(--bg) 0 calc(33.333% + var(--seam)), transparent 0 calc(66.666% - var(--seam)), var(--bg) 0 calc(66.666% + var(--seam)), transparent 0); }
+.wall::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--over) 0 0 / 100% 100%; }
+.top > .wall { max-width: calc(58vh * var(--ratio)); margin: 0 auto; }
 
 .scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; margin: 18px 0; }
 .scene { display: block; min-width: 0; padding: 8px; border: 0; border-radius: var(--round-panel); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); text-align: left; touch-action: manipulation; }
 .scene .wall { border-radius: 5px; }
-.scene .wall::after { --seam: .5px; }
+.scene .wall::after { background-image: var(--thin); }
 .scene[aria-current="true"] { background: var(--chosen); box-shadow: inset 0 0 0 1px var(--accent); }
 .scene.live { box-shadow: inset 0 0 0 2px var(--live); }
 .scene > span { display: flex; gap: 8px; justify-content: space-between; align-items: baseline; margin-top: 7px; font-weight: 600; font-size: var(--text-base); }
@@ -43,7 +44,7 @@ main.old { opacity: .5; }
 .hint { margin: 0 0 10px; color: var(--muted); font-size: var(--text-base); }
 .films { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; max-height: 420px; padding: 3px; overflow-y: auto; }
 .films button { min-width: 0; padding: 0; border: 0; background: none; color: var(--soft); text-align: left; font-size: var(--text-note); overflow-wrap: anywhere; }
-.films .wall { margin-bottom: 4px; aspect-ratio: 2580 / 540; }
+.films .wall { margin-bottom: 4px; aspect-ratio: min(var(--ratio), 4.7778); }
 .films .wall::after { content: none; }
 .films .wall img { object-fit: cover; }
 .films [aria-pressed="true"] { color: var(--text); font-weight: 600; }
@@ -62,7 +63,40 @@ main.old { opacity: .5; }
 dl { display: grid; grid-template-columns: auto auto; gap: 6px 14px; margin: 0; color: var(--soft); font-size: var(--text-base); }
 dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 
+/* The stage as it is laid out. */
+.board { display: block; width: 100%; max-height: 58vh; border-radius: 6px; background: #000; touch-action: none; user-select: none; -webkit-user-select: none; }
+.board .ground { fill: #0b0b12; }
+.board g { cursor: grab; outline: none; }
+.board g path { stroke: rgb(255 255 255 / .45); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.board g.spot > path:first-child { stroke: var(--warn); stroke-dasharray: 6 4; pointer-events: all; }
+.board g.chosen > path:first-child { stroke: var(--accent); stroke-width: 3; }
+.board g:focus-visible > path:first-child { stroke: #fff; stroke-width: 3; }
+.board g .corner { stroke: var(--accent); stroke-width: 14; stroke-linecap: square; cursor: nwse-resize; }
+.board text { fill: #fff; font-family: var(--ui); font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.badge.new { background: var(--warn); color: #1b1403; }
+.keys { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.caption .keys { margin: 0 0 0 auto; }
+.keys .hint { margin: 0; }
+.keys .new-group { width: 150px; }
+.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; margin-top: 10px; }
+.numbers.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.numbers.four .ws-field { padding: 0 8px; }
+.part .numbers .ws-named + .ws-named { margin-top: 0; }
+.part h3 { margin: 18px 0 0; color: var(--soft); font-size: var(--text-base); }
+.slide { display: grid; grid-template-columns: auto 1fr 52px; gap: 12px; align-items: center; margin-top: 12px; color: var(--soft); font-size: var(--text-base); }
+.slide input { width: 100%; height: 28px; margin: 0; accent-color: var(--accent); }
+.slide output { text-align: right; font-variant-numeric: tabular-nums; }
+.points { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.points p { display: flex; align-items: center; justify-content: space-between; margin: 0; font-size: var(--text-base); }
+.points .numbers { margin-top: 2px; }
+.rows { max-height: 320px; margin-top: 10px; overflow-y: auto; }
+.part.wide { grid-column: 1 / -1; }
+.outputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 18px; align-items: start; }
+.outputs .board { margin-bottom: 10px; }
+.top > .board { margin-bottom: 16px; }
+
 @media (max-width: 760px) {
+  .caption .keys { margin-left: 0; }
   header { padding: 10px; }
   header .ws-modes { width: 100%; }
   header .ws-modes button { flex: 1; justify-content: center; }

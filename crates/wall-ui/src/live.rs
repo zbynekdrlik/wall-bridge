@@ -20,7 +20,9 @@ pub fn Live() -> impl IntoView {
         let name = named(state, &on.scene).map_or(&on.scene, |named| &named.scene.name);
         Some(name.clone())
     });
+    let is_test = page.of(|state| Some(state.is_test));
     let note = move || match on.get() {
+        _ if is_test.get() == Some(true) => "testovací obraz panelov, kým sa nespustí scéna".into(),
         Some(on) => format!("príprava: {}", words::day(on.day)),
         None => "zatiaľ nič, scénu spustíš tu alebo na Stream Decku".into(),
     };
@@ -34,7 +36,7 @@ pub fn Live() -> impl IntoView {
     view! {
         <div class="top">
             <p class="caption">
-                <b>{move || name.get()}</b>
+                <b>{move || name.get().filter(|_| is_test.get() != Some(true))}</b>
                 <span class="badge live">"Na stene"</span>
                 <span>{note}</span>
             </p>
