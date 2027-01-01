@@ -2,6 +2,8 @@
 
 Ticket #69. Written 1.1.2027. Mockup of the page: `docs/mockups/nahrada-bridge-v1.html`.
 
+**Wider since the evening of 1.1.2027:** the owner wants everything that Resolume is used for, large events such as Goodfest included, and the work on it starts at once. What this document says about the wall of the hall stands. The rest is in the last section, and its designs are on the tickets named there.
+
 ## Intent
 
 The owner, 1.1.2027: wall-bridge was the layer between Resolume and the screens. Now it takes over what Resolume Arena does with the composition `Bridge`, in full, so that Resolume is not needed for the wall. wall-songs did the same for the songs.
@@ -31,8 +33,7 @@ The findings are on #69. In short:
 
 ## Not goals
 
-- Not another Resolume: no grid of clips, no layers to drive by hand, no effect chains.
-- No converting of the 24 decks of old events. Their files stay where they are. A new event is made in wall-bridge from its scenes.
+- Not another Resolume to look at: no grid of clips, and nobody has to know which layer something is on. What Arena can do with a picture is offered where it is used in the owner's shows.
 - Nothing that wall-songs does (the band's songs), Presenter (verses, countdown) or SongPlayer (clips and their words).
 
 ## What would make it a failure
@@ -117,3 +118,19 @@ The moves into vstack run beside 1 and 2.
 ## Left to whoever builds it
 
 Names of types and files, the format of the preview, how the newest picture is handed over, the exact numbers of blur and shadow as long as the comparison with Arena's picture holds.
+
+## Everything that Resolume is used for
+
+Read from the owner's composition and the 16 output presets on 1.1.2027.
+
+| What | In Arena | Here | Ticket |
+|---|---|---|---|
+| A stage of panels that hang apart, and where their points go in the outputs | Advanced Output, and the effect Slice Transform that fits a clip onto slices by name | `wall\stage.toml`: panels with a place on the stage and places in outputs; an element lies on panels by their names | #73 |
+| Content that runs over the whole stage, without drawing what hangs in the gaps | the plugin StageFlow | each panel is a window onto the stage and is drawn in its own points | #73, #74 |
+| Making and rearranging a show | the grid of clips | scenes on the page | #75 |
+| Cameras and other computers as sources, masks, mixing modes, effects | layers and effects | elements of a scene | #76, zbynekdrlik/vstack#232, zbynekdrlik/vstack#233 |
+| A show played live, and the shows that are there | decks | shows beside the Sundays; the decks are read in | #77 |
+
+**The stage.** A panel has a place on the stage, in any unit as long as it is the same for all, and for each output the box where its points are. So the same content is right on a wall with gaps, and a screen with fine points gets more of them than a coarse one. A panel may hang turned, by a quarter or a little askew, and may reach over the edge of its output. Without the file there is the wall of the hall: three panels beside each other in one output of 2580x360.
+
+**Outputs** are NDI sources, each of its own size. All are drawn in one picture of the card, which has room for 8192x8192 points, and are cut from it. How they get into LED processors is open until it is proven on hardware (#73).
