@@ -20,6 +20,7 @@ fn scene(fade: f32, elements: &[Element]) -> Scene {
         name: "A".into(),
         fade,
         order: 0,
+        layer: String::new(),
         elements: elements.to_vec(),
     }
 }

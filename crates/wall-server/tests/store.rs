@@ -5,9 +5,9 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
-use wall_core::{Change, Colour, Day, Layout, Scene, Source, Style, Swap};
+use wall_core::{Change, Colour, Day, Layer, Layout, Scene, Source, Style, Swap};
 use wall_server::sources::Sources;
-use wall_server::store::{Book, Kept, SaveError, Store, Trouble};
+use wall_server::store::{Book, Kept, Last, SaveError, Store, Trouble};
 
 const LOOK: &str = "seam = 10\n[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
 const UVITANIE: &str = "name = \"Uvítanie\"\norder = 20\n\
@@ -450,20 +450,102 @@ fn a_change_by_hand_is_seen_and_nothing_else_is_told() {
 fn what_was_on_the_wall_last_is_remembered() {
     let dir = folder();
     let store = Store::open(dir.path()).unwrap();
-    assert_eq!(store.kept(), None);
-    for (scene, day) in [("uvitanie", "2027-01-03"), ("kazen", "2027-01-10")] {
-        let kept = Kept {
-            scene: scene.into(),
-            day: day.parse().unwrap(),
-        };
+    assert_eq!(store.kept(), Kept::default());
+    let last = |scene: &str, of: &str, share| Last {
+        scene: Some(scene.into()),
+        day: Some(day(of)),
+        share,
+    };
+    let mut kept = Kept::default();
+    for (scene, of) in [("uvitanie", "2027-01-03"), ("kazen", "2027-01-10")] {
+        *kept.of("") = last(scene, of, 1.0);
         store.keep(&kept).unwrap();
-        assert_eq!(Store::open(dir.path()).unwrap().kept(), Some(kept));
+        assert_eq!(Store::open(dir.path()).unwrap().kept(), kept);
     }
+    // Version 2.0 wrote the same, and knew no layers.
+    let text = fs::read_to_string(dir.path().join("now.toml")).unwrap();
+    let first = "scene = \"kazen\"\nday = \"2027-01-10\"\n";
+    assert_eq!(text, format!("{first}share = 1.0\n"));
+    fs::write(dir.path().join("now.toml"), first).unwrap();
+    assert_eq!(store.kept(), kept);
+    *kept.of("mena") = last("oksana", "2027-01-03", 0.5);
+    kept.of("loga").share = 0.0;
+    store.keep(&kept).unwrap();
+    let mut again = store.kept();
+    assert_eq!(again, kept);
+    assert_eq!(again.of("loga").scene, None);
+    assert_eq!(again.of("iná"), &Last::default());
     // It is no work of people, so there are no old versions of it, and it is no trouble.
     assert_eq!(fs::read_dir(dir.path().join("old")).unwrap().count(), 0);
     fs::write(dir.path().join("now.toml"), "scene = ").unwrap();
-    assert_eq!(store.kept(), None);
+    assert_eq!(store.kept(), Kept::default());
     assert_eq!(store.now().troubles, []);
+}
+
+#[test]
+fn layers_are_in_a_file_of_their_own_and_a_broken_one_takes_none_away() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    assert_eq!(store.now().layers, []);
+    let layer = |key: &str, name: &str| Layer {
+        key: key.into(),
+        name: name.into(),
+    };
+    let scene = store.now().scenes["uvitanie"].clone();
+    let in_layer = Scene {
+        layer: "mena".into(),
+        ..scene.clone()
+    };
+    let scenes = [(
+        "uvitanie".into(),
+        Swap {
+            to: Some(in_layer.clone()),
+            was: Some(scene),
+        },
+    )];
+    let change = |to: Vec<Layer>, was: Vec<Layer>| Change {
+        scenes: scenes.clone().into(),
+        layers: Some(Swap {
+            to: Some(to),
+            was: Some(was),
+        }),
+        ..Change::default()
+    };
+    // A scene cannot be put into a layer that is not there.
+    let wrong = store.change(&Change {
+        layers: None,
+        ..change(vec![], vec![])
+    });
+    assert!(matches!(wrong, Err(SaveError::Unfit(_))), "{wrong:?}");
+    let wrong = store.change(&change(vec![layer("mena", " ")], vec![]));
+    assert!(matches!(wrong, Err(SaveError::Unfit(_))), "{wrong:?}");
+    assert!(!dir.path().join("show.toml").exists());
+
+    let layers = vec![layer("mena", "Mená"), layer("loga", "Logá")];
+    store.change(&change(layers.clone(), vec![])).unwrap();
+    let book = Store::open(dir.path()).unwrap().now();
+    assert_eq!((&book.layers, &book.troubles), (&layers, &vec![]));
+    assert_eq!(book.scenes["uvitanie"], in_layer);
+    let text = fs::read_to_string(dir.path().join("show.toml")).unwrap();
+    assert!(text.starts_with("[[layer]]\nkey = \"mena\"\n"), "{text}");
+    // Somebody else was faster.
+    let late = store.change(&change(vec![layer("iná", "Iná")], vec![]));
+    assert!(matches!(late, Err(SaveError::Behind(_))), "{late:?}");
+
+    let twice = format!("{text}[[layer]]\nkey = \"mena\"\nname = \"Druhé\"\n");
+    for broken in ["[[layer", &twice] {
+        fs::write(dir.path().join("show.toml"), broken).unwrap();
+        store.look_again();
+        let book = store.now();
+        assert_eq!(book.layers, layers);
+        assert_eq!(book.troubles.len(), 1);
+        assert_eq!(book.troubles[0].file, "show.toml");
+    }
+    fs::write(dir.path().join("show.toml"), "").unwrap();
+    store.look_again();
+    let book = store.now();
+    assert_eq!(book.layers, []);
+    assert_eq!(book.troubles[0].file, "scenes/uvitanie.toml");
 }
 
 #[test]

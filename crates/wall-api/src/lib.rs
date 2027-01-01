@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use wall_core::{Change, Day, Days, Layout, Look, Scene};
+use wall_core::{Change, Day, Days, Layer, Layout, Look, Scene};
 use wstack_state::{Api, Never};
 
 /// Of the page and of this interface, when the settings of the computer say nothing else.
@@ -36,10 +36,13 @@ pub struct State {
     pub is_off: bool,
     /// Instead of the scene every panel shows its name.
     pub is_test: bool,
-    /// The scene on the wall. None when none was started yet.
+    /// Of the scenes in no layer the one on the wall. None when none was started yet.
     pub on: Option<On>,
-    /// The key of a scene that was started and comes as soon as its films are open.
+    /// Of those the key of one that was started and comes as soon as its films are open.
     pub coming: Option<String>,
+    /// What is on the wall in every layer, from back to front. The first one has the scenes that are in
+    /// none: it has no key and no name, and the same `on` and `coming` as above.
+    pub layers: Vec<Playing>,
     /// As they come in a service.
     pub scenes: Vec<Named>,
     /// What people chose for each day.
@@ -76,6 +79,20 @@ pub struct On {
     pub day: Day,
     /// Something of it was changed since it came. The wall gets that with `again`.
     pub is_behind: bool,
+}
+
+/// A layer and what is in it now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct Playing {
+    pub key: String,
+    pub name: String,
+    pub on: Option<On>,
+    pub coming: Option<String>,
+    /// Where its fader is, from 0 to 1.
+    pub share: f32,
+    /// Where the faders of elements are that somebody has moved since the scene came, by their names.
+    pub faded: BTreeMap<String, f32>,
 }
 
 /// A scene and its key, which is the name of its file.
@@ -137,8 +154,29 @@ pub enum Command {
     /// Puts a scene on the wall, as it is prepared for a day. Without one it is the nearest day from
     /// today on that something is prepared for.
     Start { scene: String, day: Option<Day> },
-    /// Puts on the wall what was changed since its scene came.
+    /// Puts on the wall what was changed since its scenes came.
     Again {},
+    /// Takes the scene of a layer off the wall, in the time of that scene when there is no other.
+    Clear {
+        /// The key of the layer. Without one it is the scene that is in none.
+        #[serde(default)]
+        layer: String,
+        /// In seconds.
+        time: Option<f32>,
+    },
+    /// Moves the fader of a layer, or that of an element of the scene in it. The one of an element counts
+    /// until the next scene comes there.
+    Fade {
+        #[serde(default)]
+        layer: String,
+        /// The name of the element. Without one it is the whole layer.
+        element: Option<String>,
+        /// From 0 to 1.
+        to: f32,
+        /// In seconds.
+        #[serde(default)]
+        time: f32,
+    },
     /// Shows the name and the points of every panel on it, until a scene is started or this is turned off.
     Test { on: bool },
     /// Turns the wall on or off. It stays so over a restart.
@@ -221,5 +259,25 @@ impl wstack_state::Code for Code {
             Code::Unfit => 422,
             _ => 500,
         }
+    }
+}
+
+impl State {
+    /// The layers as they are made, without what is in them.
+    pub fn made(&self) -> Vec<Layer> {
+        let layers = self.layers.iter().filter(|one| !one.key.is_empty());
+        let layers = layers.map(|one| Layer {
+            key: one.key.clone(),
+            name: one.name.clone(),
+        });
+        layers.collect()
+    }
+
+    /// The layer in which this scene is on the wall, or comes.
+    pub fn layer_with(&self, scene: &str) -> Option<&Playing> {
+        self.layers.iter().find(|layer| {
+            let on = layer.on.as_ref().map(|on| on.scene.as_str());
+            on == Some(scene) || layer.coming.as_deref() == Some(scene)
+        })
     }
 }

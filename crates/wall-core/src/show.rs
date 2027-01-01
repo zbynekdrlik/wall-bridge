@@ -2,13 +2,53 @@
 
 use crate::{Colour, Days, Element, Layout, Look, Scene, Source, Style, Words, Wrong};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The scenes by their keys, and the look of all of them.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Show {
     pub scenes: BTreeMap<String, Scene>,
     pub look: Look,
+    /// From back to front. The scenes that are in none lie under them.
+    pub layers: Vec<Layer>,
+}
+
+/// Scenes of different layers are on the wall at the same time, one of each.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Layer {
+    /// It stays when the layer gets another name, so its scenes know it by this.
+    pub key: String,
+    pub name: String,
+}
+
+impl Layer {
+    /// The key of the one of these in which a scene comes. When it is not among them it is none, so the
+    /// scene is under all.
+    pub fn of<'a>(layers: &[Layer], scene: &'a Scene) -> &'a str {
+        let is_there = layers.iter().any(|layer| layer.key == scene.layer);
+        if is_there { &scene.layer } else { "" }
+    }
+
+    /// Why there cannot be these layers. In Slovak, for people.
+    pub fn wrong(layers: &[Layer]) -> Option<String> {
+        let mut keys = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        layers.iter().find_map(|Layer { key, name }| {
+            if !is_key(key) {
+                Some(format!("vrstva nemôže mať kľúč „{key}“"))
+            } else if name.trim().is_empty() {
+                Some("vrstva nemá meno".into())
+            } else if !keys.insert(key) {
+                Some(format!("dve vrstvy majú kľúč „{key}“"))
+            } else if !names.insert(name) {
+                Some(format!("dve vrstvy sa volajú „{name}“"))
+            } else {
+                None
+            }
+        })
+    }
 }
 
 /// Another scene or style in the place of what was there. Without `to` it is taken away, and without `was`
@@ -39,6 +79,9 @@ pub struct Change {
     /// chose for one of them stays with it.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub renamed: BTreeMap<String, BTreeMap<String, String>>,
+    /// All the layers, when there are to be others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layers: Option<Swap<Vec<Layer>>>,
 }
 
 impl Change {
@@ -88,7 +131,13 @@ pub fn in_order(scenes: &BTreeMap<String, Scene>) -> Vec<(&str, &Scene)> {
 impl Show {
     /// What makes this one out of what was there.
     pub fn since(&self, was: &Show) -> Change {
+        let some = |layers: &Vec<Layer>| (!layers.is_empty()).then(|| layers.clone());
+        let layers = (self.layers != was.layers).then(|| Swap {
+            to: some(&self.layers),
+            was: some(&was.layers),
+        });
         Change {
+            layers,
             scenes: changes(&self.scenes, &was.scenes),
             styles: changes(&self.look.styles, &was.look.styles),
             renamed: BTreeMap::new(),
@@ -101,15 +150,31 @@ impl Show {
         let mut show = self.clone();
         change(&mut show.scenes, &by.scenes)?;
         change(&mut show.look.styles, &by.styles)?;
+        if let Some(Swap { to, was }) = &by.layers {
+            let [to, was] = [to, was].map(|layers| layers.as_deref().unwrap_or_default());
+            if self.layers != was && self.layers != to {
+                return Err("vrstvy".into());
+            }
+            show.layers = to.to_vec();
+        }
         Ok(show)
+    }
+
+    /// All that cannot be right in one of its scenes.
+    pub fn check(&self, scene: &Scene, layout: &Layout) -> Vec<Wrong> {
+        let mut wrong = scene.check(&self.look, layout);
+        if Layer::of(&self.layers, scene) != scene.layer {
+            wrong.push(Wrong::Layer(scene.layer.clone()));
+        }
+        wrong
     }
 
     /// What is wrong in its scenes and was not wrong before, each with the key of the scene.
     pub fn worse(&self, was: &Show, layout: &Layout) -> Vec<(&str, Wrong)> {
         let of = |(key, scene): (&'_ String, &Scene)| {
             let before = was.scenes.get(key);
-            let before = before.map_or_else(Vec::new, |before| before.check(&was.look, layout));
-            let mut now = scene.check(&self.look, layout);
+            let before = before.map_or_else(Vec::new, |before| was.check(before, layout));
+            let mut now = self.check(scene, layout);
             now.retain(|wrong| !before.contains(wrong));
             now
         };

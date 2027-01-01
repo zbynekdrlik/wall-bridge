@@ -19,7 +19,7 @@ use std::time::Instant;
 use tokio::sync::{mpsc, oneshot, watch};
 use tracing::info;
 use wall_api::Output;
-use wall_core::{Day, Layout, Look, Said, Scene, Stage};
+use wall_core::{Day, Layout, Look, Mix, Said, Scene};
 use wall_draw::{Trouble, Wall};
 
 pub const RATE: u32 = 60;
@@ -28,6 +28,8 @@ pub const RATE: u32 = 60;
 #[derive(Debug, Clone)]
 pub struct Started {
     pub key: String,
+    /// The key of the layer that it comes into.
+    pub layer: String,
     pub day: Day,
     /// With what was prepared for the day.
     pub scene: Scene,
@@ -37,6 +39,15 @@ pub struct Started {
 pub enum Order {
     /// This scene comes, as if it had been there long ago or in its time.
     Scene(Arc<Started>, bool),
+    /// There are these layers now, see [`Mix::arrange`].
+    Layers(Vec<String>),
+    /// What is in a layer goes, or comes no more, see [`Mix::clear`].
+    Clear(String, Option<f32>),
+    Fade(Fade),
+    /// Every panel shows which one it is, until a scene is asked for.
+    Panels(Box<(Scene, Arc<Look>)>),
+    /// Or until this.
+    NoPanels,
     /// Opens the card and the senders, and draws this stage.
     On(Arc<Layout>),
     /// Another stage with the same outputs, and the new names of what is on it, each with the one before.
@@ -45,9 +56,23 @@ pub enum Order {
     Off,
 }
 
+/// A fader goes, see [`Mix::fade`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fade {
+    pub layer: String,
+    pub element: Option<String>,
+    pub to: f32,
+    pub time: f32,
+}
+
 /// What the owner of the state is told.
 pub enum News {
     On(Arc<Started>),
+    /// This layer is empty, or on the way to that.
+    Cleared(String),
+    Faded(Fade),
+    /// Whether the panels show which one each is.
+    Panels(bool),
     Troubles(Vec<Trouble>),
     Output(Output),
 }
@@ -132,8 +157,8 @@ fn work(
     let ring = Ring::new(card, width, height).solid();
     // Not every picture of another program can go to another thread, so it is made here.
     let wall = tools.wall(&layout)?;
-    let mut stage = Stage::default();
-    stage.stand(&layout, 0.0);
+    let mut mix = Mix::default();
+    mix.stand(&layout, 0.0);
     thread::scope(|scope| {
         // As many as the ring has: who draws never waits here.
         let (give, take) = sync_channel(gpu_card::RING);
@@ -149,7 +174,7 @@ fn work(
                     };
                     send::run(&take, &streams, others)
                 })?;
-        let drawn = draw(card, &ring, (wall, stage), orders, lines, news, |going| {
+        let drawn = draw(card, &ring, (wall, mix), orders, lines, news, |going| {
             give.send(going).is_ok()
         });
         drop(give);
@@ -161,10 +186,19 @@ fn work(
     })
 }
 
+/// A scene that waits until all of it can be drawn.
+struct Coming {
+    scene: Arc<Started>,
+    /// It was there long ago.
+    is_old: bool,
+    /// It takes away what says which panel is which.
+    ends_panels: bool,
+}
+
 fn draw(
     card: &Card,
     ring: &Ring,
-    (mut wall, mut stage): (Wall, Stage),
+    (mut wall, mut mix): (Wall, Mix),
     orders: &Receiver<Order>,
     lines: &Lines,
     news: &mpsc::UnboundedSender<News>,
@@ -172,8 +206,9 @@ fn draw(
 ) -> anyhow::Result<End> {
     let start = Instant::now();
     let mut beat = Beat::new(RATE);
-    // Waits until all of it can be drawn.
-    let mut coming: Waiting<(Arc<Started>, bool)> = Waiting::none();
+    // By the key of its layer.
+    let mut coming: BTreeMap<String, Waiting<Coming>> = BTreeMap::new();
+    let mut panels: Waiting<Box<(Scene, Arc<Look>)>> = Waiting::none();
     // The newest of it waits for its letters.
     let mut words = Said::default();
     let mut new_words = Waiting::none();
@@ -183,26 +218,57 @@ fn draw(
     loop {
         let due = beat.next(start.elapsed());
         let now = due.as_secs_f64();
-        wall.look_ahead(&stage.at(now), now);
+        wall.look_ahead(&mix.at(now), now);
         thread::sleep(due.saturating_sub(start.elapsed()));
         let began = Instant::now();
         let late = began.duration_since(start).saturating_sub(due);
         loop {
             match orders.try_recv() {
-                Ok(Order::Scene(next, is_old)) => {
+                Ok(Order::Scene(scene, is_old)) => {
                     wall.try_again();
-                    coming.instead((next, is_old), now);
+                    let into = coming.entry(scene.layer.clone());
+                    let next = Coming {
+                        scene,
+                        is_old,
+                        ends_panels: !is_old,
+                    };
+                    into.or_insert_with(Waiting::none).instead(next, now);
+                }
+                Ok(Order::Layers(keys)) => {
+                    mix.arrange(&keys);
+                    coming.retain(|key, _| key.is_empty() || keys.contains(key));
+                }
+                Ok(Order::Clear(layer, time)) => {
+                    coming.remove(&layer);
+                    mix.clear(&layer, time, now);
+                    let _ = news.send(News::Cleared(layer));
+                }
+                Ok(Order::Fade(fade)) => {
+                    let element = fade.element.as_deref();
+                    mix.fade(&fade.layer, element, fade.to, fade.time, now);
+                    let _ = news.send(News::Faded(fade));
+                }
+                Ok(Order::Panels(pattern)) => {
+                    panels.instead(pattern, now);
+                    for next in coming.values_mut().filter_map(Waiting::what_mut) {
+                        next.ends_panels = false;
+                    }
+                }
+                Ok(Order::NoPanels) => {
+                    panels = Waiting::none();
+                    mix.hide_panels(0.0, now);
+                    let _ = news.send(News::Panels(false));
                 }
                 Ok(Order::On(_)) => {}
                 Ok(Order::Stand(layout, renamed)) => {
                     let layout = Arc::new(layout.drawn());
                     let stood = wall.stand(&layout);
                     stood.map_err(|why| anyhow!(why).context("the new stage"))?;
-                    stage.rename_places(&renamed);
-                    if let Some((next, _)) = coming.what_mut() {
-                        Arc::make_mut(next).scene.rename_places(&renamed);
+                    mix.rename_places(&renamed);
+                    for next in coming.values_mut().filter_map(Waiting::what_mut) {
+                        Arc::make_mut(&mut next.scene).scene.rename_places(&renamed);
                     }
-                    stage.stand(&layout, now);
+                    mix.stand(&layout, now);
                 }
                 Ok(Order::Off) => return Ok(End::Off),
                 Err(TryRecvError::Empty) => break,
@@ -213,26 +279,44 @@ fn draw(
             words = news;
             new_words.beside((), now);
         }
-        let ready = new_words.take(now, |()| wall.get_ready(stage.listeners(), &words));
+        let ready = new_words.take(now, |()| wall.get_ready(mix.listeners(), &words));
         if ready.is_some() {
-            stage.hear(&words, now);
+            mix.hear(&words, now);
         }
-        let ready = coming.take(now, |(next, _)| {
-            let lacks = stage.lacks(&next.scene, &next.look, now);
-            let lacks = lacks.iter().map(|laid| (laid, &*next.look));
-            wall.get_ready(lacks, &words)
+        for (layer, waiting) in &mut coming {
+            let ready = waiting.take(now, |next| {
+                let Started { scene, look, .. } = &*next.scene;
+                let lacks = mix.lacks(layer, scene, look, now);
+                wall.get_ready(lacks.iter().map(|laid| (laid, &**look)), &words)
+            });
+            let Some((next, is_ready)) = ready else {
+                continue;
+            };
+            let (started, scene) = (&next.scene, &next.scene.scene);
+            info!(scene = started.key, layer, day = %started.day, is_ready, "on the wall");
+            let fades = scene.elements.iter().filter_map(|one| one.fade);
+            let longest = fades.fold(scene.fade, f32::max);
+            let ago = if next.is_old { longest } else { 0.0 };
+            mix.go(layer, scene.clone(), &started.look, now - f64::from(ago));
+            if next.ends_panels {
+                mix.hide_panels(scene.fade, now);
+                let _ = news.send(News::Panels(false));
+            }
+            let _ = news.send(News::On(next.scene));
+        }
+        let ready = panels.take(now, |pattern| {
+            let (scene, look) = &**pattern;
+            let laid = mix.lay(scene);
+            wall.get_ready(laid.iter().map(|laid| (laid, &**look)), &words)
         });
-        if let Some(((next, is_old), is_ready)) = ready {
-            info!(scene = next.key, day = %next.day, is_ready, "on the wall");
-            let fades = next.scene.elements.iter().filter_map(|one| one.fade);
-            let longest = fades.fold(next.scene.fade, f32::max);
-            let ago = if is_old { longest } else { 0.0 };
-            stage.go(next.scene.clone(), &next.look, now - f64::from(ago));
-            let _ = news.send(News::On(next));
+        if let Some((pattern, _)) = ready {
+            let (scene, look) = *pattern;
+            mix.show_panels(scene, &look, now);
+            let _ = news.send(News::Panels(true));
         }
-        // After a restart those who show the wall have its last picture. They keep it until the scene
-        // is there, and get no dark one.
-        if coming.what().is_some_and(|(_, is_old)| *is_old) {
+        // After a restart those who show the wall have its last picture. They keep it until the scenes
+        // are there, and get no dark one.
+        if (coming.values().filter_map(Waiting::what)).any(|next| next.is_old) {
             continue;
         }
         let Some(room) = ring.room()? else {
@@ -240,7 +324,7 @@ fn draw(
             continue;
         };
         let mut encoder = card.device.create_command_encoder(&Default::default());
-        let found = wall.draw(&mut encoder, &ring.view, &stage.at(now), now);
+        let found = wall.draw(&mut encoder, &ring.view, &mix.at(now), now);
         if found != troubles {
             troubles.clone_from(&found);
             let _ = news.send(News::Troubles(found));

@@ -112,6 +112,7 @@ impl Views {
             name: String::new(),
             fade: 0.0,
             order: 0,
+            layer: String::new(),
             elements: vec![alone],
         };
         self.still(file, plain.into(), alone, Arc::default()).await

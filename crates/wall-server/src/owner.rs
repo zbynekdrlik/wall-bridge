@@ -1,7 +1,7 @@
 //! The one owner of the state. Everything that changes it comes here, one after the other, and every
 //! change is told to whoever watches.
 
-use crate::draw::{News, Order, Started};
+use crate::draw::{Fade, News, Order, Started};
 use crate::films::One;
 use crate::lines::Program;
 use crate::store::{Book, Kept, SaveError, Store};
@@ -10,18 +10,50 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::block_in_place;
+use tokio::time::{Instant, sleep_until};
 use tracing::{info, warn};
-use wall_api::{Code, Command, Named, On, Output, State, Trouble, Wall};
-use wall_core::{Day, Layout, is_alike};
+use wall_api::{Code, Command, Named, On, Output, Playing, State, Trouble, Wall};
+use wall_core::{Day, Layer, Layout, is_alike};
 use wstack_state::{Change, Done, Failed, Outcome, Request, Watch};
 
-/// The key of the picture that shows which panel is which. No file of a scene can have it.
-const PATTERN: &str = "";
+/// A fader that somebody pulls goes to the disk so much later at most: it moves many times a second.
+const PULLING: Duration = Duration::from_secs(1);
+/// The longest time in which a fader goes to its place or a layer gets empty.
+const LONGEST: f32 = 60.0;
 
 /// So many changes may wait for somebody who reads slowly. After that they get the whole state.
 const WAITING: usize = 256;
+
+/// A layer and what is in it.
+struct Lane {
+    key: String,
+    on: Option<Arc<Started>>,
+    /// The key of a scene.
+    coming: Option<String>,
+    share: f32,
+    faded: BTreeMap<String, f32>,
+}
+
+impl Lane {
+    fn new(key: String) -> Lane {
+        Lane {
+            key,
+            on: None,
+            coming: None,
+            share: 1.0,
+            faded: BTreeMap::new(),
+        }
+    }
+
+    /// This scene is in it, or comes.
+    fn has(&self, scene: &str) -> bool {
+        let on = self.on.as_ref().map(|on| on.key.as_str());
+        on == Some(scene) || self.coming.as_deref() == Some(scene)
+    }
+}
 
 pub struct Owner {
     store: Arc<Store>,
@@ -37,7 +69,11 @@ pub struct Owner {
     /// As everybody knows it.
     told: Map<String, Value>,
     changes: broadcast::Sender<Change>,
-    on: Option<Arc<Started>>,
+    /// From back to front. The first one has the scenes that are in no layer, and its key is empty.
+    lanes: Vec<Lane>,
+    /// As it goes to the disk, and when that is due.
+    kept: Kept,
+    keep_at: Option<Instant>,
     /// The stage that is drawn.
     stage: Arc<Layout>,
     /// What the drawing has found wrong.
@@ -63,6 +99,9 @@ impl Owner {
             state,
             power: store.power(),
             stage: store.now().stage.clone(),
+            lanes: vec![Lane::new(String::new())],
+            kept: store.kept(),
+            keep_at: None,
             store,
             orders,
             films,
@@ -70,9 +109,9 @@ impl Owner {
             is_on,
             today,
             changes: broadcast::Sender::new(WAITING),
-            on: None,
             found: Vec::new(),
         };
+        owner.arrange();
         match owner.power {
             // When nobody draws, that is told elsewhere.
             PowerState::On => drop(owner.begin()),
@@ -83,11 +122,25 @@ impl Owner {
         owner
     }
 
-    /// Turns the drawing on, with the scene that was on the wall last.
+    /// Turns the drawing on, with the scenes that were on the wall last.
     fn begin(&mut self) -> Result<(), Failed<Code>> {
         self.order(Order::On(self.stage.clone()))?;
-        if let Some(Kept { scene, day }) = self.store.kept() {
-            info!(scene, %day, "on the wall again");
+        self.order(Order::Layers(self.layers()))?;
+        for at in 0..self.lanes.len() {
+            let layer = self.lanes[at].key.clone();
+            let last = self.kept.of(&layer).clone();
+            if last.share != 1.0 {
+                self.order(Order::Fade(Fade {
+                    layer: layer.clone(),
+                    element: None,
+                    to: last.share,
+                    time: 0.0,
+                }))?;
+            }
+            let (Some(scene), Some(day)) = (last.scene, last.day) else {
+                continue;
+            };
+            info!(scene, layer, %day, "on the wall again");
             if self.start(&scene, day, true).is_err() {
                 warn!(
                     scene,
@@ -98,11 +151,59 @@ impl Owner {
         Ok(())
     }
 
+    /// The keys of the layers, without the scenes that are in none.
+    fn layers(&self) -> Vec<String> {
+        let lanes = self.lanes.iter().skip(1);
+        lanes.map(|lane| lane.key.clone()).collect()
+    }
+
+    /// Takes over the layers that there are in the files. What is in one that goes, goes too.
+    fn arrange(&mut self) {
+        let book = self.store.now();
+        let keys: Vec<&String> = book.layers.iter().map(|layer| &layer.key).collect();
+        let now = self.lanes.iter().skip(1).map(|lane| &lane.key);
+        if now.eq(keys.iter().copied()) {
+            return;
+        }
+        let mut old = self.lanes.split_off(1);
+        for key in keys {
+            let was = old.iter().position(|lane| lane.key == *key);
+            let was = was.map(|at| old.swap_remove(at));
+            self.lanes
+                .push(was.unwrap_or_else(|| Lane::new(key.clone())));
+        }
+        let kept = &mut self.kept.layers;
+        kept.retain(|key, _| book.layers.iter().any(|layer| layer.key == *key));
+        if self.power == PowerState::On
+            && let Err(why) = self.order(Order::Layers(self.layers()))
+        {
+            warn!(?why, "the layers are as they were");
+        }
+    }
+
+    fn lane(&mut self, key: &str) -> Option<&mut Lane> {
+        self.lanes.iter_mut().find(|lane| lane.key == key)
+    }
+
+    /// The layer that somebody named.
+    fn named(&mut self, key: &str) -> Result<&mut Lane, Failed<Code>> {
+        let what = || Failed::new(Code::NotFound, format!("there is no layer {key:?}"));
+        self.lane(key).ok_or_else(what)
+    }
+
+    /// Writes down what has to be on the wall after a restart.
+    fn keep(&mut self) {
+        self.keep_at = None;
+        if let Err(why) = block_in_place(|| self.store.keep(&self.kept)) {
+            warn!(%why, "after a restart the wall will not be as it is now");
+        }
+    }
+
     /// Another stage counts at once. With other outputs all is opened anew. What is `renamed` there the
     /// scene that is on knows by its new name.
     fn stand(&mut self, stage: &Arc<Layout>, renamed: BTreeMap<String, String>) {
         let last = std::mem::replace(&mut self.stage, stage.clone());
-        if let Some(on) = &mut self.on {
+        for on in self.lanes.iter_mut().filter_map(|lane| lane.on.as_mut()) {
             Arc::make_mut(on).scene.rename_places(&renamed);
         }
         if self.power == PowerState::Off {
@@ -134,6 +235,13 @@ impl Owner {
     ) {
         let mut changed = self.store.changes();
         loop {
+            let keep_at = self.keep_at;
+            let keep = async {
+                match keep_at {
+                    Some(at) => sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 Some(request) = requests.recv() => self.answer(request),
                 Ok(()) = changed.changed() => self.look_up(),
@@ -141,6 +249,7 @@ impl Owner {
                 Ok(()) = self.silent.changed() => self.look_up(),
                 Ok(()) = self.is_on.changed() => self.look_up(),
                 Some(news) = heard.recv() => self.hear(news),
+                () = keep => self.keep(),
                 else => return,
             }
             self.tell();
@@ -191,7 +300,11 @@ impl Owner {
                     _ => Ok(()),
                 }
             }
-            Command::Start { .. } | Command::Again {} | Command::Test { .. }
+            Command::Start { .. }
+            | Command::Again {}
+            | Command::Test { .. }
+            | Command::Clear { .. }
+            | Command::Fade { .. }
                 if was == PowerState::Off =>
             {
                 Err(Failed::new(Code::Off, "the wall is off"))
@@ -201,10 +314,38 @@ impl Owner {
                 let day = day.unwrap_or_else(|| self.store.now().days.next((self.today)()));
                 self.start(&scene, day, false)
             }
-            Command::Again {} => match self.on.clone() {
-                Some(on) => self.start(&on.key, on.day, false),
-                None => Err(Failed::new(Code::NotFound, "no scene is on the wall")),
-            },
+            Command::Again {} => self.again(),
+            Command::Clear { layer, time } => {
+                let time = time.map(in_time).transpose()?;
+                self.named(&layer)?.coming = None;
+                self.order(Order::Clear(layer, time))
+            }
+            Command::Fade {
+                layer,
+                element,
+                to,
+                time,
+            } => {
+                let time = in_time(time)?;
+                if !(0.0..=1.0).contains(&to) {
+                    return Err(Failed::new(Code::BadRequest, "a fader goes from 0 to 1"));
+                }
+                let lane = self.named(&layer)?;
+                if let Some(name) = &element {
+                    let on = lane.on.as_ref();
+                    let mut elements = on.into_iter().flat_map(|on| &on.scene.elements);
+                    if !elements.any(|one| one.name == *name) {
+                        let what = format!("nothing on the wall is called {name:?}");
+                        return Err(Failed::new(Code::NotFound, what));
+                    }
+                }
+                self.order(Order::Fade(Fade {
+                    layer,
+                    element,
+                    to,
+                    time,
+                }))
+            }
             Command::Choose {
                 day,
                 scene,
@@ -230,13 +371,43 @@ impl Owner {
         }
     }
 
+    /// Puts on the wall what is other now than when it came, and all of it when nothing is: a film that was
+    /// missing may be there now.
+    fn again(&mut self) -> Result<(), Failed<Code>> {
+        let book = self.store.now();
+        let on = self.lanes.iter().filter_map(|lane| lane.on.clone());
+        let on: Vec<Arc<Started>> = on.collect();
+        let behind = on.iter().filter(|on| is_behind(&book, on)).count();
+        for on in &on {
+            if behind == 0 || is_behind(&book, on) {
+                self.start(&on.key, on.day, false)?;
+            }
+        }
+        match on.is_empty() {
+            true => Err(Failed::new(Code::NotFound, "no scene is on the wall")),
+            false => Ok(()),
+        }
+    }
+
     /// Without the scene that is on the wall, or comes, it would be dark after the next start.
     fn leaves_the_wall(&self, by: &wall_core::Change) -> Result<(), Failed<Code>> {
         let book = self.store.now();
-        let is_there = |key: &&String| {
-            let on = self.on.as_ref().map(|on| &on.key);
-            on == Some(*key) || self.state.coming.as_ref() == Some(*key)
-        };
+        let is_there = |key: &&String| self.lanes.iter().any(|lane| lane.has(key));
+        if let Some(layers) = &by.layers {
+            let stay = layers.to.as_deref().unwrap_or_default();
+            let goes = |lane: &&Lane| {
+                let is_used = lane.on.is_some() || lane.coming.is_some();
+                is_used && !lane.key.is_empty() && !stay.iter().any(|one| one.key == lane.key)
+            };
+            if let Some(lane) = self.lanes.iter().find(goes) {
+                let name = book.layers.iter().find(|one| one.key == lane.key);
+                let name = name.map_or(&lane.key, |one| &one.name);
+                return Err(Failed::new(
+                    Code::Unfit,
+                    format!("vo vrstve „{name}“ je na stene scéna, tak sa nedá odstrániť"),
+                ));
+            }
+        }
         // One that was seen otherwise is no longer what somebody wants to take away.
         let goes = by.scenes.iter().filter_map(|(key, swap)| {
             let scene = book.scenes.get(key).filter(|_| swap.to.is_none())?;
@@ -251,54 +422,73 @@ impl Owner {
         }
     }
 
-    /// Shows which panel is which, or again the scene that was there.
+    /// Shows over everything which panel is which, or no more.
     fn test(&mut self, on: bool) -> Result<(), Failed<Code>> {
-        if !on && let Some(before) = self.on.clone() {
-            return self.order(Order::Scene(before, true));
+        if !on {
+            return self.order(Order::NoPanels);
         }
         let book = self.store.now();
-        let (mut scene, look) = (self.stage).pattern(book.fonts.first().map_or("", String::as_str));
-        if !on {
-            // Nothing was there.
-            scene.elements.clear();
-        }
-        let pattern = Started {
-            key: PATTERN.into(),
-            day: (self.today)(),
-            scene,
-            look: Arc::new(look),
-        };
-        self.order(Order::Scene(Arc::new(pattern), true))?;
-        // A scene that was asked for just before does not come any more.
-        self.state.coming = None;
-        Ok(())
+        let (scene, look) = (self.stage).pattern(book.fonts.first().map_or("", String::as_str));
+        self.order(Order::Panels(Box::new((scene, Arc::new(look)))))
     }
 
     fn start(&mut self, key: &str, day: Day, at_once: bool) -> Result<(), Failed<Code>> {
         let started = prepared(&self.store.now(), key, day)
             .ok_or_else(|| Failed::new(Code::NotFound, format!("there is no scene {key:?}")))?;
-        self.order(Order::Scene(Arc::new(started), at_once))?;
-        self.state.coming = Some(key.into());
-        Ok(())
+        // It is in one layer only, also when that was changed since it came.
+        let others = self.lanes.iter_mut();
+        let others = others.filter(|lane| lane.key != started.layer && lane.has(key));
+        let others = others.map(|lane| {
+            lane.coming = None;
+            lane.key.clone()
+        });
+        for layer in others.collect::<Vec<_>>() {
+            self.order(Order::Clear(layer, None))?;
+        }
+        if let Some(lane) = self.lane(&started.layer) {
+            lane.coming = Some(key.into());
+        }
+        self.order(Order::Scene(Arc::new(started), at_once))
     }
 
     fn hear(&mut self, news: News) {
         match news {
-            News::On(started) if started.key == PATTERN => {
-                self.state.is_test = !started.scene.elements.is_empty();
-            }
+            News::Panels(is_test) => self.state.is_test = is_test,
             News::On(started) => {
-                self.state.is_test = false;
-                let kept = Kept {
-                    scene: started.key.clone(),
-                    day: started.day,
+                // The layer may have gone meanwhile.
+                let Some(lane) = self.lane(&started.layer) else {
+                    return;
                 };
-                if self.state.coming.as_ref() == Some(&started.key) {
-                    self.state.coming = None;
-                }
-                self.on = Some(started);
-                if let Err(why) = block_in_place(|| self.store.keep(&kept)) {
-                    warn!(%why, "after a restart the wall will not have this scene");
+                lane.coming.take_if(|key| *key == started.key);
+                lane.faded.clear();
+                lane.on = Some(started.clone());
+                let last = self.kept.of(&started.layer);
+                (last.scene, last.day) = (Some(started.key.clone()), Some(started.day));
+                self.keep();
+            }
+            News::Cleared(layer) => {
+                let Some(lane) = self.lane(&layer) else {
+                    return;
+                };
+                lane.on = None;
+                lane.faded.clear();
+                let last = self.kept.of(&layer);
+                (last.scene, last.day) = (None, None);
+                self.keep();
+            }
+            News::Faded(Fade {
+                layer, element, to, ..
+            }) => {
+                let Some(lane) = self.lane(&layer) else {
+                    return;
+                };
+                match element {
+                    Some(element) => drop(lane.faded.insert(element, to)),
+                    None => {
+                        lane.share = to;
+                        self.kept.of(&layer).share = to;
+                        self.keep_at.get_or_insert(Instant::now() + PULLING);
+                    }
                 }
             }
             News::Troubles(found) => {
@@ -319,10 +509,14 @@ impl Owner {
         if book.stage != self.stage {
             self.stand(&book.stage, BTreeMap::new());
         }
+        self.arrange();
         // At the start and while it is turned on it is not on yet, but it is not off either.
         self.state.is_off = self.power == PowerState::Off && !*self.is_on.borrow_and_update();
         if self.state.is_off {
-            (self.on, self.state.coming) = (None, None);
+            for lane in &mut self.lanes {
+                (lane.on, lane.coming) = (None, None);
+                lane.faded.clear();
+            }
             self.state.is_test = false;
             self.found.clear();
             self.state.output = Output::default();
@@ -353,12 +547,23 @@ impl Owner {
         let found = self.found.iter().cloned();
         self.state.troubles = files.chain(lines).chain(found).collect();
         drop(silent);
-        self.state.on = self.on.as_ref().map(|on| On {
-            scene: on.key.clone(),
-            day: on.day,
-            // A scene that was taken away stays on the wall as it is.
-            is_behind: prepared(&book, &on.key, on.day).is_some_and(|now| !is_same(on, &now)),
+        let names = [""].into_iter();
+        let names = names.chain(book.layers.iter().map(|layer| layer.name.as_str()));
+        let layers = self.lanes.iter().zip(names).map(|(lane, name)| Playing {
+            key: lane.key.clone(),
+            name: name.into(),
+            on: lane.on.as_ref().map(|on| On {
+                scene: on.key.clone(),
+                day: on.day,
+                is_behind: is_behind(&book, on),
+            }),
+            coming: lane.coming.clone(),
+            share: lane.share,
+            faded: lane.faded.clone(),
         });
+        self.state.layers = layers.collect();
+        let first = &self.state.layers[0];
+        (self.state.on, self.state.coming) = (first.on.clone(), first.coming.clone());
     }
 
     /// Tells what is different from what everybody knows.
@@ -384,19 +589,36 @@ pub fn prepared(book: &Book, key: &str, day: Day) -> Option<Started> {
     let scene = book.scenes.get(key)?;
     Some(Started {
         key: key.into(),
+        layer: Layer::of(&book.layers, scene).into(),
         day,
         scene: book.days.resolve(day, key, scene),
         look: Arc::new(book.look.clone()),
     })
 }
 
+/// A scene would be another one now. One that was taken away stays on the wall as it is.
+fn is_behind(book: &Book, on: &Started) -> bool {
+    prepared(book, &on.key, on.day).is_some_and(|now| !is_same(on, &now))
+}
+
 /// Nobody would see a difference on the wall.
 fn is_same(on: &Started, now: &Started) -> bool {
     let (ones, others) = (&on.scene.elements, &now.scene.elements);
     let mut both = ones.iter().zip(others);
-    ones.len() == others.len()
+    (on.layer == now.layer && ones.len() == others.len())
         && both
             .all(|(one, other)| one.name == other.name && is_alike(one, &on.look, other, &now.look))
+}
+
+/// A time in which something can go, in seconds.
+fn in_time(time: f32) -> Result<f32, Failed<Code>> {
+    match (0.0..=LONGEST).contains(&time) {
+        true => Ok(time),
+        false => Err(Failed::new(
+            Code::BadRequest,
+            format!("it takes 0 to {LONGEST} seconds"),
+        )),
+    }
 }
 
 /// The state without its number.

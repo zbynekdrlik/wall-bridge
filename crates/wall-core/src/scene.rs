@@ -23,6 +23,10 @@ pub struct Scene {
     /// Where it stands among the scenes: the lowest first, as they come in a service.
     #[serde(default = "last")]
     pub order: u16,
+    /// The key of the layer that it is in: it takes the place of the scene that is on there, and nothing of
+    /// the other layers changes. Without one it is under all of them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub layer: String,
     /// From back to front.
     #[serde(default, rename = "element")]
     #[cfg_attr(feature = "schema", schemars(with = "Vec<Written>"))]
@@ -63,6 +67,8 @@ pub struct Element {
     pub prepared: bool,
     /// It goes while a verse is there, and comes back.
     pub gives_way: bool,
+    /// It is there with its scene, but nobody sees it until somebody pulls its fader up.
+    pub waits: bool,
     /// Instead of the time of the scene.
     pub fade: Option<f32>,
     /// It does not mix with the one before it on its spot: that one goes first. Each of them is larger
@@ -86,6 +92,7 @@ impl Element {
             paint: Paint::default(),
             prepared: false,
             gives_way: false,
+            waits: false,
             fade: None,
             swells: false,
         }
@@ -358,6 +365,8 @@ struct Written {
     prepared: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     gives_way: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    waits: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     fade: Option<f32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -428,6 +437,7 @@ impl TryFrom<Written> for Element {
             paint: is.paint,
             prepared: is.prepared,
             gives_way: is.gives_way,
+            waits: is.waits,
             fade: is.fade,
             swells: is.swells,
         })
@@ -454,6 +464,7 @@ impl From<Element> for Written {
             fit: is.fit,
             prepared: is.prepared,
             gives_way: is.gives_way,
+            waits: is.waits,
             fade: is.fade,
             swells: is.swells,
             paint: is.paint,
@@ -475,6 +486,8 @@ impl From<Element> for Written {
 pub enum Wrong {
     /// Nobody could find the scene, or an element of it.
     NoName,
+    /// It is in this layer, which is not there.
+    Layer(String),
     Nameless,
     Twice(String),
     /// It has no size, or something in it is no number.
@@ -502,6 +515,7 @@ impl fmt::Display for Wrong {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Wrong::NoName => write!(f, "scéna nemá meno"),
+            Wrong::Layer(key) => write!(f, "scéna je vo vrstve „{key}“, ktorá nie je"),
             Wrong::Nameless => write!(f, "jeden z prvkov nemá meno"),
             Wrong::Twice(name) => write!(f, "dva prvky sa volajú „{name}“"),
             Wrong::Place(name) => write!(f, "prvok „{name}“ nemá miesto na stene"),

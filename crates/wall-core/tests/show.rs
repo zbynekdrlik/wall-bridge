@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 use wall_core::{
-    Change, Colour, Days, Element, Layout, Look, Paint, Prepared, Scene, Shadow, Show, Source,
-    Style, Swap, Vignette, Words, Wrong, in_order, is_key, key_for,
+    Change, Colour, Days, Element, Layer, Layout, Look, Paint, Prepared, Scene, Shadow, Show,
+    Source, Style, Swap, Vignette, Words, Wrong, in_order, is_key, key_for,
 };
 
 const LOOK: &str = "[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
@@ -34,6 +34,7 @@ fn scene(name: &str, elements: Vec<Element>) -> Scene {
         name: name.into(),
         fade: 1.5,
         order: 0,
+        layer: String::new(),
         elements,
     }
 }
@@ -43,6 +44,7 @@ fn show() -> Show {
     Show {
         scenes: scenes.into(),
         look: toml::from_str(LOOK).unwrap(),
+        layers: Vec::new(),
     }
 }
 
@@ -404,4 +406,72 @@ fn the_choice_of_a_day_can_become_the_usual_one() {
     assert!(now.elements[0].prepared);
     assert_eq!(now.elements[1], kazen.elements[1]);
     assert_eq!(now.elements[2], of);
+}
+
+fn layer(key: &str, name: &str) -> Layer {
+    Layer {
+        key: key.into(),
+        name: name.into(),
+    }
+}
+
+#[test]
+fn layers_are_changed_together_with_the_scenes_in_them() {
+    let was = show();
+    let mut now = was.clone();
+    now.layers = vec![layer("mena", "Mená")];
+    now.scenes.get_mut("krst").unwrap().layer = "mena".into();
+    let change = now.since(&was);
+    assert_eq!(change.layers.as_ref().unwrap().was, None);
+    assert_eq!(was.with(&change), Ok(now.clone()));
+    assert_eq!(now.with(&change), Ok(now.clone()));
+    let text = serde_json::to_string(&change).unwrap();
+    assert_eq!(serde_json::from_str::<Change>(&text).unwrap(), change);
+    // And back again.
+    assert_eq!(now.with(&was.since(&now)), Ok(was.clone()));
+    let mut theirs = was.clone();
+    theirs.layers = vec![layer("iné", "Iné")];
+    assert_eq!(theirs.with(&change), Err("vrstvy".into()));
+    // Who changes only scenes does not ask for the layers.
+    now.scenes.get_mut("kazen").unwrap().fade = 3.0;
+    let mut before = was.clone();
+    before.layers = now.layers.clone();
+    assert_eq!(now.since(&before).layers, None);
+}
+
+#[test]
+fn a_scene_in_a_layer_that_is_not_there_is_wrong_and_comes_under_all() {
+    let mut is = show();
+    let layout = Layout::default();
+    is.scenes.get_mut("krst").unwrap().layer = "mena".into();
+    let krst = is.scenes["krst"].clone();
+    assert_eq!(is.check(&krst, &layout), [Wrong::Layer("mena".into())]);
+    assert_eq!(Layer::of(&is.layers, &krst), "");
+    assert_eq!(
+        is.worse(&show(), &layout),
+        [("krst", Wrong::Layer("mena".into()))]
+    );
+    let mut with = is.clone();
+    with.layers = vec![layer("mena", "Mená")];
+    assert_eq!(with.check(&krst, &layout), []);
+    assert_eq!(Layer::of(&with.layers, &krst), "mena");
+    // The layer goes, and the scene that is in it stays.
+    assert_eq!(is.worse(&with, &layout).len(), 1);
+    assert_eq!(is.check(&is.scenes["kazen"], &layout), []);
+}
+
+#[test]
+fn layers_have_keys_and_names_of_their_own() {
+    let wrong = |layers: &[Layer]| Layer::wrong(layers);
+    assert_eq!(wrong(&[]), None);
+    assert_eq!(wrong(&[layer("a", "A"), layer("b", "B")]), None);
+    for (layers, what) in [
+        ([layer("a", "A"), layer("", "B")], "kľúč „“"),
+        ([layer("a", "A"), layer("b", " ")], "nemá meno"),
+        ([layer("a", "A"), layer("a", "B")], "majú kľúč „a“"),
+        ([layer("a", "A"), layer("b", "A")], "volajú „A“"),
+    ] {
+        let found = wrong(&layers).unwrap();
+        assert!(found.contains(what), "{found}");
+    }
 }

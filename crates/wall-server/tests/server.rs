@@ -1415,6 +1415,203 @@ fn every_panel_shows_which_one_it_is_until_a_scene_comes() {
     server.end();
 }
 
+/// A scene of one colour over a part of the wall, in a layer.
+fn coloured(layer: &str, name: &str, colour: &str, place: [u32; 4]) -> String {
+    format!(
+        "name = \"{name}\"\nlayer = \"{layer}\"\nfade = 0.1\n\
+         [[element]]\nname = \"plocha\"\ncolour = \"{colour}\"\nplace = {place:?}\n"
+    )
+}
+
+/// The left screen is green with the names, the right one red with the logos.
+fn folder_with_layers() -> TempDir {
+    let dir = folder();
+    let write = |file: &str, text: &str| fs::write(dir.path().join(file), text).unwrap();
+    write(
+        "show.toml",
+        "[[layer]]\nkey = \"mena\"\nname = \"Mená\"\n[[layer]]\nkey = \"loga\"\nname = \"Logá\"\n",
+    );
+    let [left, right] = [[0, 0, 860, 360], [1720, 0, 860, 360]];
+    write(
+        "scenes/oksana.toml",
+        &coloured("mena", "OKSANA", "#00ff00", left),
+    );
+    write(
+        "scenes/tarzus.toml",
+        &coloured("mena", "TARZUS", "#ff0000", left),
+    );
+    write(
+        "scenes/logo.toml",
+        &coloured("loga", "Logo", "#ff0000", right),
+    );
+    dir
+}
+
+/// What is on the left, in the middle and on the right, as soon as it is so.
+fn until_it_is(server: &Server, colours: [[u8; 3]; 3]) {
+    server.wall_with(colours[0], |wall| {
+        wall.is(640, 90, colours[1]) && wall.is(1280, 90, colours[2])
+    });
+}
+
+#[test]
+fn every_layer_has_a_scene_of_its_own_and_a_fader() {
+    let dir = folder_with_layers();
+    let server = Server::start(dir.path());
+    let empty = |key: &str, name: &str| json!({"key": key, "name": name, "on": null, "coming": null, "share": 1.0, "faded": {}});
+    let layers = json!([empty("", ""), empty("mena", "Mená"), empty("loga", "Logá")]);
+    assert_eq!(server.state()["layers"], layers);
+    // All at once, as a key of the Stream Deck does it: none waits for another one.
+    for scene in ["modra", "oksana", "logo"] {
+        server.done("start", json!({"scene": scene}));
+    }
+    until_it_is(&server, [GREEN, BLUE, RED]);
+    let on = |state: &Value| [0, 1, 2].map(|at| state["layers"][at]["on"]["scene"].clone());
+    let state = server.state();
+    assert_eq!(on(&state), ["modra", "oksana", "logo"]);
+    assert_eq!(state["on"], state["layers"][0]["on"]);
+    // Another name takes the place of the first, and nothing else moves.
+    server.done("start", json!({"scene": "tarzus"}));
+    until_it_is(&server, [RED, BLUE, RED]);
+    assert_eq!(on(&server.state()), ["modra", "tarzus", "logo"]);
+
+    server.done("fade", json!({"layer": "loga", "to": 0.0}));
+    until_it_is(&server, [RED, BLUE, BLUE]);
+    assert_eq!(server.state()["layers"][2]["share"], 0.0);
+    server.done(
+        "fade",
+        json!({"layer": "mena", "element": "plocha", "to": 0.0, "time": 0.2}),
+    );
+    until_it_is(&server, [BLUE, BLUE, BLUE]);
+    assert_eq!(server.state()["layers"][1]["faded"], json!({"plocha": 0.0}));
+    // That of an element is gone with the next scene, also when that is the same.
+    server.done("start", json!({"scene": "tarzus"}));
+    until_it_is(&server, [RED, BLUE, BLUE]);
+    assert_eq!(server.state()["layers"][1]["faded"], json!({}));
+
+    server.done("clear", json!({"layer": "mena"}));
+    until_it_is(&server, [BLUE, BLUE, BLUE]);
+    assert_eq!(
+        on(&server.state()),
+        [json!("modra"), json!(null), json!("logo")]
+    );
+    server.done("clear", json!({"time": 0.0}));
+    until_it_is(&server, [BLACK, BLACK, BLACK]);
+    server.done("fade", json!({"layer": "loga", "to": 1.0}));
+    until_it_is(&server, [BLACK, BLACK, RED]);
+
+    for (name, args, wanted) in [
+        ("fade", json!({"layer": "nie", "to": 1.0}), 404),
+        ("clear", json!({"layer": "nie"}), 404),
+        (
+            "fade",
+            json!({"layer": "loga", "element": "nie", "to": 1.0}),
+            404,
+        ),
+        (
+            "fade",
+            json!({"layer": "mena", "element": "plocha", "to": 1.0}),
+            404,
+        ),
+        ("fade", json!({"layer": "loga", "to": 1.5}), 400),
+        (
+            "fade",
+            json!({"layer": "loga", "to": 1.0, "time": -1.0}),
+            500,
+        ),
+        ("clear", json!({"layer": "loga", "time": 61.0}), 400),
+    ] {
+        let (status, said) = server.ask(name, args);
+        assert_eq!(status, wanted, "{said}");
+    }
+    server.done("turn", json!({"on": false}));
+    for (name, args) in [("fade", json!({"to": 1.0})), ("clear", json!({}))] {
+        let (status, said) = server.ask(name, args);
+        assert_eq!((status, &said["error"]["code"]), (409, &json!("off")));
+    }
+    server.end();
+}
+
+#[test]
+fn after_a_restart_every_layer_is_as_it_was() {
+    let dir = folder_with_layers();
+    let server = Server::start(dir.path());
+    for scene in ["modra", "oksana", "logo"] {
+        server.done("start", json!({"scene": scene}));
+    }
+    until_it_is(&server, [GREEN, BLUE, RED]);
+    server.done("clear", json!({"layer": "mena"}));
+    server.done("fade", json!({"layer": "loga", "to": 0.0}));
+    until_it_is(&server, [BLUE, BLUE, BLUE]);
+    // A fader goes to the disk a moment later.
+    let end = Instant::now() + SOON;
+    let now = || fs::read_to_string(dir.path().join("now.toml")).unwrap();
+    while !now().contains("share = 0.0") {
+        assert!(Instant::now() < end, "{}", now());
+        sleep(Duration::from_millis(50));
+    }
+    server.end();
+    let server = Server::start(dir.path());
+    let state = server.until(|state| {
+        state["layers"][2]["on"]["scene"] == "logo" && state["on"]["scene"] == "modra"
+    });
+    assert_eq!(state["layers"][1]["on"], Value::Null);
+    until_it_is(&server, [BLUE, BLUE, BLUE]);
+    assert_eq!(server.state()["layers"][2]["share"], 0.0);
+    // The same when it is only turned off and on.
+    server.done("turn", json!({"on": false}));
+    server.until(|state| state["layers"][0]["on"] == Value::Null);
+    server.done("turn", json!({"on": true}));
+    server.until(|state| state["layers"][2]["on"]["scene"] == "logo");
+    until_it_is(&server, [BLUE, BLUE, BLUE]);
+    server.done("fade", json!({"layer": "loga", "to": 1.0}));
+    until_it_is(&server, [BLUE, BLUE, RED]);
+    server.end();
+}
+
+#[test]
+fn a_scene_goes_to_its_new_layer_and_a_layer_in_use_stays() {
+    let dir = folder_with_layers();
+    let server = Server::start(dir.path());
+    for scene in ["modra", "oksana"] {
+        server.done("start", json!({"scene": scene}));
+    }
+    until_it_is(&server, [GREEN, BLUE, BLUE]);
+    let state = server.state();
+    let scenes = state["scenes"].as_array().unwrap();
+    let was = scenes.iter().find(|one| one["key"] == "oksana").unwrap()["scene"].clone();
+    let mut to = was.clone();
+    to["layer"] = json!("loga");
+    let scenes = json!({"oksana": {"to": to, "was": was}});
+    server.done("change", json!({"scenes": scenes}));
+    server.until(|state| state["layers"][1]["on"]["isBehind"] == true);
+    server.done("again", json!({}));
+    let state = server.until(|state| state["layers"][2]["on"]["scene"] == "oksana");
+    assert_eq!(state["layers"][2]["on"]["isBehind"], false);
+    server.until(|state| state["layers"][1]["on"] == Value::Null);
+    until_it_is(&server, [GREEN, BLUE, BLUE]);
+
+    let [names, logos] =
+        [("mena", "Mená"), ("loga", "Logá")].map(|(key, name)| json!({"key": key, "name": name}));
+    let all = json!([names, logos]);
+    let without = |to: Value| json!({"layers": {"to": to, "was": all}});
+    let (status, said) = server.ask("change", without(json!([names])));
+    assert_eq!(status, 422, "{said}");
+    let why = said["error"]["message"].as_str().unwrap();
+    assert!(why.contains("Logá"), "{why}");
+    // The other one is free. Its scenes are under all then, which is told.
+    let (status, said) = server.ask("change", without(json!([logos])));
+    assert_eq!(status, 422, "{said}");
+    fs::remove_file(dir.path().join("scenes/tarzus.toml")).unwrap();
+    server.until(|state| state["scenes"].as_array().unwrap().len() == 4);
+    server.done("change", without(json!([logos])));
+    let state = server.state();
+    assert_eq!(state["layers"].as_array().unwrap().len(), 2);
+    assert_eq!(state["layers"][1]["on"]["scene"], "oksana");
+    until_it_is(&server, [GREEN, BLUE, BLUE]);
+    server.end();
+}
+
 #[test]
 fn a_preset_of_arena_is_read_and_changes_nothing() {
     let dir = folder();

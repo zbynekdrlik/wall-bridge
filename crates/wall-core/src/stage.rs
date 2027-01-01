@@ -1,5 +1,6 @@
 //! What is on the wall at a moment: how scenes come, go and turn into each other.
 
+use crate::ramp::Ramp;
 use crate::{Element, Laid, Layout, Look, Said, Scene, Source, Style, Words};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -19,6 +20,8 @@ pub struct Stage {
     layout: Arc<Layout>,
     /// The scene that came last, and its look.
     last: Option<(Scene, Arc<Look>)>,
+    /// How much is to be seen of its elements, by their names, when somebody has moved a fader.
+    faded: BTreeMap<String, f32>,
 }
 
 /// An element that is there now.
@@ -49,6 +52,8 @@ struct One {
     /// How long a change of it takes.
     time: f32,
     share: Ramp,
+    /// Where its fader is.
+    level: Ramp,
     /// Goes to 0 while a verse is there. Only some elements ask for it.
     veil: Ramp,
     /// When it is one of words: the texts that turn into each other.
@@ -61,56 +66,13 @@ struct Say {
     share: Ramp,
 }
 
-/// Goes evenly from one share to another.
-#[derive(Debug, Clone, Copy)]
-struct Ramp {
-    from: f32,
-    to: f32,
-    began: f64,
-    time: f32,
-}
-
-impl Ramp {
-    fn stays(share: f32) -> Ramp {
-        Ramp {
-            from: share,
-            to: share,
-            began: 0.0,
-            time: 0.0,
-        }
-    }
-
-    /// It is at 0 and stays there.
-    fn is_gone(&self, at: f64) -> bool {
-        self.to == 0.0 && self.at(at) == 0.0
-    }
-
-    fn at(&self, at: f64) -> f32 {
-        let gone = (at - self.began) as f32;
-        if gone >= self.time {
-            return self.to;
-        }
-        self.from + (self.to - self.from) * (gone / self.time).max(0.0)
-    }
-
-    /// From where it is now to `to`.
-    fn turn(&mut self, to: f32, at: f64, time: f32) {
-        *self = Ramp {
-            from: self.at(at),
-            to,
-            began: at,
-            time,
-        };
-    }
-}
-
 impl One {
     fn share(&self, at: f64) -> f32 {
         let veil = match self.laid.element.gives_way {
             true => self.veil.at(at),
             false => 1.0,
         };
-        self.share.at(at) * veil
+        self.share.at(at) * self.level.at(at) * veil
     }
 
     fn size(&self, at: f64) -> f32 {
@@ -214,7 +176,7 @@ impl Stage {
                 None => false,
             }
         });
-        self.go(scene, &look, at);
+        self.bring(scene, &look, at);
     }
 
     /// The scene knows what is on the next stage by these new names.
@@ -224,8 +186,51 @@ impl Stage {
         }
     }
 
-    /// This scene comes now, written in this look.
+    /// This scene comes now, written in this look. All faders of its elements are as it is meant.
     pub fn go(&mut self, scene: Scene, look: &Arc<Look>, at: f64) {
+        self.faded.clear();
+        self.bring(scene, look, at);
+    }
+
+    /// All that is there goes, in the time of its scene when nothing else is said.
+    pub fn clear(&mut self, time: Option<f32>, at: f64) {
+        let Some((scene, look)) = self.last.take() else {
+            return;
+        };
+        let nothing = Scene {
+            fade: time.unwrap_or(scene.fade),
+            elements: Vec::new(),
+            ..scene
+        };
+        self.go(nothing, &look, at);
+        self.last = None;
+    }
+
+    /// The fader of an element goes to `to`, from 0 to 1, until a scene comes.
+    pub fn fade(&mut self, element: &str, to: f32, time: f32, at: f64) {
+        let Some((scene, _)) = &self.last else {
+            return;
+        };
+        let Some(element) = scene.elements.iter().find(|one| one.name == element) else {
+            return;
+        };
+        let laid = self.layout.put(element);
+        for one in &mut self.ones {
+            let name = &one.laid.element.name;
+            if laid.iter().any(|laid| laid.element.name == *name) {
+                one.level.turn(to, at, time);
+            }
+        }
+        self.faded.insert(element.name.clone(), to);
+    }
+
+    /// How much is to be seen of an element now.
+    fn level(&self, element: &Element) -> f32 {
+        let usual = if element.waits { 0.0 } else { 1.0 };
+        *self.faded.get(&element.name).unwrap_or(&usual)
+    }
+
+    fn bring(&mut self, scene: Scene, look: &Arc<Look>, at: f64) {
         let mut old = std::mem::take(&mut self.ones);
         old.retain(|one| !one.share.is_gone(at));
         let names: Vec<String> = old
@@ -233,7 +238,12 @@ impl Stage {
             .map(|one| one.laid.element.name.clone())
             .collect();
         let veil = if self.is_covered() { 0.0 } else { 1.0 };
-        for laid in self.layout.lay(&scene) {
+        let laid = scene.elements.iter().flat_map(|element| {
+            let level = self.level(element);
+            let laid = self.layout.put(element).into_iter();
+            laid.map(move |laid| (laid, level))
+        });
+        for (laid, level) in laid.collect::<Vec<_>>() {
             let element = &laid.element;
             let time = element.fade.unwrap_or(scene.fade);
             let is_namesake = |one: &mut One| one.laid.element.name == element.name;
@@ -248,6 +258,9 @@ impl Stage {
                 if Some(index) == same {
                     (one.laid, one.time) = (laid.clone(), time);
                     one.look = look.clone();
+                    if one.level.to != level {
+                        one.level.turn(level, at, time);
+                    }
                 }
                 match Some(index) == same {
                     true if goes_on => {}
@@ -275,6 +288,7 @@ impl Stage {
                     since,
                     time,
                     share: Ramp::stays(0.0),
+                    level: Ramp::stays(level),
                     veil: Ramp::stays(veil),
                     says: says.into_iter().collect(),
                 };
@@ -402,6 +416,7 @@ mod tests {
                 name: String::new(),
                 fade: 1.0,
                 order: 0,
+                layer: String::new(),
                 elements: vec![element],
             };
             stage.go(scene, &Arc::default(), f64::from(round) * 10.0);

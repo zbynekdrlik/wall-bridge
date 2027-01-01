@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use tracing::{info, warn};
 use wall_core::{
-    Change, Day, Days, Layout, Look, Prepared, Scene, Show, Source, Style, in_order, is_key,
+    Change, Day, Days, Layer, Layout, Look, Prepared, Scene, Show, Source, Style, in_order, is_key,
 };
 
 /// So many old versions of each file are kept.
@@ -30,6 +30,7 @@ const STYLES: &str = "styles.toml";
 /// program would bring the scene again.
 const AWAY: &str = "# Túto scénu niekto zmazal. Jej posledná podoba je v priečinku old.\n";
 const STAGE: &str = "stage.toml";
+const SHOW: &str = "show.toml";
 const NOW: &str = "now.toml";
 const SOURCES: &str = "sources.toml";
 const POWER: &str = "power.json";
@@ -46,6 +47,8 @@ pub struct Book {
     pub look: Look,
     pub came: Look,
     pub changed: BTreeMap<String, Left>,
+    /// From back to front.
+    pub layers: Vec<Layer>,
     /// By the name of their file, without its end.
     pub scenes: BTreeMap<String, Scene>,
     pub days: Days,
@@ -57,6 +60,14 @@ pub struct Book {
     pub sources: Sources,
     /// What is wrong with the files now.
     pub troubles: Vec<Trouble>,
+}
+
+/// What a show has beside its scenes.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct About {
+    #[serde(rename = "layer")]
+    layers: Vec<Layer>,
 }
 
 /// What people left of a style: another one, or nothing, which is an empty table.
@@ -127,6 +138,7 @@ impl Book {
         Show {
             scenes: self.scenes.clone(),
             look: self.look.clone(),
+            layers: self.layers.clone(),
         }
     }
 
@@ -160,10 +172,46 @@ pub enum SaveError {
 }
 
 /// What was on the wall last. After a restart it is there again.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Kept {
-    pub scene: String,
-    pub day: Day,
+    /// Of the scenes that are in no layer.
+    #[serde(flatten)]
+    pub first: Last,
+    #[serde(default, rename = "layer", skip_serializing_if = "BTreeMap::is_empty")]
+    pub layers: BTreeMap<String, Last>,
+}
+
+/// What was in a layer last.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Last {
+    /// None when somebody took it off the wall.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day: Option<Day>,
+    /// Where the fader of the layer was.
+    pub share: f32,
+}
+
+impl Default for Last {
+    fn default() -> Last {
+        Last {
+            scene: None,
+            day: None,
+            share: 1.0,
+        }
+    }
+}
+
+impl Kept {
+    /// Of the layer with this key.
+    pub fn of(&mut self, layer: &str) -> &mut Last {
+        match layer {
+            "" => &mut self.first,
+            key => self.layers.entry(key.into()).or_default(),
+        }
+    }
 }
 
 pub struct Store {
@@ -250,6 +298,9 @@ impl Store {
         if show.look.styles.keys().any(|name| name.trim().is_empty()) {
             return Err(SaveError::Unfit("štýl písma nemá meno".into()));
         }
+        if let Some(wrong) = Layer::wrong(&show.layers) {
+            return Err(SaveError::Unfit(wrong));
+        }
         let wrong = show.worse(&now, &book.stage);
         if !wrong.is_empty() {
             let wrong = wrong.iter().map(|(key, wrong)| {
@@ -276,6 +327,12 @@ impl Store {
         by: &Change,
     ) -> Result<Vec<(String, String)>, toml::ser::Error> {
         let mut files = Vec::new();
+        if show.layers != book.layers {
+            let about = About {
+                layers: show.layers.clone(),
+            };
+            files.push((SHOW.into(), toml::to_string(&about)?));
+        }
         let mut changed = book.changed.clone();
         for name in by.styles.keys() {
             let style = show.look.styles.get(name);
@@ -348,11 +405,13 @@ impl Store {
         Ok(())
     }
 
-    pub fn kept(&self) -> Option<Kept> {
-        let text = fs::read_to_string(self.dir.join(NOW)).ok()?;
+    pub fn kept(&self) -> Kept {
+        let Ok(text) = fs::read_to_string(self.dir.join(NOW)) else {
+            return Kept::default();
+        };
         let kept = toml::from_str(&text);
         kept.inspect_err(|why| warn!(%why, "what was on the wall last cannot be read"))
-            .ok()
+            .unwrap_or_default()
     }
 
     pub fn keep(&self, kept: &Kept) -> Result<(), SaveError> {
@@ -502,12 +561,29 @@ impl Store {
                 None => drop(book.look.styles.remove(name)),
             }
         }
+        let about = About {
+            layers: last.layers.clone(),
+        };
+        let about = (about != About::default()).then_some(about);
+        let is: About = (self.part(SHOW, about.as_ref(), &mut trouble)).unwrap_or_default();
+        book.layers = match Layer::wrong(&is.layers) {
+            None => is.layers,
+            Some(wrong) => {
+                trouble(SHOW, wrong);
+                last.layers.clone()
+            }
+        };
+        let show = Show {
+            look: book.look.clone(),
+            layers: book.layers.clone(),
+            ..Show::default()
+        };
         for (file, key) in self.files("scenes", &mut trouble) {
             if self.is_away(&file) {
                 continue;
             }
             if let Some(scene) = self.part::<Scene>(&file, last.scenes.get(&key), &mut trouble) {
-                for wrong in scene.check(&book.look, &book.stage) {
+                for wrong in show.check(&scene, &book.stage) {
                     trouble(&file, wrong.to_string());
                 }
                 book.scenes.insert(key, scene);

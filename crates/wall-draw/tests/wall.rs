@@ -117,6 +117,7 @@ fn scene(elements: &[Element]) -> Scene {
         name: "A".into(),
         fade: 1.0,
         order: 0,
+        layer: String::new(),
         elements: elements.to_vec(),
     }
 }

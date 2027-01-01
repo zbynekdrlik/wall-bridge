@@ -18,6 +18,7 @@ impl Layout {
             name: "Testovací obraz".into(),
             fade: 0.0,
             order: 0,
+            layer: String::new(),
             elements: elements.collect(),
         };
         let style = Style {
