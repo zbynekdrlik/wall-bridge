@@ -7,6 +7,7 @@ use crate::pulse::Pulse;
 use gpu_card::{Drawn, Picture, Still};
 use ndi_stream::{Frame, Stream};
 use std::sync::mpsc::Receiver;
+use std::thread;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 use tracing::info;
@@ -15,8 +16,15 @@ use wall_api::Output;
 /// The numbers are told so often.
 const ROUND: Duration = Duration::from_secs(10);
 
+/// How long a picture that is drawn so long after its moment still waits before it is handed over.
+fn wait(_drawn: Duration) -> Duration {
+    Duration::ZERO
+}
+
 /// A picture on its way.
 pub struct Going {
+    /// The moment that it shows.
+    pub due: Instant,
     pub began: Instant,
     /// The card had the work after so long.
     pub wrote: Duration,
@@ -39,6 +47,7 @@ pub fn run(
         let picture = going.drawn.wait()?;
         counter.drawn(going.wrote, going.began.elapsed(), going.missed);
         if let Some(stream) = stream {
+            thread::sleep(wait(going.due.elapsed()));
             let [width, height] = SIZE;
             stream.send(Frame {
                 width,
@@ -76,5 +85,21 @@ fn copy(picture: &Picture) -> Still {
         width: SIZE[0],
         height: SIZE[1],
         rgba: rows.flat_map(|line| &line[..row]).copied().collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// cam3 shows a picture by when it was handed over. 18 of 11,106 fell into the refresh of another one
+    /// while they came as soon as they were drawn (1.1.2027, #69).
+    #[test]
+    fn pictures_are_handed_over_evenly_however_long_they_take_to_draw() {
+        let ms = Duration::from_millis;
+        for drawn in [1, 3, 7] {
+            assert_eq!(ms(drawn) + wait(ms(drawn)), ms(8), "{drawn} ms");
+        }
+        assert_eq!(wait(ms(12)), Duration::ZERO, "a late one goes at once");
     }
 }

@@ -211,6 +211,7 @@ fn draw(
         }
         let drawn = ring.send(encoder, room).context("the card")?;
         let going = Going {
+            due: start + due,
             began,
             wrote: began.elapsed(),
             missed: beat.missed(),
