@@ -46,6 +46,8 @@ fn main() -> ExitCode {
 struct Done {
     /// From the beginning of a picture until all of its points were back from the card.
     drawn: Report,
+    /// The part of it after the card was given the work.
+    card: Report,
     /// How long it then took to send it.
     sent: Report,
 }
@@ -53,6 +55,7 @@ struct Done {
 /// A picture on its way.
 struct Going {
     began: Instant,
+    given: Instant,
     missed: u64,
     drawn: Drawn,
 }
@@ -79,12 +82,15 @@ fn run(args: &Args) -> Result<(), String> {
     })?;
     println!("drawn and back: {}", done.drawn);
     println!("sent: {}", done.sent);
+    println!("the film's part: {}", scene.films.report());
     #[cfg(windows)]
     println!(
         "looks at Spout: {}, new pictures {}",
         scene.looks.report(),
         scene.fresh
     );
+    println!("until the card has the work: {}", scene.whole.report());
+    println!("the card, and the way back: {}", done.card);
     if let Some(film) = &scene.film {
         println!("pictures of the film that came late: {}", film.missed());
     }
@@ -141,6 +147,7 @@ fn draw(
             continue;
         };
         scene.draw(&ring.view, due)?;
+        scene.whole.drawn(began.elapsed(), 0);
         let encoder = scene
             .card
             .device
@@ -148,6 +155,7 @@ fn draw(
         let drawn = ring.send(encoder, room).map_err(|e| e.to_string())?;
         let going = Going {
             began,
+            given: Instant::now(),
             missed: std::mem::take(&mut missed),
             drawn,
         };
@@ -165,11 +173,13 @@ fn receive(
 ) -> Result<Done, String> {
     let (mut drawn, mut sent) = (Counter::default(), Counter::default());
     let (mut drawn_all, mut sent_all) = (Counter::default(), Counter::default());
+    let mut card = Counter::default();
     let mut line = Instant::now();
     let mut last = None;
     for going in take {
         let picture = going.drawn.wait().map_err(|e| e.to_string())?;
         drawn.drawn(going.began.elapsed(), going.missed);
+        card.drawn(going.given.elapsed(), 0);
         let began = Instant::now();
         if let Some(sender) = sender {
             sender.send(&picture, CANVAS, RATE);
@@ -201,6 +211,7 @@ fn receive(
     sent_all.add(sent);
     Ok(Done {
         drawn: drawn_all.report(),
+        card: card.report(),
         sent: sent_all.report(),
     })
 }
@@ -221,6 +232,10 @@ struct Scene {
     composer: Composer,
     film: Option<Film>,
     text: Option<Picture>,
+    /// How long it took to have the film's picture on its way to the card.
+    films: Counter,
+    /// How long all of it took until the card had the work.
+    whole: Counter,
     #[cfg(windows)]
     live: Option<spout_in::Live>,
     /// How long it took to ask the sender, and to copy its picture when it was a new one.
@@ -254,6 +269,8 @@ impl Scene {
             composer: Composer::new(&card.device, CANVAS, OUT).map_err(|e| e.to_string())?,
             film: film.transpose()?,
             text: text.transpose()?,
+            films: Counter::default(),
+            whole: Counter::default(),
             #[cfg(windows)]
             live: live.transpose()?,
             #[cfg(windows)]
@@ -279,10 +296,13 @@ impl Scene {
                 ..Default::default()
             });
         };
-        if let Some(film) = &mut self.film
-            && let Some(picture) = film.at(at.as_secs_f64())?
-        {
-            lay(picture, place(0, CANVAS[0]));
+        if let Some(film) = &mut self.film {
+            let began = Instant::now();
+            let picture = film.at(at.as_secs_f64())?;
+            self.films.drawn(began.elapsed(), 0);
+            if let Some(picture) = picture {
+                lay(picture, place(0, CANVAS[0]));
+            }
         }
         #[cfg(windows)]
         if let Some(live) = &mut self.live {

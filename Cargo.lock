@@ -3781,6 +3781,7 @@ dependencies = [
 name = "wall-proof"
 version = "1.0.7"
 dependencies = [
+ "bytemuck",
  "film-source",
  "gpu-card",
  "layers",

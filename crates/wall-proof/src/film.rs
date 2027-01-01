@@ -39,7 +39,6 @@ impl Film {
         let Some((texture, facts, picture)) = &self.shown else {
             return Ok(None);
         };
-        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
         let [width, _] = facts.stored();
         let across = match facts.kind {
             Kind::Plain => width,
@@ -51,7 +50,7 @@ impl Film {
             rows_per_image: None,
         };
         let to = texture.as_image_copy();
-        (self.card.queue).write_texture(to, &bytes, layout, texture.size());
+        (self.card.queue).write_texture(to, bytemuck::cast_slice(words), layout, texture.size());
         Ok(Some(picture.clone()))
     }
 
