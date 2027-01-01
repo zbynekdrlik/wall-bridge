@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
-use wall_core::{Colour, Day, Layout, Scene, Source, Style};
+use wall_core::{Change, Colour, Day, Layout, Scene, Source, Style, Swap};
 use wall_server::sources::Sources;
 use wall_server::store::{Book, Kept, SaveError, Store, Trouble};
 
@@ -39,6 +39,17 @@ fn title(dir: &Path) -> Option<String> {
 
 fn choose(store: &Store, element: &str, value: &str, was: Option<&str>) -> Result<(), SaveError> {
     store.choose(day("2027-01-03"), "uvitanie", element, value, was)
+}
+
+fn swap<T>(to: Option<T>, was: Option<T>) -> [(String, Swap<T>); 1] {
+    [("nadpis".into(), Swap { to, was })]
+}
+
+fn restyle(store: &Store, to: Option<&Style>, was: Option<&Style>) -> Result<(), SaveError> {
+    store.change(&Change {
+        styles: swap(to.cloned(), was.cloned()).into(),
+        ..Change::default()
+    })
 }
 
 fn old(dir: &Path, begin: &str) -> Vec<String> {
@@ -173,13 +184,13 @@ fn a_style_is_changed_and_the_rest_of_the_look_stays() {
         colour: Colour([255, 255, 0]),
         ..was.clone()
     };
-    store.style("nadpis", yellow.clone(), &was).unwrap();
-    let again = store.style("nadpis", was.clone(), &was).unwrap_err();
-    assert!(matches!(again, SaveError::Changed(_)), "{again:?}");
-    assert!(matches!(
-        store.style("iný", was.clone(), &was),
-        Err(SaveError::Nothing(..))
-    ));
+    restyle(&store, Some(&yellow), Some(&was)).unwrap();
+    let small = Style {
+        size: 9.0,
+        ..was.clone()
+    };
+    let late = restyle(&store, Some(&small), Some(&was)).unwrap_err();
+    assert!(matches!(late, SaveError::Behind(_)), "{late:?}");
     let look = Store::open(dir.path()).unwrap().now().look.clone();
     assert_eq!((look.seam, &look.styles["nadpis"]), (10.0, &yellow));
 }
@@ -195,7 +206,7 @@ fn a_new_version_brings_its_look_and_what_people_changed_stays() {
         size: 99.0,
         ..was.clone()
     };
-    store.style("nadpis", large.clone(), &was).unwrap();
+    restyle(&store, Some(&large), Some(&was)).unwrap();
     assert_eq!(fs::read_to_string(&look).unwrap(), LOOK);
     let newer =
         LOOK.replace("seam = 10", "seam = 20") + "[style.vers]\nfont = \"b.ttf\"\nsize = 50\n";
@@ -213,7 +224,7 @@ fn a_new_version_brings_its_look_and_what_people_changed_stays() {
     fs::write(&styles, good).unwrap();
     store.look_again();
     // Who changes it back has the style of the version again, also the one of the next.
-    store.style("nadpis", was, &large).unwrap();
+    restyle(&store, Some(&was), Some(&large)).unwrap();
     fs::write(&look, LOOK.replace("size = 90", "size = 70")).unwrap();
     store.look_again();
     assert_eq!(store.now().look.styles["nadpis"].size, 70.0);
@@ -338,7 +349,7 @@ fn a_file_that_is_broken_at_the_start_comes_from_the_old_ones() {
         size: 99.0,
         ..was.clone()
     };
-    store.style("nadpis", large, &was).unwrap();
+    restyle(&store, Some(&large), Some(&was)).unwrap();
     drop(store);
     fs::write(dir.path().join("days/2027-01-03.toml"), "[uvit").unwrap();
     // What the page changes is in this file since 1.1.2027, and not in `look.toml` any more.
@@ -389,7 +400,7 @@ fn who_saves_the_same_again_is_not_refused() {
         ..was.clone()
     };
     for _ in 0..2 {
-        store.style("nadpis", large.clone(), &was).unwrap();
+        restyle(&store, Some(&large), Some(&was)).unwrap();
     }
     assert_eq!(store.now().look.styles["nadpis"], large);
 }
@@ -549,4 +560,184 @@ fn a_scene_is_looked_through_with_the_stage_that_is_there() {
     let troubles = &store.now().troubles;
     assert_eq!(troubles.len(), 1, "{troubles:?}");
     assert!(troubles[0].file == "scenes/logo.toml" && troubles[0].what.contains("vľavo"));
+}
+
+/// What makes `to` out of the scenes that are there.
+fn rescene(store: &Store, key: &str, to: Option<Scene>) -> Change {
+    let was = store.now().scenes.get(key).cloned();
+    Change {
+        scenes: [(key.into(), Swap { to, was })].into(),
+        ..Change::default()
+    }
+}
+
+fn read(dir: &Path, file: &str) -> String {
+    fs::read_to_string(dir.join(file)).unwrap()
+}
+
+#[test]
+fn scenes_are_made_changed_and_taken_away() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    let was = store.now().scenes["uvitanie"].clone();
+    let mut now = was.clone();
+    now.name = "Vitajte".into();
+    now.elements.remove(2);
+    let change = rescene(&store, "uvitanie", Some(now.clone()));
+    store.change(&change).unwrap();
+    store.change(&change).unwrap();
+    let made = rescene(&store, "svadba-2", Some(was.clone()));
+    store.change(&made).unwrap();
+    let book = Store::open(dir.path()).unwrap().now();
+    let keys: Vec<_> = book.scenes.keys().collect();
+    assert_eq!(keys, ["svadba-2", "uvitanie"]);
+    assert_eq!(
+        (&book.scenes["uvitanie"], &book.scenes["svadba-2"]),
+        (&now, &was)
+    );
+    // The one before is kept, as people wrote it.
+    let [kept] = &old(dir.path(), "scenes-uvitanie.")[..] else {
+        panic!("one old version");
+    };
+    assert_eq!(read(dir.path(), &format!("old/{kept}")), UVITANIE);
+    // Who saw the first one does not take away the second.
+    let mut late = change.clone();
+    late.scenes.get_mut("uvitanie").unwrap().to = None;
+    let why = store.change(&late).unwrap_err();
+    assert!(matches!(&why, SaveError::Behind(key) if key == "uvitanie"));
+
+    store.change(&rescene(&store, "uvitanie", None)).unwrap();
+    for store in [store, Store::open(dir.path()).unwrap()] {
+        let book = store.now();
+        assert_eq!(book.scenes.keys().collect::<Vec<_>>(), ["svadba-2"]);
+        assert_eq!(book.troubles, []);
+    }
+    // Its file is still there, or the next version of the program would bring it again.
+    assert!(read(dir.path(), "scenes/uvitanie.toml").starts_with('#'));
+    assert_eq!(old(dir.path(), "scenes-uvitanie.").len(), 2);
+    let store = Store::open(dir.path()).unwrap();
+    store
+        .change(&rescene(&store, "uvitanie", Some(now)))
+        .unwrap();
+    assert_eq!(store.now().scenes.len(), 2);
+}
+
+#[test]
+fn a_style_that_came_with_the_program_can_be_taken_away() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    let was = store.now().look.styles["nadpis"].clone();
+    let why = restyle(&store, None, Some(&was)).unwrap_err();
+    // Two elements are written with it.
+    let SaveError::Unfit(why) = why else {
+        panic!("{why:?}");
+    };
+    assert!(why.contains("Uvítanie") && why.contains("nadpis"), "{why}");
+    let mut scene = store.now().scenes["uvitanie"].clone();
+    for element in &mut scene.elements[1..] {
+        element.style = Some("iný".into());
+    }
+    let mut change = rescene(&store, "uvitanie", Some(scene));
+    change.styles = swap(None, Some(was.clone())).into();
+    let why = store.change(&change).unwrap_err();
+    assert!(matches!(why, SaveError::Unfit(_)), "{why:?}");
+    let new = Swap {
+        to: Some(was.clone()),
+        was: None,
+    };
+    change.styles.insert("iný".into(), new);
+    store.change(&change).unwrap();
+    for store in [store, Store::open(dir.path()).unwrap()] {
+        let book = store.now();
+        assert_eq!(book.look.styles.keys().collect::<Vec<_>>(), ["iný"]);
+        assert_eq!(book.troubles, []);
+    }
+    // And it can come back.
+    let store = Store::open(dir.path()).unwrap();
+    restyle(&store, Some(&was), None).unwrap();
+    assert_eq!(store.now().look.styles.len(), 2);
+    assert!(!read(dir.path(), "styles.toml").contains("nadpis"));
+}
+
+#[test]
+fn what_cannot_be_drawn_is_not_saved() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    let before = store.now();
+    let good = before.scenes["uvitanie"].clone();
+    let unfit = |change: &Change| match store.change(change).unwrap_err() {
+        SaveError::Unfit(why) => why,
+        why => panic!("{why:?}"),
+    };
+    let why = unfit(&rescene(&store, "../look", Some(good.clone())));
+    assert!(why.contains("../look"), "{why}");
+    let mut twice = good.clone();
+    twice.elements[1].name = "film".into();
+    let why = unfit(&rescene(&store, "uvitanie", Some(twice)));
+    assert_eq!(why, "scéna „Uvítanie“: dva prvky sa volajú „film“");
+    let nameless = Swap {
+        to: before.look.styles.get("nadpis").cloned(),
+        was: None,
+    };
+    let why = unfit(&Change {
+        styles: [(" ".into(), nameless)].into(),
+        ..Change::default()
+    });
+    assert!(why.contains("meno"), "{why}");
+    assert_eq!(store.now(), before);
+    assert_eq!(old(dir.path(), ""), [""; 0]);
+}
+
+#[test]
+fn what_people_chose_stays_with_an_element_that_is_called_otherwise() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    choose(&store, "nadpis", "MIER", None).unwrap();
+    let mut scene = store.now().scenes["uvitanie"].clone();
+    scene.elements[1].name = "titulok".into();
+    let mut change = rescene(&store, "uvitanie", Some(scene));
+    change.renamed = [(
+        "uvitanie".into(),
+        [("titulok".into(), "nadpis".into())].into(),
+    )]
+    .into();
+    store.change(&change).unwrap();
+    let days = Store::open(dir.path()).unwrap().now().days.clone();
+    let chosen = |element| days.chosen(day("2027-01-03"), "uvitanie", element);
+    assert_eq!(chosen("titulok").map(|one| one.value), Some("MIER"));
+    assert_eq!(chosen("nadpis"), None);
+}
+
+#[test]
+fn a_change_that_cannot_be_written_whole_leaves_nothing_behind() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    let before = store.now();
+    let was = before.look.styles["nadpis"].clone();
+    let large = Style {
+        size: 99.0,
+        ..was.clone()
+    };
+    let mut scene = before.scenes["uvitanie"].clone();
+    scene.fade = 3.0;
+    let mut change = rescene(&store, "uvitanie", Some(scene.clone()));
+    let new = Swap {
+        to: Some(scene),
+        was: None,
+    };
+    change.scenes.insert("zzz".into(), new);
+    change.styles = swap(Some(large), Some(was)).into();
+    // The last of the files cannot be made.
+    fs::create_dir(dir.path().join("scenes/zzz.new")).unwrap();
+    let why = store.change(&change).unwrap_err();
+    assert!(
+        matches!(&why, SaveError::File(file, _) if file == "scenes/zzz.toml"),
+        "{why:?}"
+    );
+    assert_eq!(store.now(), before);
+    assert_eq!(read(dir.path(), "scenes/uvitanie.toml"), UVITANIE);
+    assert!(!dir.path().join("styles.toml").exists());
+    fs::remove_dir(dir.path().join("scenes/zzz.new")).unwrap();
+    store.change(&change).unwrap();
+    assert_eq!(store.now().scenes.len(), 2);
 }

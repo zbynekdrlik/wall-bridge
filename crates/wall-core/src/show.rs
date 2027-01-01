@@ -1,0 +1,274 @@
+//! What people make: scenes and styles of letters, which are changed together.
+
+use crate::{Colour, Days, Layout, Look, Scene, Source, Style, Words, Wrong};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// The scenes by their keys, and the look of all of them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Show {
+    pub scenes: BTreeMap<String, Scene>,
+    pub look: Look,
+}
+
+/// Another scene or style in the place of what was there. Without `to` it is taken away, and without `was`
+/// it is a new one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Swap<T> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<T>,
+    /// What was seen there before: so nobody takes away what somebody else has just made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub was: Option<T>,
+}
+
+/// Changes of a show, which are done together.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct Change {
+    /// By their keys.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub scenes: BTreeMap<String, Swap<Scene>>,
+    /// By their names.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub styles: BTreeMap<String, Swap<Style>>,
+    /// By the key of the scene, the new names of elements and the name that each of them had. What people
+    /// chose for one of them stays with it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub renamed: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl Change {
+    pub fn is_empty(&self) -> bool {
+        *self == Change::default()
+    }
+}
+
+fn changes<T: Clone + PartialEq>(
+    now: &BTreeMap<String, T>,
+    was: &BTreeMap<String, T>,
+) -> BTreeMap<String, Swap<T>> {
+    let names = was.keys().chain(now.keys());
+    let swaps = names.filter_map(|name| {
+        let [to, was] = [now, was].map(|all| all.get(name).cloned());
+        (to != was).then(|| (name.clone(), Swap { to, was }))
+    });
+    swaps.collect()
+}
+
+fn change<T: Clone + PartialEq>(
+    all: &mut BTreeMap<String, T>,
+    swaps: &BTreeMap<String, Swap<T>>,
+) -> Result<(), String> {
+    for (name, Swap { to, was }) in swaps {
+        let now = all.get(name);
+        // It may be so already.
+        if now != was.as_ref() && now != to.as_ref() {
+            return Err(name.clone());
+        }
+        match to {
+            Some(to) => drop(all.insert(name.clone(), to.clone())),
+            None => drop(all.remove(name)),
+        }
+    }
+    Ok(())
+}
+
+impl Show {
+    /// What makes this one out of what was there.
+    pub fn since(&self, was: &Show) -> Change {
+        Change {
+            scenes: changes(&self.scenes, &was.scenes),
+            styles: changes(&self.look.styles, &was.look.styles),
+            renamed: BTreeMap::new(),
+        }
+    }
+
+    /// With these changes. Without any of them when something is not as it was seen: then it is the key or
+    /// the name of that.
+    pub fn with(&self, by: &Change) -> Result<Show, String> {
+        let mut show = self.clone();
+        change(&mut show.scenes, &by.scenes)?;
+        change(&mut show.look.styles, &by.styles)?;
+        Ok(show)
+    }
+
+    /// What is wrong in its scenes and was not wrong before, each with the key of the scene.
+    pub fn worse(&self, was: &Show, layout: &Layout) -> Vec<(&str, Wrong)> {
+        let of = |(key, scene): (&'_ String, &Scene)| {
+            let before = was.scenes.get(key);
+            let before = before.map_or_else(Vec::new, |before| before.check(&was.look, layout));
+            let mut now = scene.check(&self.look, layout);
+            now.retain(|wrong| !before.contains(wrong));
+            now
+        };
+        let scenes = self.scenes.iter();
+        let wrong = scenes.flat_map(|(key, scene)| {
+            let all = of((key, scene)).into_iter();
+            all.map(|wrong| (key.as_str(), wrong))
+        });
+        wrong.collect()
+    }
+}
+
+/// The longest key.
+const LONG: usize = 60;
+/// Windows has no files of these names, whatever they end with.
+const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
+
+/// Whether a scene that is made here can have this key: it is the name of its file, and a part of addresses.
+pub fn is_key(key: &str) -> bool {
+    let is_numbered = |name: &str| {
+        let number = key.strip_prefix(name);
+        number.is_some_and(|number| number.len() == 1 && number != "0")
+    };
+    let fits =
+        |letter: u8| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == b'-';
+    (1..=LONG).contains(&key.len())
+        && key.bytes().all(fits)
+        && !key.starts_with('-')
+        && !DEVICES.contains(&key)
+        && !["com", "lpt"].into_iter().any(is_numbered)
+}
+
+/// A letter without what is above or below it.
+fn plain(letter: char) -> Option<char> {
+    Some(match letter {
+        'a'..='z' | '0'..='9' => letter,
+        'á' | 'ä' | 'à' | 'â' => 'a',
+        'č' | 'ć' | 'ç' => 'c',
+        'ď' => 'd',
+        'é' | 'ě' | 'ë' | 'è' => 'e',
+        'í' | 'î' | 'ï' => 'i',
+        'ĺ' | 'ľ' | 'ł' => 'l',
+        'ň' | 'ń' => 'n',
+        'ó' | 'ô' | 'ö' | 'ő' => 'o',
+        'ŕ' | 'ř' => 'r',
+        'š' | 'ś' | 'ß' => 's',
+        'ť' => 't',
+        'ú' | 'ů' | 'ü' | 'ű' => 'u',
+        'ý' => 'y',
+        'ž' | 'ź' | 'ż' => 'z',
+        _ => return None,
+    })
+}
+
+/// A key for a new scene of this name, which no other one has.
+pub fn key_for(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let lower = name.to_lowercase();
+    let letters: String = lower.chars().map(|one| plain(one).unwrap_or(' ')).collect();
+    let mut key = letters.split_whitespace().collect::<Vec<_>>().join("-");
+    // Room for a number behind it.
+    key.truncate(LONG - 8);
+    let key = key.trim_end_matches('-');
+    let key = if is_key(key) {
+        key.to_owned()
+    } else {
+        format!("scena {key}").trim().replace(' ', "-")
+    };
+    let numbered = (2..).map(|number| format!("{key}-{number}"));
+    let mut keys = std::iter::once(key.clone()).chain(numbered);
+    keys.find(|key| !is_taken(key)).expect("numbers do not end")
+}
+
+impl Words {
+    /// What stands for it in a picture while nobody says anything.
+    pub fn sample(self) -> &'static str {
+        match self {
+            Words::Title => "Názov piesne",
+            Words::Line => "The line that is sung now",
+            Words::NextLine => "The line that comes after it",
+            Words::LineSk => "Riadok, ktorý sa práve spieva",
+            Words::NextLineSk => "Riadok, ktorý príde po ňom",
+            Words::Verse => {
+                "Lebo tak miloval Boh svet, že dal svojho jednorodeného Syna, aby nezahynul niktorý, \
+                 kto verí v neho, ale mal večný život."
+            }
+            Words::VersePlace => "Ján 3:16",
+            Words::VerseEn => {
+                "For God so loved the world, that he gave his only begotten Son, that whosoever \
+                 believeth in him should not perish, but have everlasting life."
+            }
+            Words::VersePlaceEn => "John 3:16",
+            Words::Countdown => "05:00",
+        }
+    }
+
+    /// Those that are on the wall at the same time as this one.
+    fn is_with(self, other: Words) -> bool {
+        let of = |words: Words| match words {
+            Words::Countdown => 0,
+            Words::Verse | Words::VersePlace | Words::VerseEn | Words::VersePlaceEn => 1,
+            _ => 2,
+        };
+        of(self) == of(other)
+    }
+}
+
+/// Stands for the picture of another program.
+const FIELD: Colour = Colour([52, 58, 92]);
+
+impl Scene {
+    /// How it is while somebody changes this element: what other programs give has something in its place,
+    /// but only what is there together with that element. The rest is left out, because nobody knows when
+    /// it will be there.
+    pub fn sample(&self, chosen: Option<&str>) -> Scene {
+        let chosen = self.elements.iter().find(|one| Some(&*one.name) == chosen);
+        let words = chosen.and_then(|one| match one.source {
+            Source::Words(words) => Some(words),
+            _ => None,
+        });
+        let is_verse = words.is_some_and(|words| words.is_with(Words::Verse));
+        let elements = self.elements.iter().filter_map(|one| {
+            let source = match &one.source {
+                Source::Words(other) if words.is_some_and(|words| words.is_with(*other)) => {
+                    Source::Text(other.sample().into())
+                }
+                Source::Words(_) => return None,
+                Source::Live(_) if chosen.is_some_and(|chosen| chosen.name == one.name) => {
+                    Source::Colour(FIELD)
+                }
+                Source::Live(_) => return None,
+                _ if one.gives_way && is_verse => return None,
+                source => source.clone(),
+            };
+            Some(crate::Element {
+                source,
+                ..one.clone()
+            })
+        });
+        Scene {
+            elements: elements.collect(),
+            ..self.clone()
+        }
+    }
+}
+
+impl Days {
+    /// Elements of this scene have other names: what was chosen for them goes with them. Gives the days
+    /// that are different now.
+    pub fn rename(&mut self, scene: &str, names: &BTreeMap<String, String>) -> Vec<crate::Day> {
+        let mut days = Vec::new();
+        for (day, prepared) in &mut self.0 {
+            let Some(chosen) = prepared.0.get_mut(scene) else {
+                continue;
+            };
+            let was = chosen.clone();
+            // Two of them may have changed their names with each other.
+            for name in names.keys().chain(names.values()) {
+                chosen.remove(name);
+            }
+            let moved = names
+                .iter()
+                .filter_map(|(new, old)| Some((new, was.get(old)?)));
+            chosen.extend(moved.map(|(new, value)| (new.clone(), value.clone())));
+            if *chosen != was {
+                days.push(*day);
+            }
+        }
+        days
+    }
+}

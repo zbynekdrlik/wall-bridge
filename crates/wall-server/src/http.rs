@@ -28,7 +28,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 use tracing::info;
-use wall_api::{Code, Command, Preset, Wall};
+use wall_api::{Code, Command, Draft, Preset, Wall};
 use wall_core::Day;
 use wstack_state::{Body, Door, Failed, Link, Outcome, Place, Refused, Who};
 
@@ -104,6 +104,12 @@ async fn scene(Shared(own): Shared<Own>, Place(which): Place<Which>) -> Answer {
     let book = own.store.now();
     let view = own.views.scene(&book, &which.scene, which.day).await;
     Ok(shown(view?))
+}
+
+/// How a scene is while somebody changes it.
+async fn draft(Shared(own): Shared<Own>, Body(draft): Body<Draft>) -> Answer {
+    let view = own.views.draft(&own.store.now(), draft).await?;
+    Ok(picture(view.packed, "no-store"))
 }
 
 /// A film or a still alone on the wall, for who chooses one.
@@ -275,6 +281,12 @@ pub fn router(
             "/still/{day}/{scene}",
             get_with(scene, |op| {
                 op.summary("How a scene will be, as it is prepared for this day")
+            }),
+        )
+        .api_route(
+            "/draft",
+            post_with(draft, |op| {
+                op.summary("A picture of a scene that may not be saved. Nothing is changed by it")
             }),
         )
         .api_route(

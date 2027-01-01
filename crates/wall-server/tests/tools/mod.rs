@@ -75,11 +75,14 @@ fn an_ai_sees_what_there_is_to_choose() {
     let mut names: Vec<_> = tools.map(|one| one["name"].as_str().unwrap()).collect();
     names.sort();
     let all = [
+        "change_scene",
         "change_style",
         "choose",
         "draw_scene",
         "draw_wall",
         "films",
+        "forms",
+        "scene",
         "scenes",
         "show_films",
         "stage",
@@ -215,5 +218,56 @@ fn what_an_ai_cannot_have_is_said() {
         matches!(refused, Err(ureq::Error::StatusCode(403))),
         "{refused:?}"
     );
+    server.end();
+}
+
+#[test]
+fn an_ai_makes_a_scene_when_it_is_asked_to() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let forms = told_json(&server, "forms", json!({}));
+    let of_element = &forms["scene"]["$defs"]["Element"]["properties"];
+    assert!(of_element["gives_way"].is_object(), "{forms}");
+    assert!(forms["style"]["properties"]["size"].is_object());
+
+    let scene = |key: &str| tool(&server, "scene", json!({"scene": key}));
+    let was = told_json(&server, "scene", json!({"scene": "modra"}));
+    assert_eq!(was["name"], "Modrá");
+    assert_eq!(scene("krst").unwrap_err(), "there is no scene \"krst\"");
+    let style = json!({"font": "Anton-Regular.ttf", "size": 200});
+    let krst = json!({
+        "name": "Krst",
+        "element": [
+            {"name": "farba", "colour": "#00ff00", "place": [0, 0, 2580, 360]},
+            {"name": "text", "text": "KRST", "style": "krst", "place": [860, 0, 860, 360]},
+        ],
+    });
+    let with = |more: Value| {
+        let mut with = json!({"day": "2027-01-03", "scene": "krst"});
+        with.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        with
+    };
+    let draw = with(json!({"to": krst, "styles": {"krst": style}}));
+    let view = tool(&server, "draw_scene", draw).unwrap();
+    let picture = drawn(&view[0]);
+    assert!(picture.is(100, 90, GREEN) && picture.letters() > 1000);
+
+    // The scene needs the style, so that comes first.
+    let make = json!({"scene": "krst", "to": krst});
+    let why = tool(&server, "change_scene", make.clone()).unwrap_err();
+    assert!(why.contains("„krst“"), "{why}");
+    let style = json!({"style": "krst", "to": style});
+    tool(&server, "change_style", style).unwrap();
+    tool(&server, "change_scene", make).unwrap();
+    let saved = told_json(&server, "scene", json!({"scene": "krst"}));
+    assert_eq!(saved["element"][1]["text"], "KRST");
+    let bad = json!({"scene": "krst", "to": {"meno": "x"}, "was": saved});
+    let why = tool(&server, "change_scene", bad).unwrap_err();
+    assert!(why.starts_with("this is no scene"), "{why}");
+    let away = json!({"scene": "krst", "was": saved});
+    tool(&server, "change_scene", away).unwrap();
+    assert!(scene("krst").is_err());
     server.end();
 }

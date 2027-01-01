@@ -592,8 +592,8 @@ fn what_cannot_be_done_says_why() {
     let was = server.state()["look"]["style"]["nadpis"].clone();
     let mut to = was.clone();
     to["size"] = json!(1e39);
-    let endless = json!({"style": "nadpis", "to": to, "was": was});
-    let (status, why, _) = code(server.ask("style", endless));
+    let endless = json!({"styles": {"nadpis": {"to": to, "was": was}}});
+    let (status, why, _) = code(server.ask("change", endless));
     assert_eq!((status, &*why), (400, "bad_request"));
     let still = ureq::get(server.url("/still/2027-01-03/nic")).call();
     assert!(
@@ -616,7 +616,10 @@ fn a_style_is_changed_for_every_scene_and_waits_for_the_wall() {
     let was = server.state()["look"]["style"]["nadpis"].clone();
     let mut to = was.clone();
     to["size"] = json!(60.0);
-    server.done("style", json!({"style": "nadpis", "to": to, "was": was}));
+    server.done(
+        "change",
+        json!({"styles": {"nadpis": {"to": to, "was": was}}}),
+    );
     let state = server.state();
     assert_eq!(state["look"]["style"]["nadpis"]["size"], 60.0);
     assert_eq!(state["on"]["isBehind"], true);
@@ -626,6 +629,53 @@ fn a_style_is_changed_for_every_scene_and_waits_for_the_wall() {
     server.done("again", json!({}));
     server.until(|state| state["on"]["isBehind"] == false);
     server.wall_with(RED, |wall| (1..large / 4).contains(&wall.letters()));
+    server.end();
+}
+
+#[test]
+fn a_scene_is_drawn_before_it_is_saved_and_started_after_that() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let look = server.state()["look"].clone();
+    let mut scene = json!({
+        "name": "Krst",
+        "element": [{"name": "farba", "colour": "#00ff00", "place": [0, 0, 860, 360]}],
+    });
+    let draw = |scene: &Value, look: &Value| {
+        let draft = json!({"scene": scene, "look": look});
+        let mut drawn = ureq::post(server.url("/draft")).send_json(draft).unwrap();
+        assert_eq!(drawn.headers()["cache-control"], "no-store");
+        Picture::open(drawn.body_mut().read_to_vec().unwrap())
+    };
+    let before = server.state();
+    let drawn = draw(&scene, &look);
+    assert!(drawn.is(200, 90, GREEN) && drawn.is(600, 90, [0; 3]));
+    scene["element"][0]["place"] = json!([860, 0, 860, 360]);
+    assert!(draw(&scene, &look).is(600, 90, GREEN));
+    assert_eq!(server.state(), before);
+
+    let change = json!({"scenes": {"krst": {"to": scene}}});
+    server.done("change", change.clone());
+    let state = server.state();
+    let krst = state["scenes"].as_array().unwrap();
+    let krst = krst.iter().find(|one| one["key"] == "krst").unwrap();
+    assert_eq!(krst["scene"]["name"], "Krst");
+    server.done("start", json!({"scene": "krst"}));
+    server.wall_with(BLACK, |wall| wall.is(600, 90, GREEN));
+    // It is changed while it is on the wall.
+    let was = krst["scene"].clone();
+    let mut to = was.clone();
+    to["element"][0]["colour"] = json!("#ff0000");
+    server.done(
+        "change",
+        json!({"scenes": {"krst": {"to": to, "was": was}}}),
+    );
+    server.until(|state| state["on"]["isBehind"] == true);
+    server.done("again", json!({}));
+    server.wall_with(BLACK, |wall| wall.is(600, 90, RED));
+    let late = json!({"scenes": {"krst": {"was": was}}});
+    let (status, said) = server.ask("change", late);
+    assert_eq!((status, &said["error"]["code"]), (409, &json!("changed")));
     server.end();
 }
 

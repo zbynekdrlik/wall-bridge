@@ -1,0 +1,376 @@
+//! Scenes and styles that people change together.
+
+use std::collections::BTreeMap;
+use wall_core::{
+    Change, Colour, Days, Element, Layout, Look, Paint, Prepared, Scene, Shadow, Show, Source,
+    Style, Swap, Vignette, Words, Wrong, is_key, key_for,
+};
+
+const LOOK: &str = "[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
+
+fn style(size: f32) -> Style {
+    let look: Look = toml::from_str(LOOK).unwrap();
+    Style {
+        size,
+        ..look.styles["nadpis"].clone()
+    }
+}
+
+fn element(name: &str, source: Source) -> Element {
+    let has_letters = matches!(source, Source::Text(_) | Source::Words(_));
+    let place = [0.0, 0.0, 860.0, 360.0].into();
+    Element {
+        style: has_letters.then(|| "nadpis".into()),
+        ..Element::new(name, source, place)
+    }
+}
+
+fn text(name: &str) -> Element {
+    element(name, Source::Text(name.into()))
+}
+
+fn scene(name: &str, elements: Vec<Element>) -> Scene {
+    Scene {
+        name: name.into(),
+        fade: 1.5,
+        order: 0,
+        elements,
+    }
+}
+
+fn show() -> Show {
+    let scenes = ["kazen", "krst"].map(|key| (key.to_string(), scene(key, vec![text("nazov")])));
+    Show {
+        scenes: scenes.into(),
+        look: toml::from_str(LOOK).unwrap(),
+    }
+}
+
+fn names<const N: usize>(all: [(&str, &str); N]) -> BTreeMap<String, String> {
+    all.map(|(new, old)| (new.into(), old.into())).into()
+}
+
+#[test]
+fn what_is_different_makes_the_other_show_again() {
+    let was = show();
+    assert!(was.since(&was).is_empty());
+    let mut now = was.clone();
+    now.scenes.remove("krst");
+    now.scenes.insert("svadba".into(), scene("Svadba", vec![]));
+    now.scenes.get_mut("kazen").unwrap().fade = 3.0;
+    now.look.styles.insert("malé".into(), style(40.0));
+    let change = now.since(&was);
+    let keys: Vec<_> = change.scenes.keys().collect();
+    assert_eq!(keys, ["kazen", "krst", "svadba"]);
+    assert_eq!(change.scenes["krst"].to, None);
+    assert_eq!(change.scenes["svadba"].was, None);
+    assert_eq!(change.styles.len(), 1);
+    assert_eq!(was.with(&change), Ok(now.clone()));
+    // Who asks for it twice has it.
+    assert_eq!(now.with(&change), Ok(now.clone()));
+    let text = serde_json::to_string(&change).unwrap();
+    assert_eq!(serde_json::from_str::<Change>(&text).unwrap(), change);
+    assert!(!change.is_empty());
+    assert_eq!(
+        serde_json::from_str::<Change>("{}").unwrap(),
+        Change::default()
+    );
+}
+
+#[test]
+fn nobody_takes_away_what_somebody_else_has_made() {
+    let was = show();
+    let mut mine = was.clone();
+    mine.scenes.get_mut("kazen").unwrap().fade = 3.0;
+    let mine = mine.since(&was);
+    let mut theirs = was.clone();
+    theirs.scenes.get_mut("krst").unwrap().fade = 2.0;
+    let both = theirs.with(&mine).unwrap();
+    assert_eq!(
+        (both.scenes["kazen"].fade, both.scenes["krst"].fade),
+        (3.0, 2.0)
+    );
+    theirs.scenes.get_mut("kazen").unwrap().fade = 2.0;
+    assert_eq!(theirs.with(&mine), Err("kazen".into()));
+    theirs.scenes.remove("kazen");
+    assert_eq!(theirs.with(&mine), Err("kazen".into()));
+    let new = Swap {
+        to: Some(style(40.0)),
+        was: None,
+    };
+    let new = Change {
+        styles: [("nadpis".into(), new)].into(),
+        ..Change::default()
+    };
+    assert_eq!(was.with(&new), Err("nadpis".into()));
+}
+
+#[test]
+fn only_what_was_not_wrong_before_is_worse() {
+    let hall = Layout::default();
+    let mut was = show();
+    was.scenes.get_mut("krst").unwrap().elements[0].style = Some("nie je".into());
+    let mut now = was.clone();
+    now.scenes.get_mut("krst").unwrap().name = "Krst".into();
+    assert_eq!(now.worse(&was, &hall), []);
+    now.look.styles.clear();
+    let style = Wrong::Style("nazov".into(), "nadpis".into());
+    assert_eq!(now.worse(&was, &hall), [("kazen", style)]);
+    now = was.clone();
+    now.scenes
+        .insert("nova".into(), scene(" ", vec![text(""), text("")]));
+    assert_eq!(
+        now.worse(&was, &hall),
+        [
+            ("nova", Wrong::NoName),
+            ("nova", Wrong::Nameless),
+            ("nova", Wrong::Nameless)
+        ]
+    );
+}
+
+/// What a number without an end does to the picture nobody has to find out on the wall.
+#[test]
+fn a_number_that_nobody_can_draw_with_is_wrong() {
+    let plain = Paint::default();
+    let shadow = Shadow {
+        right: -4.0,
+        down: 5.0,
+        blur: 6.0,
+        colour: Colour([0; 3]),
+        share: 0.5,
+    };
+    let dark = Vignette {
+        from: 0.4,
+        to: 1.0,
+        share: 0.5,
+    };
+    let is_wrong = |paint: Paint| {
+        let element = Element {
+            paint,
+            ..text("nazov")
+        };
+        let look: Look = toml::from_str(LOOK).unwrap();
+        scene("x", vec![element]).check(&look, &Layout::default()) == [Wrong::Paint("nazov".into())]
+    };
+    let paints = |number: f32| {
+        [
+            Paint {
+                brightness: number,
+                ..plain
+            },
+            Paint {
+                contrast: number,
+                ..plain
+            },
+            Paint {
+                saturation: number,
+                ..plain
+            },
+            Paint {
+                blur: number,
+                ..plain
+            },
+            Paint {
+                soft: [0.0, 0.0, number, 0.0],
+                ..plain
+            },
+            Paint {
+                shadow: Some(Shadow {
+                    blur: number,
+                    ..shadow
+                }),
+                ..plain
+            },
+            Paint {
+                shadow: Some(Shadow {
+                    share: number,
+                    ..shadow
+                }),
+                ..plain
+            },
+            Paint {
+                vignette: Some(Vignette {
+                    from: number,
+                    ..dark
+                }),
+                ..plain
+            },
+            Paint {
+                vignette: Some(Vignette { to: number, ..dark }),
+                ..plain
+            },
+            Paint {
+                vignette: Some(Vignette {
+                    share: number,
+                    ..dark
+                }),
+                ..plain
+            },
+        ]
+    };
+    assert!(paints(2.0).into_iter().all(|paint| !is_wrong(paint)));
+    for bad in [-0.1, f32::NAN, f32::INFINITY, 20_000.0] {
+        assert!(paints(bad).into_iter().all(is_wrong), "{bad}");
+    }
+    for bad in [-20_000.0, f32::NAN, 20_000.0] {
+        for (right, down) in [(bad, 0.0), (0.0, bad)] {
+            let shadow = Some(Shadow {
+                right,
+                down,
+                ..shadow
+            });
+            assert!(is_wrong(Paint { shadow, ..plain }), "{bad}");
+        }
+    }
+    assert!(!is_wrong(Paint {
+        shadow: Some(shadow),
+        ..plain
+    }));
+}
+
+#[test]
+fn a_new_scene_has_a_key_that_is_a_good_name_for_a_file() {
+    let free = |_: &str| false;
+    for (name, key) in [
+        ("Kázeň", "kazen"),
+        (
+            "  Ľúbezný ŠŤASTNÝ deň — 24.12. ",
+            "lubezny-stastny-den-24-12",
+        ),
+        ("YT (fast)", "yt-fast"),
+        ("áäčďéěíĺľňóôöőŕřšťúůüűýž", "aacdeeillnoooorrstuuuuyz"),
+        ("", "scena"),
+        ("你好", "scena"),
+        ("CON", "scena-con"),
+        ("lpt1", "scena-lpt1"),
+        ("lpt10", "lpt10"),
+    ] {
+        assert_eq!(key_for(name, free), key, "{name}");
+    }
+    let long = key_for(&"a b".repeat(100), free);
+    assert!(is_key(&long) && long.len() > 40, "{long}");
+    let taken = ["kazen", "kazen-2"];
+    let key = key_for("Kázeň", |key| taken.contains(&key));
+    assert_eq!(key, "kazen-3");
+    let long = "x".repeat(200);
+    let key = key_for(&long, |key| !key.ends_with("-12"));
+    assert!(is_key(&key), "{key}");
+}
+
+#[test]
+fn what_is_no_name_for_a_file_is_no_key() {
+    for key in ["kazen", "yt-fast", "5min", "com", "com0", "com10", "null"] {
+        assert!(is_key(key), "{key}");
+    }
+    let long = "x".repeat(61);
+    for key in [
+        "", "-a", "Kazen", "kázeň", "a b", "a/b", "..", "a.b", "con", "nul", "aux", "prn", "com1",
+        "lpt9", &long,
+    ] {
+        assert!(!is_key(key), "{key}");
+    }
+    assert!(is_key(&long[..60]));
+}
+
+#[test]
+fn a_picture_while_somebody_changes_it_has_what_is_there_at_the_same_time() {
+    let words = |name: &str, words| element(name, Source::Words(words));
+    let live = |name: &str| element(name, Source::Live(name.into()));
+    let hides = Element {
+        gives_way: true,
+        ..text("nazov")
+    };
+    let all = scene(
+        "x",
+        vec![
+            live("klip"),
+            live("kamera"),
+            hides,
+            text("adresa"),
+            words("verš", Words::Verse),
+            words("miesto", Words::VersePlace),
+            words("pieseň", Words::Title),
+            words("riadok", Words::LineSk),
+            words("čas", Words::Countdown),
+        ],
+    );
+    let seen = |chosen: Option<&str>| {
+        let sample = all.sample(chosen);
+        assert_eq!(sample.name, all.name);
+        let names = sample.elements.iter().map(|one| one.name.clone());
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(seen(None), ["nazov", "adresa"]);
+    assert_eq!(seen(Some("adresa")), ["nazov", "adresa"]);
+    assert_eq!(seen(Some("klip")), ["klip", "nazov", "adresa"]);
+    assert_eq!(seen(Some("miesto")), ["adresa", "verš", "miesto"]);
+    assert_eq!(
+        seen(Some("riadok")),
+        ["nazov", "adresa", "pieseň", "riadok"]
+    );
+    assert_eq!(seen(Some("čas")), ["nazov", "adresa", "čas"]);
+    let sample = all.sample(Some("čas"));
+    assert_eq!(sample.elements[2].source, Source::Text("05:00".into()));
+    assert_eq!(sample.elements[2].style.as_deref(), Some("nadpis"));
+    let field = &all.sample(Some("klip")).elements[0];
+    assert!(matches!(field.source, Source::Colour(_)), "{field:?}");
+    let every = [
+        Words::Title,
+        Words::Line,
+        Words::NextLine,
+        Words::LineSk,
+        Words::NextLineSk,
+        Words::Verse,
+        Words::VersePlace,
+        Words::VerseEn,
+        Words::VersePlaceEn,
+        Words::Countdown,
+    ];
+    let samples: std::collections::BTreeSet<_> = every.iter().map(|one| one.sample()).collect();
+    assert_eq!(samples.len(), every.len());
+    assert!(!samples.contains(""));
+}
+
+#[test]
+fn what_was_chosen_goes_with_the_new_name() {
+    let chosen = |all: [(&str, &str); 3]| Prepared([("kazen".into(), names(all))].into());
+    let [one, other, third] = ["2027-01-03", "2027-01-10", "2027-01-17"].map(|day| day.parse());
+    let (one, other, third) = (one.unwrap(), other.unwrap(), third.unwrap());
+    let krst = Prepared([("krst".into(), names([("nazov", "KRST")]))].into());
+    let mut days: Days = [
+        (one, chosen([("nazov", "A"), ("film", "a.mov"), ("x", "1")])),
+        (other, krst.clone()),
+        (third, chosen([("y", "2"), ("z", "3"), ("x", "1")])),
+    ]
+    .into_iter()
+    .collect();
+    // Two that change their names with each other, and one that had a name that is free now.
+    let new = names([("film", "nazov"), ("nazov", "film"), ("nadpis", "x")]);
+    assert_eq!(days.rename("kazen", &new), [one, third]);
+    let now = chosen([("nazov", "a.mov"), ("film", "A"), ("nadpis", "1")]);
+    assert_eq!(days.0[&one], now);
+    assert_eq!(days.0[&other], krst);
+    let now = chosen([("y", "2"), ("z", "3"), ("nadpis", "1")]);
+    assert_eq!(days.0[&third], now);
+    assert_eq!(days.rename("nie je", &new), []);
+}
+
+/// So a copy of a scene is what people see of it, and not what it was when it was made.
+#[test]
+fn the_choice_of_a_day_can_become_the_usual_one() {
+    let day = "2027-01-03".parse().unwrap();
+    let chosen = Prepared([("kazen".into(), names([("nazov", "MIER"), ("iny", "X")]))].into());
+    let days: Days = [(day, chosen)].into_iter().collect();
+    let prepared = Element {
+        prepared: true,
+        ..text("nazov")
+    };
+    let of = element("tieň", Source::FilmOf("nazov".into()));
+    let kazen = scene("Kázeň", vec![prepared, text("iny"), of.clone()]);
+    let now = days.usual(day, "kazen", &kazen);
+    assert_eq!(now.elements[0].source, Source::Text("MIER".into()));
+    assert!(now.elements[0].prepared);
+    assert_eq!(now.elements[1], kazen.elements[1]);
+    assert_eq!(now.elements[2], of);
+}

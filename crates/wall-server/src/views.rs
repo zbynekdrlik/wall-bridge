@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, timeout};
-use wall_api::Code;
+use wall_api::{Code, Draft};
 use wall_core::{Day, Element, Look, Place, Scene, Source};
 use wstack_state::Failed;
 
@@ -71,6 +71,13 @@ impl Views {
             .ok_or_else(|| Failed::new(Code::NotFound, format!("there is no scene {key:?}")))?;
         let what = format!("{day} {key}");
         self.still(what, book, started.scene, started.look).await
+    }
+
+    /// How a scene is that somebody is still at.
+    pub async fn draft(&self, book: &Book, draft: Draft) -> Result<View, Failed<Code>> {
+        let what = format!("a draft of {}", draft.scene.name);
+        let look = Arc::new(draft.look);
+        self.still(what, book, draft.scene, look).await
     }
 
     /// A film or a still alone over the whole stage.

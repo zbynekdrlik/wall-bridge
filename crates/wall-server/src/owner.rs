@@ -210,9 +210,7 @@ impl Owner {
             } => (self.store)
                 .choose(day, &scene, &element, &value, was.as_deref())
                 .map_err(failed),
-            Command::Style { style, to, was } => {
-                self.store.style(&style, *to, &was).map_err(failed)
-            }
+            Command::Change(by) => self.store.change(&by).map_err(failed),
             Command::Stage { to, was } => self.store.stand(*to, &was).map_err(failed),
         }
     }
@@ -375,7 +373,7 @@ fn fields(state: &State) -> Map<String, Value> {
 
 fn failed(why: SaveError) -> Failed<Code> {
     let code = match why {
-        SaveError::Changed(_) => Code::Changed,
+        SaveError::Changed(_) | SaveError::Behind(_) => Code::Changed,
         SaveError::Nothing(_) => Code::NotFound,
         SaveError::Unfit(_) => Code::Unfit,
         SaveError::File(..) => Code::NotSaved,

@@ -3,7 +3,7 @@
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use wall_core::{Day, Days, Layout, Look, Scene, Style};
+use wall_core::{Change, Day, Days, Layout, Look, Scene};
 use wstack_state::{Api, Never};
 
 /// Of the page and of this interface, when the settings of the computer say nothing else.
@@ -149,15 +149,20 @@ pub enum Command {
         /// What was seen there before: so nobody takes away what somebody else has just written.
         was: Option<String>,
     },
-    /// Changes a style of letters. The wall stays as it is.
-    Style {
-        style: String,
-        to: Box<Style>,
-        was: Box<Style>,
-    },
+    /// Changes scenes and styles of letters, makes new ones and takes some away: all of it or nothing. The
+    /// wall stays as it is.
+    Change(Change),
     /// Changes the stage, also under a scene that is on it. With other outputs the wall is dark for a
     /// moment.
     Stage { to: Box<Layout>, was: Box<Layout> },
+}
+
+/// A scene that may not be saved, with the look that it is to have: for a picture of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct Draft {
+    pub scene: Scene,
+    pub look: Look,
 }
 
 /// A stage that was made in another program.
@@ -183,7 +188,7 @@ pub enum Code {
     Off,
     /// Somebody else has changed it meanwhile.
     Changed,
-    /// The stage cannot be like this. The message says why, in Slovak.
+    /// It cannot be like this. The message says why, in Slovak.
     Unfit,
     /// The file could not be written.
     NotSaved,

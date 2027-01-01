@@ -11,12 +11,14 @@ use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabiliti
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ServerHandler, schemars, tool, tool_handler, tool_router};
+// That of the types of the wall. The tools have a newer one, from `rmcp`.
+use ::schemars::schema_for;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use wall_api::{Code, Command, Wall};
-use wall_core::{Day, Source, Style};
+use wall_core::{Change, Day, Scene, Source, Style, Swap};
 use wstack_state::{Failed, Link, Outcome};
 
 /// Pictures of films in one answer.
@@ -27,8 +29,11 @@ const INSTRUCTIONS: &str = "wall-bridge draws the scenes of an LED wall for the 
     can be chosen for a day in each scene, and what is chosen. `films` names the films and stills, \
     `show_films` shows them. Look at every scene with `draw_scene` before you save anything, with the \
     values and styles you want to have, and show the pictures to who asked for them. Then save with \
-    `choose`, one value after the other. `stage` says how large the wall is and where its panels hang. A style of letters is for all scenes and all days: change one \
-    with `change_style` only when somebody asks for that.";
+    `choose`, one value after the other. Change what is in a scene every time, or make a new one, only \
+    when somebody asks for that: `forms` says how scenes and styles are written, `stage` how large the \
+    wall is and where its panels hang, and `scene` what a scene is made of; draw the scene you have made \
+    with `draw_scene` in `to`, then save it with `change_scene`. A style of letters is for all scenes and \
+    all days: change one with `change_style` only when somebody asks for that.";
 
 #[derive(Clone)]
 pub struct Tools {
@@ -80,9 +85,27 @@ pub struct Draw {
     /// Films and texts that are not saved, by the name of their element, instead of the saved ones.
     #[serde(default)]
     values: BTreeMap<String, String>,
+    /// The whole scene, in the form of `scene`, when it is not saved like this.
+    to: Option<Map<String, Value>>,
     /// Whole styles that are not saved, by their names, instead of the saved ones.
     #[serde(default)]
     styles: Map<String, Value>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct OfScene {
+    /// The key of the scene.
+    scene: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ChangeScene {
+    /// The key of the scene. That of a new one has small letters without accents, digits and `-`.
+    scene: String,
+    /// The whole scene as it is to be, in the form of `scene`. Left out to take it away.
+    to: Option<Map<String, Value>>,
+    /// The whole scene as `scene` said it. Left out for a new one.
+    was: Option<Map<String, Value>>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -103,10 +126,10 @@ pub struct Choose {
 pub struct ChangeStyle {
     /// The name of the style.
     style: String,
-    /// The whole style as it is to be, in the form of `styles`.
-    to: Map<String, Value>,
-    /// The whole style as `styles` said it.
-    was: Map<String, Value>,
+    /// The whole style as it is to be, in the form of `styles`. Left out to take it away.
+    to: Option<Map<String, Value>>,
+    /// The whole style as `styles` said it. Left out for a new one.
+    was: Option<Map<String, Value>>,
 }
 
 #[tool_router]
@@ -152,6 +175,23 @@ impl Tools {
         pretty(&json!(*self.store.now().stage))
     }
 
+    /// How a scene and a style of letters are written, as JSON Schema.
+    #[tool(annotations(read_only_hint = true))]
+    async fn forms(&self) -> Result<String, String> {
+        pretty(&json!({ "scene": schema_for!(Scene), "style": schema_for!(Style) }))
+    }
+
+    /// All that a scene is made of, from back to front, without what was chosen for a day.
+    #[tool(annotations(read_only_hint = true))]
+    async fn scene(
+        &self,
+        Parameters(OfScene { scene }): Parameters<OfScene>,
+    ) -> Result<String, String> {
+        let book = self.store.now();
+        let is = book.scenes.get(&scene);
+        pretty(is.ok_or_else(|| format!("there is no scene {scene:?}"))?)
+    }
+
     /// The films and stills that can be chosen, by the names of their files.
     #[tool(annotations(read_only_hint = true))]
     async fn films(&self, Parameters(Find { words }): Parameters<Find>) -> String {
@@ -190,7 +230,7 @@ impl Tools {
     }
 
     /// How a scene will be on the wall on this day, also with films, texts and styles that are not
-    /// saved. What other programs give live is not in it.
+    /// saved, and a scene that is not saved itself. What other programs give live is not in it.
     #[tool(annotations(read_only_hint = true))]
     async fn draw_scene(
         &self,
@@ -198,10 +238,19 @@ impl Tools {
     ) -> Result<CallToolResult, String> {
         let day = day_of(&draw.day)?;
         let mut book = Book::clone(&self.store.now());
+        if let Some(to) = draw.to {
+            book.scenes.insert(draw.scene.clone(), scene_of(to)?);
+        }
         for (name, style) in draw.styles {
-            let style = style_of(style)?;
-            let is = book.look.styles.get_mut(&name);
-            *is.ok_or_else(|| format!("there is no style {name:?}"))? = style;
+            let is_used = || {
+                let scene = book.scenes.get(&draw.scene);
+                let mut elements = scene.into_iter().flat_map(|scene| &scene.elements);
+                elements.any(|one| one.style.as_ref() == Some(&name))
+            };
+            if !book.look.styles.contains_key(&name) && !is_used() {
+                return Err(format!("there is no style {name:?}"));
+            }
+            book.look.styles.insert(name, style_of(style)?);
         }
         for (element, value) in draw.values {
             let can_be = book.allows(&draw.scene, &element, &value);
@@ -247,19 +296,36 @@ impl Tools {
         pretty(&json!({ "styles": book.look.styles, "fonts": book.fonts }))
     }
 
-    /// Saves a style of letters, for all scenes and all days.
+    /// Saves a scene as it is to be from now on, makes a new one, or takes one away. The wall stays as
+    /// it is.
+    #[tool(annotations(destructive_hint = true))]
+    async fn change_scene(
+        &self,
+        Parameters(ChangeScene { scene, to, was }): Parameters<ChangeScene>,
+    ) -> Result<String, String> {
+        let [to, was] = [to, was].map(|one| one.map(scene_of).transpose());
+        let swap = Swap { to: to?, was: was? };
+        let change = Change {
+            scenes: [(scene, swap)].into(),
+            ..Change::default()
+        };
+        self.run(Command::Change(change)).await
+    }
+
+    /// Saves a style of letters, for all scenes and all days, makes a new one, or takes one away.
     #[tool(annotations(destructive_hint = true))]
     async fn change_style(
         &self,
         Parameters(ChangeStyle { style, to, was }): Parameters<ChangeStyle>,
     ) -> Result<String, String> {
-        let [to, was] = [to, was].map(|one| style_of(Value::Object(one)).map(Box::new));
-        let command = Command::Style {
-            style,
-            to: to?,
-            was: was?,
+        let style_of = |one: Option<_>| one.map(|one| style_of(Value::Object(one))).transpose();
+        let [to, was] = [to, was].map(style_of);
+        let swap = Swap { to: to?, was: was? };
+        let change = Change {
+            styles: [(style, swap)].into(),
+            ..Change::default()
         };
-        self.run(command).await
+        self.run(Command::Change(change)).await
     }
 
     async fn run(&self, command: Command) -> Result<String, String> {
@@ -288,6 +354,10 @@ fn day_of(day: &str) -> Result<Day, String> {
 
 fn style_of(style: Value) -> Result<Style, String> {
     serde_json::from_value(style).map_err(|why| format!("this is no style: {why}"))
+}
+
+fn scene_of(scene: Map<String, Value>) -> Result<Scene, String> {
+    serde_json::from_value(Value::Object(scene)).map_err(|why| format!("this is no scene: {why}"))
 }
 
 fn said(why: Failed<Code>) -> String {

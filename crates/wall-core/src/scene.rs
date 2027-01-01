@@ -7,6 +7,10 @@ use std::fmt;
 
 /// The longest time that a change may take, in seconds.
 const LONGEST: f32 = 10.0;
+/// So many times as bright, as full of contrast or of colour an element can be.
+const MOST: f32 = 10.0;
+/// The widest blur or soft edge, in points of the stage.
+const FARTHEST: f32 = 10_000.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -253,6 +257,40 @@ impl Default for Paint {
     }
 }
 
+impl Paint {
+    /// No number of it is without an end or beyond all reason. How much is seen is not looked at.
+    fn can_be_drawn(&self) -> bool {
+        let Paint {
+            share: _,
+            brightness,
+            contrast,
+            saturation,
+            blur,
+            soft,
+            tint: _,
+            vignette,
+            shadow,
+        } = *self;
+        let by = [brightness, contrast, saturation].into_iter();
+        let by = by.chain(shadow.map(|shadow| shadow.share));
+        let by = by.chain(
+            vignette
+                .into_iter()
+                .flat_map(|one| [one.from, one.to, one.share]),
+        );
+        let long = [blur].into_iter().chain(soft);
+        let long = long.chain(shadow.into_iter().flat_map(|one| [one.blur]));
+        let way = shadow.into_iter().flat_map(|one| [one.right, one.down]);
+        by.into_iter().all(|by| (0.0..=MOST).contains(&by))
+            && long
+                .into_iter()
+                .all(|long| (0.0..=FARTHEST).contains(&long))
+            && way
+                .into_iter()
+                .all(|way| (-FARTHEST..=FARTHEST).contains(&way))
+    }
+}
+
 /// Darker from `from` to `to`; 0 is the middle, 1 the middle of the sides.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -422,6 +460,9 @@ impl From<Element> for Written {
 /// What is wrong with a scene. Where there is a name first, it is that of the element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wrong {
+    /// Nobody could find the scene, or an element of it.
+    NoName,
+    Nameless,
     Twice(String),
     /// It has no size, or something in it is no number.
     Place(String),
@@ -438,11 +479,15 @@ pub enum Wrong {
     /// Of the scene, when no element is named.
     Fade(Option<String>),
     Share(String),
+    /// One of its numbers is none that can be drawn with.
+    Paint(String),
 }
 
 impl fmt::Display for Wrong {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Wrong::NoName => write!(f, "scéna nemá meno"),
+            Wrong::Nameless => write!(f, "jeden z prvkov nemá meno"),
             Wrong::Twice(name) => write!(f, "dva prvky sa volajú „{name}“"),
             Wrong::Place(name) => write!(f, "prvok „{name}“ nemá miesto na stene"),
             Wrong::On(name, on) => {
@@ -476,6 +521,12 @@ impl fmt::Display for Wrong {
                 write!(f, "prechod prvku „{name}“ musí mať 0 až {LONGEST} sekúnd")
             }
             Wrong::Share(name) => write!(f, "viditeľnosť prvku „{name}“ musí byť 0 až 1"),
+            Wrong::Paint(name) => {
+                write!(
+                    f,
+                    "prvok „{name}“ má vo vzhľade číslo, s ktorým sa nedá kresliť"
+                )
+            }
         }
     }
 }
@@ -495,13 +546,18 @@ impl Scene {
     pub fn check(&self, look: &Look, layout: &Layout) -> Vec<Wrong> {
         let in_time = |fade: f32| (0.0..=LONGEST).contains(&fade);
         let mut wrong = Vec::new();
+        if self.name.trim().is_empty() {
+            wrong.push(Wrong::NoName);
+        }
         if !in_time(self.fade) {
             wrong.push(Wrong::Fade(None));
         }
         let mut names = HashSet::new();
         for element in &self.elements {
             let name = || element.name.clone();
-            if !names.insert(&element.name) {
+            if element.name.trim().is_empty() {
+                wrong.push(Wrong::Nameless);
+            } else if !names.insert(&element.name) {
                 wrong.push(Wrong::Twice(name()));
             }
             let missing = element.on.iter().filter(|on| !layout.has(on));
@@ -537,6 +593,9 @@ impl Scene {
             }
             if !(0.0..=1.0).contains(&element.paint.share) {
                 wrong.push(Wrong::Share(name()));
+            }
+            if !element.paint.can_be_drawn() {
+                wrong.push(Wrong::Paint(name()));
             }
         }
         wrong

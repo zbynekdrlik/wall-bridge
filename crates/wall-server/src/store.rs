@@ -5,7 +5,8 @@
 
 use crate::sources::Sources;
 use rig_service::{PowerState, state_from_json, state_json};
-use std::collections::BTreeMap;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use tracing::{info, warn};
-use wall_core::{Day, Days, Layout, Look, Prepared, Scene, Source, Style};
+use wall_core::{Change, Day, Days, Layout, Look, Prepared, Scene, Show, Source, Style, is_key};
 
 /// So many old versions of each file are kept.
 const KEPT: usize = 30;
@@ -23,6 +24,9 @@ const TRIES: usize = 1000;
 /// new version can bring another look, and theirs stays.
 const LOOK: &str = "look.toml";
 const STYLES: &str = "styles.toml";
+/// What is in the file of a scene that somebody has taken away. Without a file the next version of the
+/// program would bring the scene again.
+const AWAY: &str = "# Túto scénu niekto zmazal. Jej posledná podoba je v priečinku old.\n";
 const STAGE: &str = "stage.toml";
 const NOW: &str = "now.toml";
 const SOURCES: &str = "sources.toml";
@@ -39,7 +43,7 @@ pub struct Book {
     /// As it counts: with the styles that people changed.
     pub look: Look,
     pub came: Look,
-    pub changed: BTreeMap<String, Style>,
+    pub changed: BTreeMap<String, Left>,
     /// By the name of their file, without its end.
     pub scenes: BTreeMap<String, Scene>,
     pub days: Days,
@@ -51,6 +55,27 @@ pub struct Book {
     pub sources: Sources,
     /// What is wrong with the files now.
     pub troubles: Vec<Trouble>,
+}
+
+/// What people left of a style: another one, or nothing, which is an empty table.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "toml::Table")]
+pub struct Left(#[serde(serialize_with = "or_empty")] Option<Style>);
+
+impl TryFrom<toml::Table> for Left {
+    type Error = toml::de::Error;
+
+    fn try_from(table: toml::Table) -> Result<Left, toml::de::Error> {
+        let has_some = !table.is_empty();
+        Ok(Left(has_some.then(|| table.try_into()).transpose()?))
+    }
+}
+
+fn or_empty<S: serde::Serializer>(style: &Option<Style>, to: S) -> Result<S::Ok, S::Error> {
+    match style {
+        Some(style) => style.serialize(to),
+        None => toml::Table::new().serialize(to),
+    }
 }
 
 /// A stage that can be drawn. One in which something cannot be is no better than a broken file.
@@ -96,6 +121,13 @@ impl Book {
         Ok(())
     }
 
+    fn show(&self) -> Show {
+        Show {
+            scenes: self.scenes.clone(),
+            look: self.look.clone(),
+        }
+    }
+
     /// What is wrong now and was not before.
     pub fn news(&self, last: &Book) -> impl Iterator<Item = &Trouble> {
         let is_new = |one: &&Trouble| !last.troubles.contains(one);
@@ -115,6 +147,9 @@ pub enum SaveError {
     /// Something else is there than what the writer saw.
     #[error("somebody has changed it meanwhile to {0:?}")]
     Changed(String),
+    /// The same of a scene or a style, which is called so.
+    #[error("somebody has changed it meanwhile: {0:?}")]
+    Behind(String),
     #[error("{0}")]
     Nothing(String),
     /// In Slovak, for people.
@@ -201,27 +236,75 @@ impl Store {
         self.write(&format!("days/{day}.toml"), &prepared)
     }
 
-    /// Changes one style of the look. `was` is how the writer saw it.
-    pub fn style(&self, name: &str, style: Style, was: &Style) -> Result<(), SaveError> {
+    /// Changes scenes and styles: all that is asked for, or nothing of it.
+    pub fn change(&self, by: &Change) -> Result<(), SaveError> {
         let _at_work = self.at_work.lock().unwrap_or_else(PoisonError::into_inner);
         let book = self.now();
-        let Some(now) = book.look.styles.get(name) else {
-            return Err(SaveError::Nothing(format!("there is no style {name:?}")));
-        };
-        if *now == style {
-            return Ok(());
+        let now = book.show();
+        let show = now.with(by).map_err(SaveError::Behind)?;
+        let strange = |key: &&String| !now.scenes.contains_key(*key) && !is_key(key);
+        if let Some(key) = show.scenes.keys().find(strange) {
+            let what = format!("scéna nemôže mať kľúč „{key}“");
+            return Err(SaveError::Unfit(what));
         }
-        if now != was {
-            return Err(SaveError::Changed(format!("{now:?}")));
+        if show.look.styles.keys().any(|name| name.trim().is_empty()) {
+            return Err(SaveError::Unfit("štýl písma nemá meno".into()));
         }
-        info!(name, ?style, "a style is changed");
+        let wrong = show.worse(&now, &book.stage);
+        if !wrong.is_empty() {
+            let wrong = wrong.iter().map(|(key, wrong)| {
+                let name = &show.scenes[*key].name;
+                format!("scéna „{name}“: {wrong}")
+            });
+            return Err(SaveError::Unfit(wrong.collect::<Vec<_>>().join("; ")));
+        }
+        let made = self.made(&book, &show, by);
+        let files = made.map_err(|why| SaveError::File("toml".into(), io::Error::other(why)))?;
+        for (file, text) in &files {
+            info!(file, text, "changed by people");
+        }
+        self.write_all(&files)?;
+        self.read();
+        Ok(())
+    }
+
+    /// The files of a book that are others with this show, and what is in them then.
+    fn made(
+        &self,
+        book: &Book,
+        show: &Show,
+        by: &Change,
+    ) -> Result<Vec<(String, String)>, toml::ser::Error> {
+        let mut files = Vec::new();
         let mut changed = book.changed.clone();
-        if book.came.styles.get(name) == Some(&style) {
-            changed.remove(name);
-        } else {
-            changed.insert(name.into(), style);
+        for name in by.styles.keys() {
+            let style = show.look.styles.get(name);
+            if book.came.styles.get(name) == style {
+                changed.remove(name);
+            } else {
+                changed.insert(name.clone(), Left(style.cloned()));
+            }
         }
-        self.write(STYLES, &changed)
+        if changed != book.changed {
+            files.push((STYLES.into(), toml::to_string(&changed)?));
+        }
+        for key in by.scenes.keys() {
+            let text = match (show.scenes.get(key), book.scenes.get(key)) {
+                (scene, was) if scene == was => continue,
+                (Some(scene), _) => toml::to_string(scene)?,
+                (None, _) => AWAY.into(),
+            };
+            files.push((format!("scenes/{key}.toml"), text));
+        }
+        let mut days = book.days.clone();
+        let renamed = by.renamed.iter();
+        let renamed: BTreeSet<Day> = renamed
+            .flat_map(|(key, names)| days.rename(key, names))
+            .collect();
+        for day in renamed {
+            files.push((format!("days/{day}.toml"), toml::to_string(&days.0[&day])?));
+        }
+        Ok(files)
     }
 
     /// Another stage. `was` is how the writer saw it.
@@ -274,6 +357,29 @@ impl Store {
         text.and_then(|text| self.write_over(file, &text))
             .map_err(|why| SaveError::File(file.into(), why))?;
         self.read();
+        Ok(())
+    }
+
+    /// When one of them cannot be written, those before it are as they were.
+    fn write_all(&self, files: &[(String, String)]) -> Result<(), SaveError> {
+        let mut done: Vec<(&String, Option<String>)> = Vec::new();
+        for (file, text) in files {
+            let was = fs::read_to_string(self.dir.join(file)).ok();
+            if let Err(why) = self.write_over(file, text) {
+                for (file, was) in done.into_iter().rev() {
+                    let back = match was {
+                        Some(was) => self.write_new(file, &was),
+                        None => fs::remove_file(self.dir.join(file)),
+                    };
+                    if let Err(why) = back {
+                        warn!(file, %why, "it stays changed, and what belongs to it is not");
+                    }
+                }
+                self.read();
+                return Err(SaveError::File(file.clone(), why));
+            }
+            done.push((file, was));
+        }
         Ok(())
     }
 
@@ -364,8 +470,16 @@ impl Store {
             ..Default::default()
         };
         book.look = book.came.clone();
-        book.look.styles.extend(book.changed.clone());
+        for (name, Left(style)) in &book.changed {
+            match style {
+                Some(style) => drop(book.look.styles.insert(name.clone(), style.clone())),
+                None => drop(book.look.styles.remove(name)),
+            }
+        }
         for (file, key) in self.files("scenes", &mut trouble) {
+            if self.is_away(&file) {
+                continue;
+            }
             if let Some(scene) = self.part::<Scene>(&file, last.scenes.get(&key), &mut trouble) {
                 for wrong in scene.check(&book.look, &book.stage) {
                     trouble(&file, wrong.to_string());
@@ -422,6 +536,11 @@ impl Store {
         let keys = names.iter().filter_map(|name| name.strip_suffix(".toml"));
         keys.map(|key| (format!("{folder}/{key}.toml"), key.into()))
             .collect()
+    }
+
+    fn is_away(&self, file: &str) -> bool {
+        let text = fs::read_to_string(self.dir.join(file));
+        text.is_ok_and(|text| text == AWAY)
     }
 
     /// One file; when it is broken the last good one, and at the start the newest good one of the old.
