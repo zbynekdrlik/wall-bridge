@@ -29,12 +29,13 @@ impl From<Colour> for String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Look {
     /// No letter comes nearer than this to the edge between two screens.
+    #[serde(default)]
     pub seam: f32,
-    #[serde(rename = "style")]
+    #[serde(default, rename = "style")]
     pub styles: BTreeMap<String, Style>,
 }
 

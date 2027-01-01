@@ -70,21 +70,20 @@ impl Stage {
     pub fn go(&mut self, scene: Scene, at: f64);
     pub fn cover(&mut self, on: bool, at: f64);              // a verse is there: who gives way goes
     pub fn at(&self, at: f64) -> Vec<Shown<'_>>;             // back to front, nothing with share 0
-    pub fn done(&mut self, at: f64);                         // forgets what has faded out
 }
 ```
 Elements belong together by their name. The same source, place and appearance in both scenes: it goes on, `since` stays, so a film does not start again. Something else under the same name: the old one goes from its share of now to 0 while the new one comes, and the new one `adds`, so a change between two opaque films has no dark middle. Only in the old scene: fades out, at its place in the order. The time is that of the element, or else of the scene that comes.
 
-- [ ] Tests: the first scene fades in from nothing; the same element goes on with its `since`; two films under one name always add up to 1; a third scene in the middle of a fade starts from the shares of now and ends with only its own elements; the order while both are there; who gives way is at 0 after its time and back after the verse; `at` does not change anything.
-- [ ] See them fail, write it, see them pass, commit.
+- [x] Tests: the first scene fades in from nothing; the same element goes on with its `since`; two films under one name always add up to 1; a third scene in the middle of a fade starts from the shares of now and ends with only its own elements; the order while both are there; who gives way is at 0 after its time and back after the verse; `at` does not change anything.
+- [x] See them fail, write it, see them pass, commit.
 
 ### Task 3: the files
 
 **Files:** create `crates/wall-server/{Cargo.toml,src/{lib,store}.rs}`, tests in `crates/wall-server/tests/store.rs`.
 
-**Produces:** `Store::open(dir)`, `Store::now() -> Arc<Book>` (look, scenes, Sundays, media, and what is wrong), `Store::save(part, text, seen: Mark) -> Result<Mark, SaveError>`. A `Mark` is a hash of the file that the writer saw; another one on the disk is `SaveError::Changed`, and for a Sunday the save is by element, so two people who prepare different things never meet. Written beside, flushed, renamed; the file before goes to `old\<name>.<time>.toml`, 30 of each are kept. A change by hand is seen within 2 s.
+**Produces:** `Store::open(dir) -> Store`, `Store::now() -> Arc<Book>` (look, scenes, days, media, and what is wrong), `Store::changes() -> watch::Receiver<Arc<Book>>`, `Store::look_again()` (called every 2 s), `Store::choose(day, scene, element, value, was)`, `Store::style(name, style, was)`. Who saves says what they saw there before (`was`); when something else is there now it is `SaveError::Changed` with what is there, so two people who prepare different things never meet, and two who write the same field are told. Written beside, flushed, renamed; the file before goes to `old\<folder>-<name>.<time>.toml`, 30 of each are kept. A scene has an `order`, so the page shows them as they come in a service.
 
-- [ ] Tests on a real folder: a save is there after a new `open`; the one before is kept, the 31st goes; a broken scene file leaves the last good one in the `Book` and is named in it; a write on an old mark is refused, one of another element is not; a file changed by hand is seen.
+- [ ] Tests on a real folder: a save is there after a new `open`; the one before is kept, the 31st goes; a broken scene file leaves the last good one in the `Book` and is named in it; a save over something that the writer did not see is refused, one of another element is not; a file changed by hand is seen.
 - [ ] See them fail, write it, see them pass, commit. `wall-server` in `PURE_CRATES`, `COVERAGE_CRATES` and the mutation gate.
 
 ### Task 4: a moment as a picture

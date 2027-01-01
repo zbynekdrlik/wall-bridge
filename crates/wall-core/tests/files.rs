@@ -8,6 +8,7 @@ use wall_core::{
 const KAZEN: &str = r##"
 name = "Kázeň"
 fade = 3.0
+order = 90
 
 [[element]]
 name = "pozadie"
@@ -72,7 +73,16 @@ fn day(text: &str) -> Day {
 #[test]
 fn a_scene_is_read_as_it_is_written() {
     let scene = kazen();
-    assert_eq!((scene.name.as_str(), scene.fade), ("Kázeň", 3.0));
+    assert_eq!(
+        (scene.name.as_str(), scene.fade, scene.order),
+        ("Kázeň", 3.0, 90)
+    );
+    // Without them it takes the usual time and stands at the end.
+    let bare = toml::from_str::<Scene>("name = \"A\"").unwrap();
+    assert_eq!(
+        (bare.fade, bare.order, bare.elements.len()),
+        (1.5, u16::MAX, 0)
+    );
     let [film, dark, title, clip, verse] = &scene.elements[..] else {
         panic!("{scene:?}")
     };

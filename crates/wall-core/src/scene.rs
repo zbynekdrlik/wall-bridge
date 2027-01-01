@@ -15,6 +15,9 @@ pub struct Scene {
     /// How long it takes until it is there, in seconds.
     #[serde(default = "fade")]
     pub fade: f32,
+    /// Where it stands among the scenes: the lowest first, as they come in a service.
+    #[serde(default = "last")]
+    pub order: u16,
     /// From back to front.
     #[serde(default, rename = "element")]
     pub elements: Vec<Element>,
@@ -22,6 +25,10 @@ pub struct Scene {
 
 fn fade() -> f32 {
     1.5
+}
+
+fn last() -> u16 {
+    u16::MAX
 }
 
 /// Something on the wall.
