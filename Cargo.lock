@@ -4685,7 +4685,7 @@ dependencies = [
 
 [[package]]
 name = "wall-api"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "schemars 0.9.0",
  "serde",
@@ -4696,7 +4696,7 @@ dependencies = [
 
 [[package]]
 name = "wall-core"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "schemars 0.9.0",
  "serde",
@@ -4706,7 +4706,7 @@ dependencies = [
 
 [[package]]
 name = "wall-draw"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "bytemuck",
  "film-source",
@@ -4720,7 +4720,7 @@ dependencies = [
 
 [[package]]
 name = "wall-server"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "aide",
  "anyhow",
@@ -4767,7 +4767,7 @@ dependencies = [
 
 [[package]]
 name = "wall-tray"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "serde",
  "toml 0.8.2",
@@ -4780,7 +4780,7 @@ dependencies = [
 
 [[package]]
 name = "wall-ui"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "console_error_panic_hook",
  "gloo-net",

@@ -74,6 +74,6 @@ What is asked of `wstack-install`: https://github.com/zbynekdrlik/wstack/issues/
 
 ### Task 7: The trial
 
-- [ ] The keys of the Stream Deck press both programs, the key of the scene has a light (companion-updater#135).
-- [ ] One key gives the wall Arena's source or ours (cam3).
+- [x] The keys of the Stream Deck press both programs, the key of the scene has a light (companion-updater#135). 1.1.2027, 14:13: 13 keys went green and red. No script presses them, because they start Arena's columns, so the two together are first seen under the hand of the operator.
+- [x] One key gives the wall Arena's source or ours (cam3): `STENA`, 1.1.2027, also while our program is off.
 - [ ] An evening in the empty hall, then a service with Arena ready beside it: #69.
