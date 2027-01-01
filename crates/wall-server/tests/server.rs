@@ -6,6 +6,7 @@ mod folder;
 mod help;
 #[cfg(unix)]
 mod ndi;
+mod tools;
 
 use film_source::Kind;
 use film_source::write::{Loop, alike, plain};
@@ -147,12 +148,7 @@ impl Server {
             }
         };
         assert_eq!(answer.headers()["content-type"], "image/jpeg");
-        let packed = answer.body_mut().read_to_vec().unwrap();
-        let mut decoder = JpegDecoder::new(ZCursor::new(packed));
-        let rgb = decoder.decode().unwrap();
-        let size = decoder.dimensions().unwrap();
-        assert_eq!(size, (1290, 180));
-        Picture(rgb)
+        Picture::open(answer.body_mut().read_to_vec().unwrap())
     }
 
     /// The wall, as soon as it has this colour at its left edge.
@@ -186,6 +182,14 @@ fn ends(thread: JoinHandle<anyhow::Result<()>>) {
 struct Picture(Vec<u8>);
 
 impl Picture {
+    fn open(packed: Vec<u8>) -> Picture {
+        let mut decoder = JpegDecoder::new(ZCursor::new(packed));
+        let rgb = decoder.decode().unwrap();
+        let size = decoder.dimensions().unwrap();
+        assert_eq!(size, (1290, 180));
+        Picture(rgb)
+    }
+
     fn at(&self, x: usize, y: usize) -> [u8; 3] {
         let at = (y * 1290 + x) * 3;
         [0, 1, 2].map(|channel| self.0[at + channel])

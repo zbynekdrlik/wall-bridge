@@ -1,0 +1,214 @@
+//! The tools over the Model Context Protocol, as an AI uses them to prepare a day.
+
+use super::{GREEN, Picture, RED, Server, folder};
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
+use serde_json::{Value, json};
+
+/// A request that stands for itself.
+fn ask(server: &Server, method: &str, params: Value) -> Value {
+    let asked = ureq::post(format!("http://{}/mcp", server.address))
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2025-06-18");
+    let ask = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let mut answer = asked.send_json(ask).unwrap();
+    let mut said: Value = answer.body_mut().read_json().unwrap();
+    assert!(said["error"].is_null(), "{said}");
+    said["result"].take()
+}
+
+/// What a tool says, or why it did not do it.
+fn tool(server: &Server, name: &str, with: Value) -> Result<Vec<Value>, String> {
+    let call = json!({"name": name, "arguments": with});
+    let said = ask(server, "tools/call", call);
+    let content = said["content"].as_array().unwrap().clone();
+    if said["isError"] == json!(true) {
+        return Err(content[0]["text"].as_str().unwrap().into());
+    }
+    Ok(content)
+}
+
+fn told(server: &Server, name: &str, with: Value) -> String {
+    let said = tool(server, name, with).unwrap();
+    said[0]["text"].as_str().unwrap().into()
+}
+
+fn told_json(server: &Server, name: &str, with: Value) -> Value {
+    serde_json::from_str(&told(server, name, with)).unwrap()
+}
+
+fn drawn(said: &Value) -> Picture {
+    assert_eq!(said["mimeType"], "image/jpeg", "{said}");
+    Picture::open(
+        BASE64_STANDARD
+            .decode(said["data"].as_str().unwrap())
+            .unwrap(),
+    )
+}
+
+fn sunday() -> Value {
+    json!({"day": "2027-01-03"})
+}
+
+fn kazen(more: Value) -> Value {
+    let mut with = json!({"day": "2027-01-03", "scene": "kazen"});
+    let Value::Object(more) = more else {
+        panic!("{more}");
+    };
+    with.as_object_mut().unwrap().extend(more);
+    with
+}
+
+#[test]
+fn an_ai_sees_what_there_is_to_choose() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let about = json!({
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "test", "version": "1"},
+    });
+    let about = ask(&server, "initialize", about);
+    assert_eq!(about["serverInfo"]["name"], "wall-bridge");
+    let how = about["instructions"].as_str().unwrap();
+    let tools = ask(&server, "tools/list", json!({}));
+    let tools = tools["tools"].as_array().unwrap().iter();
+    let mut names: Vec<_> = tools.map(|one| one["name"].as_str().unwrap()).collect();
+    names.sort();
+    let all = [
+        "change_style",
+        "choose",
+        "draw_scene",
+        "draw_wall",
+        "films",
+        "scenes",
+        "show_films",
+        "styles",
+    ];
+    assert_eq!(names, all);
+    assert!(how.contains("`draw_scene`"), "{how}");
+
+    let scenes = told_json(&server, "scenes", sunday());
+    let film = json!({"element": "film", "kind": "film", "value": "red.mov"});
+    let text = json!({"element": "nazov", "kind": "text", "value": "", "style": "nadpis"});
+    let all = json!({
+        "day": "2027-01-03",
+        "scenes": [
+            {"scene": "modra", "name": "Modrá", "choices": []},
+            {"scene": "kazen", "name": "Kázeň", "choices": [film, text]},
+        ],
+        "troubles": [],
+    });
+    assert_eq!(scenes, all);
+    assert_eq!(told(&server, "films", json!({})), "green.mov\nred.mov");
+    let green = json!({"words": "MOV gre"});
+    assert_eq!(told(&server, "films", green), "green.mov");
+    let films = json!({"names": ["green.mov", "blue.mov"]});
+    let films = tool(&server, "show_films", films).unwrap();
+    assert_eq!(films[0]["text"], "green.mov");
+    assert!(drawn(&films[1]).is(600, 90, GREEN));
+    assert_eq!(films[3]["text"], "there is no film \"blue.mov\"");
+    for (count, is_drawn) in [(12, true), (13, false)] {
+        let many = json!({"names": vec!["blue.mov"; count]});
+        assert_eq!(tool(&server, "show_films", many).is_ok(), is_drawn);
+    }
+    server.end();
+}
+
+#[test]
+fn an_ai_prepares_a_day_and_the_wall_stays_as_it_is() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    server.done("start", kazen(json!({})));
+    server.wall(RED);
+
+    // How it would be, with letters that are not saved either.
+    let before = told_json(&server, "scenes", sunday());
+    let styles = told_json(&server, "styles", json!({}));
+    assert_eq!(styles["fonts"], json!(["Anton-Regular.ttf"]));
+    let was = &styles["styles"]["nadpis"];
+    let mut small = was.clone();
+    small["size"] = json!(60.0);
+    let values = json!({"film": "green.mov", "nazov": "MIER"});
+    let draw = kazen(json!({"values": values}));
+    let large = drawn(&tool(&server, "draw_scene", draw).unwrap()[0]);
+    assert!(large.is(100, 90, GREEN));
+    let draw = kazen(json!({"values": values, "styles": {"nadpis": small}}));
+    let less = tool(&server, "draw_scene", draw).unwrap();
+    assert_eq!(less.len(), 1, "nothing of it is missing");
+    let [less, large] = [drawn(&less[0]), large].map(|one| one.letters());
+    assert!(less > 0 && less < large / 4, "{less} {large}");
+    assert_eq!(told_json(&server, "scenes", sunday()), before);
+
+    let choose = |element: &str, value: &str, was: Option<&str>| {
+        let with = kazen(json!({"element": element, "value": value, "was": was}));
+        tool(&server, "choose", with).map(|said| said[0]["text"].clone())
+    };
+    assert_eq!(choose("film", "green.mov", None).unwrap(), "Saved.");
+    assert_eq!(choose("nazov", "MIER", None).unwrap(), "Saved.");
+    let why = choose("nazov", "POKOJ", None).unwrap_err();
+    assert_eq!(why, "somebody has changed it meanwhile to \"MIER\"");
+    let why = choose("film", "blue.mov", Some("green.mov")).unwrap_err();
+    assert_eq!(why, "there is no film \"blue.mov\"");
+    let why = choose("obraz", "green.mov", None).unwrap_err();
+    assert!(why.contains("\"obraz\""), "{why}");
+    let later = told_json(&server, "scenes", json!({"day": "2027-01-10"}));
+    let film = json!({
+        "element": "film", "kind": "film", "value": "green.mov", "chosen": "green.mov",
+        "from": "2027-01-03",
+    });
+    assert_eq!(later["scenes"][1]["choices"][0], film);
+
+    let change = |to: &Value| {
+        let with = json!({"style": "nadpis", "to": to, "was": was});
+        tool(&server, "change_style", with)
+    };
+    change(&small).unwrap();
+    let now = told_json(&server, "styles", json!({}));
+    assert_eq!(now["styles"]["nadpis"], small);
+    let why = change(was).unwrap_err();
+    assert!(
+        why.starts_with("somebody has changed it meanwhile"),
+        "{why}"
+    );
+
+    // All this time the wall was as it is, and has what is new when people say so.
+    let wall = tool(&server, "draw_wall", json!({})).unwrap();
+    assert!(drawn(&wall[0]).is(600, 90, RED));
+    assert_eq!(server.state()["on"]["isBehind"], true);
+    server.end();
+}
+
+#[test]
+fn what_an_ai_cannot_have_is_said() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let no = |with: Value| tool(&server, "draw_scene", with).unwrap_err();
+    let day = no(json!({"day": "nedela", "scene": "kazen"}));
+    assert!(day.contains("\"nedela\""), "{day}");
+    let scene = no(json!({"day": "2027-01-03", "scene": "krst"}));
+    assert_eq!(scene, "there is no scene \"krst\"");
+    let film = no(kazen(json!({"values": {"film": "blue.mov"}})));
+    assert_eq!(film, "there is no film \"blue.mov\"");
+    let style = no(kazen(json!({"styles": {"nadpis": {"size": 3}}})));
+    assert!(style.starts_with("this is no style"), "{style}");
+    let good = json!({"font": "Anton-Regular.ttf", "size": 60});
+    let style = no(kazen(json!({"styles": {"iny": good}})));
+    assert_eq!(style, "there is no style \"iny\"");
+
+    // A text can be drawn without its font, but not as people will see it.
+    let other = json!({"font": "Lost.ttf", "size": 60});
+    let draw = json!({"values": {"nazov": "MIER"}, "styles": {"nadpis": other}});
+    let said = tool(&server, "draw_scene", kazen(draw)).unwrap();
+    assert!(drawn(&said[0]).is(100, 90, RED));
+    assert!(said[1]["text"].as_str().unwrap().contains("missing"));
+
+    // No page of somebody else gets in.
+    let foreign = ureq::post(format!("http://{}/mcp", server.address));
+    let foreign = foreign.header("origin", "https://example.com");
+    let refused = foreign.send_json(json!({}));
+    assert!(
+        matches!(refused, Err(ureq::Error::StatusCode(403))),
+        "{refused:?}"
+    );
+    server.end();
+}

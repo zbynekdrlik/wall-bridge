@@ -13,6 +13,7 @@ path = "src/main.rs"
 aide = { version = "0.15.1", features = ["axum"] }
 anyhow = "1"
 axum = "0.8"
+base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.0" }
 fs4 = "1.1"
@@ -21,6 +22,7 @@ gpu-card = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "9213577" 
 jpeg-encoder = "0.7"
 libloading = "0.8"
 rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.0" }
+rmcp = { version = "3.17", default-features = false, features = ["base64", "macros", "server", "transport-streamable-http-server"] }
 # The page (crates/wall-ui, built by Trunk) is in the program.
 rust-embed = { version = "8", features = ["include-exclude"] }
 schemars = "0.9"

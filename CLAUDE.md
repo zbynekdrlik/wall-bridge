@@ -22,7 +22,7 @@ Owner, 1.1.2027: what other projects need too is kept in the stack projects (pic
 
 ## Running
 - `wall-bridge --root FOLDER`: `FOLDER\config.toml`, `FOLDER\wall\` (scenes, days, films, fonts), `FOLDER\logs\`. On the show computer FOLDER is `C:\ProgramData\WallBridge`.
-- Page and API on port 8930: `/api/v1/…` (state, commands, pictures; described at `/api/v1/openapi.json`), `/api/status` and `PUT /api/state` as dcontroller's contract wants them. `POST /api/v1/stop` from the same computer ends it; never kill it.
+- Page and API on port 8930: `/api/v1/…` (state, commands, pictures; described at `/api/v1/openapi.json`), `/api/status` and `PUT /api/state` as dcontroller's contract wants them. `/mcp`: the tools for preparing a day (look, draw, save); none of them changes what is on the wall. `POST /api/v1/stop` from the same computer ends it; never kill it.
 - songs-snv is reached only through the `fleet` MCP (machine `win-songs-snv`) and belongs to wall-songs: agree installs and tests with it.
 
 ## Playbook router

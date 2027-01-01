@@ -1,12 +1,11 @@
 //! What can be asked over the network: the door of `wstack_state` with the state and the commands, and
 //! the pictures.
 
-use crate::draw::SIZE;
 use crate::films::{Films, NoPart};
-use crate::owner;
+use crate::mcp;
 use crate::rig::{Rig, Status};
-use crate::stills::Asked;
 use crate::store::Store;
+use crate::views::{View, Views};
 use aide::axum::ApiRouter;
 use aide::axum::routing::{get_with, post_with, put_with};
 use aide::openapi::Info;
@@ -17,8 +16,6 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use gpu_card::Still;
-use jpeg_encoder::{ColorType, Encoder};
 use rig_service::{PowerState, state_from_json};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -26,78 +23,17 @@ use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
-use tokio::time::{Instant, timeout};
+use tokio::sync::oneshot;
+use tokio::time::timeout;
 use tracing::info;
 use wall_api::{Code, Command, Wall};
-use wall_core::{CANVAS, Day, Element, Fit, Look, Paint, Scene, Source};
+use wall_core::Day;
 use wstack_state::{Body, Door, Failed, Link, Outcome, Place, Refused, Who};
 
-/// A picture on the page is this large: half of the wall.
-const SMALL: [u32; 2] = [SIZE[0] / 2, SIZE[1] / 2];
-const QUALITY: u8 = 85;
-/// The picture of the wall is made so often at most, however many pages look at it.
-const FRESH: Duration = Duration::from_millis(400);
-/// A still waits for those before it, and for its films.
-const PATIENCE: Duration = Duration::from_secs(60);
 /// The card and the sender are open or closed in this time.
 const TURNING: Duration = Duration::from_secs(20);
 /// A part of a film that the page sends may have so many bytes.
 const PART: usize = 16 << 20;
-
-/// Where pictures come from.
-#[derive(Clone)]
-pub struct Pictures {
-    wall: mpsc::Sender<oneshot::Sender<Still>>,
-    stills: mpsc::Sender<Asked>,
-    /// The last one of the wall.
-    last: Arc<tokio::sync::Mutex<Option<(Instant, Bytes)>>>,
-}
-
-impl Pictures {
-    pub fn new(
-        wall: mpsc::Sender<oneshot::Sender<Still>>,
-        stills: mpsc::Sender<Asked>,
-    ) -> Pictures {
-        Pictures {
-            wall,
-            stills,
-            last: Arc::default(),
-        }
-    }
-
-    async fn of_the_wall(&self) -> Option<Bytes> {
-        // One asks for all who came meanwhile.
-        let mut last = self.last.lock().await;
-        last.take_if(|(when, _)| when.elapsed() >= FRESH);
-        if let Some((_, picture)) = &*last {
-            return Some(picture.clone());
-        }
-        let asked = async {
-            let (who, still) = oneshot::channel();
-            self.wall.send(who).await.ok()?;
-            still.await.ok()
-        };
-        // Nobody answers while the wall is off.
-        let still = timeout(Duration::from_secs(1), asked).await.ok()??;
-        let picture = jpeg(still).await?;
-        *last = Some((Instant::now(), picture.clone()));
-        Some(picture)
-    }
-}
-
-/// Smaller and packed, beside everything else.
-async fn jpeg(still: Still) -> Option<Bytes> {
-    let pack = move || {
-        let small = still.smaller(SMALL);
-        let mut packed = Vec::new();
-        let [width, height] = SMALL.map(|side| side as u16);
-        let encoder = Encoder::new(&mut packed, QUALITY);
-        let done = encoder.encode(&small.rgba, width, height, ColorType::Rgba);
-        done.ok().map(|()| Bytes::from(packed))
-    };
-    tokio::task::spawn_blocking(pack).await.ok()?
-}
 
 fn picture(packed: Bytes, kept: &'static str) -> Response {
     let headers = [(CONTENT_TYPE, "image/jpeg"), (CACHE_CONTROL, kept)];
@@ -109,7 +45,7 @@ struct Own {
     door: Door<Wall>,
     store: Arc<Store>,
     films: Arc<Films>,
-    pictures: Pictures,
+    views: Views,
     end: Arc<Mutex<Option<oneshot::Sender<()>>>>,
 }
 
@@ -158,52 +94,20 @@ async fn command(
 }
 
 async fn wall(Shared(own): Shared<Own>) -> Answer {
-    let packed = own.pictures.of_the_wall().await;
-    let packed = packed.ok_or_else(|| unavailable("no picture came from the wall"))?;
-    Ok(picture(packed, "no-store"))
+    Ok(picture(own.views.wall().await?, "no-store"))
 }
 
 /// How a scene will be.
 async fn scene(Shared(own): Shared<Own>, Place(which): Place<Which>) -> Answer {
-    let started = owner::prepared(&own.store.now(), &which.scene, which.day);
-    let started = started.ok_or_else(|| {
-        let what = format!("there is no scene {:?}", which.scene);
-        Failed::new(Code::NotFound, what)
-    })?;
-    let what = format!("{} {}", which.day, which.scene);
-    still(&own, what, started.scene, started.look).await
+    let book = own.store.now();
+    let view = own.views.scene(&book, &which.scene, which.day).await;
+    Ok(shown(view?))
 }
 
 /// A film or a still alone on the wall, for who chooses one.
 async fn medium(Shared(own): Shared<Own>, Place(Name { file }): Place<Name>) -> Answer {
-    if !own.store.now().media.contains(&file) {
-        let what = format!("there is no film {file:?}");
-        return Err(Failed::new(Code::NotFound, what));
-    }
-    let alone = Element {
-        name: file.clone(),
-        source: Source::File(file.clone()),
-        place: wall_core::Place {
-            left: 0.0,
-            top: 0.0,
-            width: CANVAS[0],
-            height: CANVAS[1],
-            turn: 0.0,
-        },
-        fit: Fit::Cover,
-        style: None,
-        paint: Paint::default(),
-        prepared: false,
-        gives_way: false,
-        fade: None,
-    };
-    let alone = Scene {
-        name: String::new(),
-        fade: 0.0,
-        order: 0,
-        elements: vec![alone],
-    };
-    still(&own, file, alone, Arc::default()).await
+    let book = own.store.now();
+    Ok(shown(own.views.medium(&book, file).await?))
 }
 
 /// A film comes, one part after the other. How it goes on is in the state.
@@ -229,23 +133,10 @@ async fn bring(
     Ok(())
 }
 
-async fn still(own: &Own, what: String, scene: Scene, look: Arc<Look>) -> Answer {
-    let (who, still) = oneshot::channel();
-    let asked = Asked {
-        what,
-        scene,
-        look,
-        who,
-    };
-    let asked = own.pictures.stills.send(asked).await;
-    asked.map_err(|_| unavailable("nobody draws stills"))?;
-    let still = timeout(PATIENCE, still).await.ok().and_then(Result::ok);
-    let (still, is_whole) = still.ok_or_else(|| unavailable("no still could be drawn"))?;
-    let packed = jpeg(still).await;
-    let packed = packed.ok_or_else(|| unavailable("the still could not be packed"))?;
-    // The page puts a mark of what is in the scene into the address. What was missing can come later.
+/// The page puts a mark of what is in the scene into the address. What was missing can come later.
+fn shown(View { packed, is_whole }: View) -> Response {
     let keep = "private, max-age=86400, immutable";
-    Ok(picture(packed, if is_whole { keep } else { "no-store" }))
+    picture(packed, if is_whole { keep } else { "no-store" })
 }
 
 /// How the program is, for the icon beside the clock and for who watches over the rig.
@@ -317,16 +208,17 @@ pub fn router(
     link: Link<Wall>,
     store: Arc<Store>,
     films: Arc<Films>,
-    pictures: Pictures,
+    views: Views,
     rig: Rig,
     end: oneshot::Sender<()>,
 ) -> Router {
     let door = Door::new(link.clone()).domains(&["newlevel.media"]);
+    let tools = mcp::service(link.clone(), store.clone(), views.clone());
     let own = Own {
         door: door.clone(),
         store,
         films,
-        pictures,
+        views,
         end: Arc::new(Mutex::new(Some(end))),
     };
     let own = ApiRouter::new()
@@ -374,41 +266,7 @@ pub fn router(
         .with_state(turning)
         .route("/api/status", get(status))
         .with_state((rig, link))
+        .route_service("/mcp", tools)
         .fallback(page);
     door.router(about, own, beside)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-
-    #[tokio::test(start_paused = true)]
-    async fn one_picture_of_the_wall_is_for_all_who_ask_at_about_the_same_time() {
-        let (wall, mut asked) = mpsc::channel::<oneshot::Sender<Still>>(8);
-        let pictures = Pictures::new(wall, mpsc::channel(1).0);
-        let taken = Arc::new(AtomicUsize::new(0));
-        let count = taken.clone();
-        tokio::spawn(async move {
-            while let Some(who) = asked.recv().await {
-                count.fetch_add(1, SeqCst);
-                let [width, height] = SIZE;
-                let rgba = vec![0; (width * height * 4) as usize];
-                let _ = who.send(Still {
-                    width,
-                    height,
-                    rgba,
-                });
-            }
-        });
-        let ask = async || {
-            assert!(pictures.of_the_wall().await.is_some());
-            taken.load(SeqCst)
-        };
-        assert_eq!([ask().await, ask().await], [1, 1]);
-        tokio::time::advance(FRESH - Duration::from_millis(1)).await;
-        assert_eq!(ask().await, 1);
-        tokio::time::advance(Duration::from_millis(1)).await;
-        assert_eq!([ask().await, ask().await], [2, 2]);
-    }
 }

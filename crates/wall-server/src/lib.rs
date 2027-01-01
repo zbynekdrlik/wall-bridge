@@ -11,6 +11,7 @@ mod draw;
 pub mod films;
 mod http;
 pub mod lines;
+mod mcp;
 mod memory;
 #[cfg(windows)]
 mod memory_windows;
@@ -26,6 +27,7 @@ pub mod sources;
 mod spout;
 mod stills;
 pub mod store;
+mod views;
 
 use anyhow::{Context, anyhow};
 use config::{Config, Ndi};
@@ -47,6 +49,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tracing::{error, info};
+use views::Views;
 use wall_core::{Day, Said};
 use wstack_state::Link;
 
@@ -161,9 +164,9 @@ pub async fn run(
     };
     info!(address = %listener.local_addr()?, "listens");
     let (end, ended) = oneshot::channel();
-    let pictures = http::Pictures::new(pictures, stills);
+    let views = Views::new(pictures, stills);
     let rig = Rig::new(&config, programs, lines.silent.subscribe(), is_on, pulse);
-    let router = http::router(link, store, films.clone(), pictures, rig, end);
+    let router = http::router(link, store, films.clone(), views, rig, end);
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     let done = tokio::select! {
         served = axum::serve(listener, service).into_future() => served.context("the network"),
