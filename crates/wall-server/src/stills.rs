@@ -16,7 +16,8 @@ pub struct Asked {
     pub what: String,
     pub scene: Scene,
     pub look: Arc<Look>,
-    pub who: oneshot::Sender<Still>,
+    /// Gets also whether all of it is there.
+    pub who: oneshot::Sender<(Still, bool)>,
 }
 
 /// It ends when nobody can ask any more.
@@ -56,7 +57,7 @@ pub fn start(
             match by.take(&scene, &look) {
                 Ok((still, troubles)) => {
                     info!(what, ?troubles, "a still");
-                    let _ = who.send(still);
+                    let _ = who.send((still, troubles.is_empty()));
                 }
                 Err(why) => {
                     warn!(%why, what, "no still");

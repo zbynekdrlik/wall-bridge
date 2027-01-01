@@ -494,6 +494,7 @@ fn words_of_other_programs_turn_into_each_other() {
 #[derive(Default)]
 struct Given {
     picture: Option<wgpu::Texture>,
+    faded: f32,
     trouble: Option<String>,
     looks: Vec<Vec<String>>,
     taken: usize,
@@ -514,6 +515,7 @@ impl wall_draw::Live for Other {
         given.taken += 1;
         Newest {
             picture: given.picture.clone(),
+            faded: given.faded,
             trouble: given.trouble.clone(),
         }
     }
@@ -586,4 +588,8 @@ fn the_picture_of_another_program_is_on_the_wall() {
     let (still, troubles) = wall.draw_with(8.0);
     near(still.pixel(100, 180), [0, 128, 127, 255], 1);
     assert_eq!(troubles, ["celý: nikto", "vedľa: nikto"]);
+    // Its program has stopped, and it is half gone.
+    (given.lock().unwrap()).picture = Some(plain_texture(&card, [64, 64], RED));
+    given.lock().unwrap().faded = 0.5;
+    near(wall.draw_with(9.0).0.pixel(1730, 180), [128, 0, 127, 255], 1);
 }

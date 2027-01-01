@@ -240,11 +240,12 @@ async fn still(own: &Own, what: String, scene: Scene, look: Arc<Look>) -> Answer
     let asked = own.pictures.stills.send(asked).await;
     asked.map_err(|_| unavailable("nobody draws stills"))?;
     let still = timeout(PATIENCE, still).await.ok().and_then(Result::ok);
-    let still = still.ok_or_else(|| unavailable("no still could be drawn"))?;
+    let (still, is_whole) = still.ok_or_else(|| unavailable("no still could be drawn"))?;
     let packed = jpeg(still).await;
     let packed = packed.ok_or_else(|| unavailable("the still could not be packed"))?;
-    // The page puts a mark of what is in the scene into the address.
-    Ok(picture(packed, "private, max-age=86400, immutable"))
+    // The page puts a mark of what is in the scene into the address. What was missing can come later.
+    let keep = "private, max-age=86400, immutable";
+    Ok(picture(packed, if is_whole { keep } else { "no-store" }))
 }
 
 /// How the program is, for the icon beside the clock and for who watches over the rig.

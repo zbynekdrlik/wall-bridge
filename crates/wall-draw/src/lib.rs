@@ -226,6 +226,7 @@ impl Wall {
     ) -> Result<Option<Layer>, String> {
         let (element, look) = (one.element, one.look);
         let mut shadow = element.paint.shadow;
+        let mut part = one.share * element.paint.share;
         let (picture, place, cut) = match &element.source {
             Source::File(file) => {
                 let which = Which {
@@ -269,6 +270,7 @@ impl Wall {
                 if let Some(what) = newest.trouble {
                     tell(what);
                 }
+                part *= 1.0 - newest.faded;
                 let Some(texture) = newest.picture else {
                     return Ok(None);
                 };
@@ -288,7 +290,7 @@ impl Wall {
             },
             cut,
             blend: Blend::Over,
-            share: share(one.share * element.paint.share),
+            share: share(part),
             look: painted(&element.paint, shadow),
         }))
     }

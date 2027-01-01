@@ -9,6 +9,7 @@ mod words;
 
 use bring::Waiting;
 use draft::{Drafts, Letters, Spot};
+use gloo_timers::callback::Interval;
 use leptos::prelude::*;
 use live::Live;
 use prepare::Prepare;
@@ -18,6 +19,8 @@ use wstack_look::page::{How, Message, Said, look};
 use wstack_state::page::{Notice, Page as Start, Remote};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// In milliseconds.
+const MINUTE: u32 = 60_000;
 
 /// What every part of the page needs.
 #[derive(Clone, Copy)]
@@ -200,6 +203,16 @@ fn App() -> impl IntoView {
         chosen: RwSignal::new(None),
     };
     provide_context(page);
+    // A page that stays open until the next week would prepare for the Sunday that is over.
+    let mut known = today();
+    let next_week = move || {
+        let now = today();
+        if now != known && page.day.get_untracked() < now {
+            page.day.set(now.sunday());
+        }
+        known = now;
+    };
+    Interval::new(MINUTE, next_week).forget();
     Effect::new(move || {
         let words = remote.notice.get().filter(|words| !words.is_empty());
         if let Some(words) = words {

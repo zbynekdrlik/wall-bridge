@@ -5,6 +5,7 @@
 //! textures that both of them have open, and a fence tells when the copy is done. Which texture is
 //! written and which one is shown is decided in [`crate::slots`].
 
+use crate::refusal::Refusal;
 use crate::slots::{self, Slot};
 use crate::{Probe, Reader, read_info};
 use std::time::{Duration, Instant};
@@ -28,9 +29,6 @@ const LOCK_MS: u32 = 2;
 /// How long the sender's lock is kept for a copy that the card does not finish. Senders wait 67 ms for
 /// it before they leave a picture out.
 const COPY_MS: u64 = 50;
-/// A texture that could not be opened is tried again after this long. Each attempt can cost memory
-/// on the card that never comes back (wall-bridge#34).
-const AGAIN: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 pub enum LiveError {
@@ -172,7 +170,7 @@ pub struct Live {
     /// The texture that `newest` gave, and where it is in `shared`.
     last: Option<wgpu::Texture>,
     given: Option<usize>,
-    refused: Option<(u32, Instant)>,
+    refusal: Refusal,
 }
 
 impl Live {
@@ -198,7 +196,7 @@ impl Live {
             copied: Copied::new(fence(&fences)?)?,
             last: None,
             given: None,
-            refused: None,
+            refusal: Refusal::default(),
         })
     }
 
@@ -280,13 +278,13 @@ impl Live {
         self.shared.iter().map(state).collect()
     }
 
-    /// Opens the sender's texture. `false` when the same one was refused a moment ago.
+    /// Opens the sender's texture. `false` when the same one was refused and is not tried yet.
     fn open(&mut self, handle: u32) -> Result<bool, LiveError> {
-        let again = |&(of, when): &(u32, Instant)| of != handle || when.elapsed() >= AGAIN;
-        if !self.refused.as_ref().is_none_or(again) {
+        if !self.refusal.is_over(handle, Instant::now()) {
             return Ok(false);
         }
-        self.refused = Some((handle, Instant::now()));
+        // Until it is open.
+        self.refusal.again(handle, Instant::now());
         self.reader.open(handle).map_err(|why| LiveError::Closed {
             sender: self.name.clone(),
             card: self.card.clone(),
@@ -297,7 +295,7 @@ impl Live {
             self.reader.close();
             return made.map(|_| false);
         }
-        self.refused = None;
+        self.refusal.end();
         Ok(true)
     }
 

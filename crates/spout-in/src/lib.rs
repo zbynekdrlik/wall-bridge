@@ -7,10 +7,11 @@
 //! With the feature `wgpu` there is [`Live`], which gives the pictures as textures of wgpu, without a
 //! way through memory.
 //!
-//! What is decided is in [`wire`], [`gate`], [`seen`] and [`slots`], which call nothing of Windows,
-//! so every system tests them.
+//! What is decided is in [`wire`], [`gate`], [`seen`], [`slots`] and [`refusal`], which call nothing of
+//! Windows, so every system tests them.
 
 pub mod gate;
+pub mod refusal;
 pub mod seen;
 pub mod slots;
 pub mod wire;

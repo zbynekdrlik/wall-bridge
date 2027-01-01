@@ -17,6 +17,8 @@ pub trait Live {
 #[derive(Debug, Clone, Default)]
 pub struct Newest {
     pub picture: Option<wgpu::Texture>,
+    /// So much of it is gone, from 0 to 1: its program has stopped.
+    pub faded: f32,
     /// What is not as it should be, for people. There can be a picture all the same.
     pub trouble: Option<String>,
 }

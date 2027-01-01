@@ -5,7 +5,7 @@ paths:
 
 # ndi-watch (ticket #15)
 
-- Watches the two NDI sources Arena on songs-snv (10.77.9.26) sends to Arena on resolume-snv: `SONGS-SNV (Arena - BG)` and `SONGS-SNV (Arena - TXT)`, both 1920x1080 UYVA at 60 fps (9.11.).
+- Watches NDI sources of songs-snv (10.77.9.26). It began with `SONGS-SNV (Arena - BG)` and `SONGS-SNV (Arena - TXT)`, which Arena sent to resolume-snv until that computer was sold (12/2026).
   - Since 22.12.2026 also `SONGS-SNV (TXT)`, the output of wall-songs itself (zbynekdrlik/wall-songs#2 is judged on it).
 - Sources go by name, never by port: NDI deals the ports out at each program start. On 24.12.2026 a restart of songs-snv swapped them, and the log had wall-songs' pictures under Arena's names from 18:36 to 18:41 CET. A receiver that lost its source returns to the old port, so a source gone for 5 s (0 connections) gets a new receiver. Not covered: another sender that takes the old port within those 5 s.
 - It runs on dev1 (10.77.9.195, same LAN), not on the production PCs. Receiving at the highest bandwidth reuses the sender's single encode; the lowest bandwidth would make the songs-snv laptop encode an extra proxy stream.

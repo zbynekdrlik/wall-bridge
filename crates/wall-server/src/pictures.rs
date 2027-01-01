@@ -9,6 +9,11 @@ use wall_draw::{Live, Newest};
 /// A picture that nobody shows is looked at so often, in seconds: so it is there when a scene needs it.
 const IDLE: f64 = 1.0;
 
+/// When a program stops, its last picture stays for so many seconds: most often it only starts again.
+/// Then it goes, in so many.
+const STAYS: f64 = 5.0;
+const GOES: f64 = 2.0;
+
 /// What a look at a sender found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seen {
@@ -36,6 +41,9 @@ struct One<S> {
     looked: Option<f64>,
     /// The sender went while nobody showed it, so its last picture is of another time.
     is_old: bool,
+    /// Since when there is no sender, and how much of its last picture is gone by now.
+    gone: Option<f64>,
+    faded: f32,
     trouble: Option<String>,
 }
 
@@ -48,6 +56,8 @@ impl<S: Sender> Pictures<S> {
             sender,
             looked: None,
             is_old: false,
+            gone: None,
+            faded: 0.0,
             trouble: None,
         });
         Pictures(all.collect())
@@ -61,7 +71,17 @@ impl<S: Sender> One<S> {
             return;
         }
         self.looked = Some(now);
-        let trouble = match self.sender.look() {
+        let found = self.sender.look();
+        match found {
+            Ok(Seen { is_new: true, .. }) => self.gone = None,
+            Ok(Seen {
+                is_there: false, ..
+            }) => drop(self.gone.get_or_insert(now)),
+            _ => {}
+        }
+        let goes = |gone: f64| (now - gone - STAYS) / GOES;
+        self.faded = self.gone.map_or(0.0, goes).clamp(0.0, 1.0) as f32;
+        let trouble = match found {
             Ok(Seen { is_new: true, .. }) => {
                 self.is_old = false;
                 None
@@ -94,12 +114,13 @@ impl<S: Sender> Live for Pictures<S> {
     fn newest(&mut self, name: &str) -> Newest {
         let Some(one) = self.0.iter_mut().find(|one| one.name == name) else {
             return Newest {
-                picture: None,
                 trouble: Some(format!("zdroj „{name}“ v súbore sources.toml nie je")),
+                ..Newest::default()
             };
         };
         Newest {
             picture: one.sender.newest().filter(|_| !one.is_old),
+            faded: one.faded,
             trouble: one.trouble.clone(),
         }
     }
@@ -231,6 +252,31 @@ mod tests {
         }
         pictures.used(&card.queue.submit([]).unwrap());
         assert_eq!(told.borrow().used, 1);
+    }
+
+    #[test]
+    fn the_last_picture_stays_for_a_while_and_then_it_goes() {
+        let (mut pictures, told, _card) = pictures();
+        for (now, find, faded) in [
+            (0.0, NEW, 0.0),
+            (1.0, NOBODY, 0.0),
+            (5.9, NOBODY, 0.0),
+            (7.0, NOBODY, 0.5),
+            // It is there again, but has no picture yet.
+            (7.5, SAME, 0.75),
+            (9.0, NOBODY, 1.0),
+            (60.0, NOBODY, 1.0),
+            (61.0, NEW, 0.0),
+            (62.0, SAME, 0.0),
+            (63.0, NOBODY, 0.0),
+            (69.0, NOBODY, 0.5),
+        ] {
+            told.borrow_mut().finds = vec![Ok(find)];
+            pictures.look(&["klip"], now);
+            let newest = pictures.newest("klip");
+            assert!(newest.picture.is_some());
+            assert_eq!(newest.faded, faded, "{now}");
+        }
     }
 
     #[test]

@@ -22,9 +22,12 @@ const PICTURES: &str = "fps=source_fps/ceil(source_fps/30.01),\
 /// A film may last so many seconds: a minute of it takes 2 GB of the disk.
 const LONGEST: f64 = 600.0;
 
-/// What ffmpeg makes, and what it says. Nobody can send files with such names.
-const MADE: &str = ".made.mov";
-const SAID: &str = ".said.txt";
+/// What ffmpeg makes, and what it says. Nobody can send files with such names. When the program breaks
+/// down its ffmpeg goes on, so each start has names of its own.
+fn own_names() -> [String; 2] {
+    let id = std::process::id();
+    [format!(".made-{id}.mov"), format!(".said-{id}.txt")]
+}
 
 /// The last part of a finished film can still come again for so long: only the answer was lost.
 const REPEAT: Duration = Duration::from_secs(60);
@@ -200,7 +203,7 @@ impl Films {
     pub fn convert(&self, file: &str) {
         let _converting = lock(&self.converting);
         let made = self.finish(file);
-        for left in [MADE, SAID] {
+        for left in own_names() {
             let _ = fs::remove_file(self.new.join(left));
         }
         match made {
@@ -246,7 +249,7 @@ impl Films {
     /// Gives the name that it has in the menu. What went wrong is for people.
     fn finish(&self, file: &str) -> Result<String, &'static str> {
         let from = self.new.join(file);
-        let made = self.new.join(MADE);
+        let [made, said] = own_names().map(|name| self.new.join(name));
         let (title, end) = file.rsplit_once('.').unwrap_or((file, ""));
         let (ready, end) = match read(&from) {
             Ok(_) if is_photo(&from) => (from, end),
@@ -257,7 +260,7 @@ impl Films {
             }
             Err(why) => {
                 info!(file, why, "it has to be converted");
-                self.make(file, &made)?;
+                self.make(file, &made, &said)?;
                 (made, "mov")
             }
         };
@@ -288,7 +291,7 @@ impl Films {
         command
     }
 
-    fn make(&self, file: &str, to: &Path) -> Result<(), &'static str> {
+    fn make(&self, file: &str, to: &Path, said: &Path) -> Result<(), &'static str> {
         const MISSING: &str = "Na počítači so stenou chýba ffmpeg, bez neho sa video nedá prerobiť";
         const FAILED: &str = "Video sa nepodarilo prerobiť";
         let from = self.new.join(file);
@@ -306,13 +309,12 @@ impl Films {
             return Err("Video je dlhšie ako 10 minút, zabralo by priveľa miesta na disku");
         }
         // Into a file: a pipe that nobody reads would hold ffmpeg up.
-        let said = self.new.join(SAID);
         let out = {
             let mut work = lock(&self.work);
             if work.has_ended {
                 return Err(FAILED);
             }
-            let errors = File::create(&said).map_err(|_| FAILED)?;
+            let errors = File::create(said).map_err(|_| FAILED)?;
             let mut command = self.ffmpeg();
             command.args(["-v", "error", "-nostats", "-progress", "pipe:1", "-i"]);
             command.arg(&from);
@@ -335,7 +337,7 @@ impl Films {
         let child = lock(&self.work).child.take();
         let ended = child.map(|mut child| child.wait());
         if !matches!(ended, Some(Ok(status)) if status.success()) {
-            let said = fs::read_to_string(&said).unwrap_or_default();
+            let said = fs::read_to_string(said).unwrap_or_default();
             let said: String = said.chars().take(2000).collect();
             warn!(file, said, "ffmpeg");
             return Err(FAILED);
