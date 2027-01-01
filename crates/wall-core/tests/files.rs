@@ -292,7 +292,8 @@ fn a_day_is_a_real_one() {
         "+027-01-03",
         "",
     ] {
-        assert!(strange.parse::<Day>().is_err(), "{strange}");
+        let why = strange.parse::<Day>().unwrap_err().to_string();
+        assert!(why.contains(&format!("„{strange}“")), "{why}");
     }
 }
 
