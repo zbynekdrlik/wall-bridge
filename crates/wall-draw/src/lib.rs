@@ -21,7 +21,8 @@ use std::path::Path;
 use std::sync::Arc;
 pub use still::Stills;
 use wall_core::{
-    Colour, Element, Fit, Laid, Layout, Look, Paint, Place, Said, Shadow, Shown, Source, Style,
+    Colour, Element, Fit, LARGEST, Laid, Layout, Look, Paint, Place, Said, Shadow, Shown, Source,
+    Style,
 };
 
 /// What the wall is drawn into.
@@ -439,13 +440,13 @@ fn dark(card: &Card, layout: &Layout) -> Result<Vec<Option<Picture>>, String> {
         if window.panel.shape.is_empty() {
             return Ok(None);
         }
-        // As fine as it is there, for all of the panel.
+        // As fine as it is there, for all of the panel. A picture of the card cannot be larger.
         let (to, from) = (window.to, window.from);
         let scale = [to.width / from.width, to.height / from.height];
         let scale = window.turn.sides(scale);
         let all = window.panel.place;
         let size = [all.width * scale[0], all.height * scale[1]];
-        let size = size.map(|side| side.round().max(1.0) as u32);
+        let size = size.map(|side| side.round().clamp(1.0, LARGEST as f32) as u32);
         let rgba = shape::dark(&window.panel.shape, size);
         let usage = wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST);
         let texture = card.target("the shape of a panel", FORMAT, size, usage);
