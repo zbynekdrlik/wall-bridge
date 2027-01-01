@@ -684,6 +684,46 @@ fn a_change_is_told_to_who_listens_and_nothing_else_is() {
     server.end();
 }
 
+/// The system holds a small message back while the one before it is not confirmed, and a browser confirms
+/// late when it has nothing to say: 40 ms on Linux (#71).
+#[test]
+fn that_something_is_done_is_told_right_after_the_change() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let url = format!("ws://{}/api/v1/ws", server.address);
+    let (mut socket, _) = tungstenite::connect(url).unwrap();
+    let mut was = None;
+    let mut gaps = Vec::new();
+    for id in 0..20 {
+        let value = format!("Text {id}");
+        let args = json!({
+            "day": "2027-01-03", "scene": "kazen", "element": "nazov", "value": value, "was": was,
+        });
+        let command =
+            json!({"type": "command", "id": id.to_string(), "name": "choose", "args": args});
+        socket.send(command.to_string().into()).unwrap();
+        let mut before = Instant::now();
+        loop {
+            let message = socket.read().unwrap();
+            let now = Instant::now();
+            if !message.is_text() {
+                continue;
+            }
+            let message: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            if message["type"] == "result" {
+                assert_eq!(message["ok"], true, "{message}");
+                gaps.push(now - before);
+                break;
+            }
+            before = now;
+        }
+        was = Some(value);
+    }
+    gaps.sort_unstable();
+    assert!(gaps[10] < Duration::from_millis(20), "{gaps:?}");
+    server.end();
+}
+
 #[test]
 fn the_numbers_of_ten_seconds_are_told() {
     let dir = folder();
