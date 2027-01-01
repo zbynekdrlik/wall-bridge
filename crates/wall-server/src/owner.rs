@@ -17,6 +17,9 @@ use wall_api::{Code, Command, Named, On, Output, State, Trouble, Wall};
 use wall_core::{Day, Layout, is_alike};
 use wstack_state::{Change, Done, Failed, Outcome, Request, Watch};
 
+/// The key of the picture that shows which panel is which. No file of a scene can have it.
+const PATTERN: &str = "";
+
 /// So many changes may wait for somebody who reads slowly. After that they get the whole state.
 const WAITING: usize = 256;
 
@@ -106,6 +109,10 @@ impl Owner {
         } else {
             self.order(Order::Off).and_then(|()| self.begin())
         };
+        let told = told.and_then(|()| match self.state.is_test {
+            true => self.test(true),
+            false => Ok(()),
+        });
         if let Err(why) = told {
             warn!(?why, "the stage is not another one");
         }
@@ -180,9 +187,12 @@ impl Owner {
                     _ => Ok(()),
                 }
             }
-            Command::Start { .. } | Command::Again {} if was == PowerState::Off => {
+            Command::Start { .. } | Command::Again {} | Command::Test { .. }
+                if was == PowerState::Off =>
+            {
                 Err(Failed::new(Code::Off, "the wall is off"))
             }
+            Command::Test { on } => self.test(on),
             Command::Start { scene, day } => {
                 let day = day.unwrap_or_else(|| self.store.now().days.next((self.today)()));
                 self.start(&scene, day, false)
@@ -207,6 +217,29 @@ impl Owner {
         }
     }
 
+    /// Shows which panel is which, or again the scene that was there.
+    fn test(&mut self, on: bool) -> Result<(), Failed<Code>> {
+        if !on && let Some(before) = self.on.clone() {
+            return self.order(Order::Scene(before, true));
+        }
+        let book = self.store.now();
+        let (mut scene, look) = (self.stage).pattern(book.fonts.first().map_or("", String::as_str));
+        if !on {
+            // Nothing was there.
+            scene.elements.clear();
+        }
+        let pattern = Started {
+            key: PATTERN.into(),
+            day: (self.today)(),
+            scene,
+            look: Arc::new(look),
+        };
+        self.order(Order::Scene(Arc::new(pattern), true))?;
+        // A scene that was asked for just before does not come any more.
+        self.state.coming = None;
+        Ok(())
+    }
+
     fn start(&mut self, key: &str, day: Day, at_once: bool) -> Result<(), Failed<Code>> {
         let started = prepared(&self.store.now(), key, day)
             .ok_or_else(|| Failed::new(Code::NotFound, format!("there is no scene {key:?}")))?;
@@ -217,7 +250,11 @@ impl Owner {
 
     fn hear(&mut self, news: News) {
         match news {
+            News::On(started) if started.key == PATTERN => {
+                self.state.is_test = !started.scene.elements.is_empty();
+            }
             News::On(started) => {
+                self.state.is_test = false;
                 let kept = Kept {
                     scene: started.key.clone(),
                     day: started.day,
@@ -252,6 +289,7 @@ impl Owner {
         self.state.is_off = self.power == PowerState::Off && !*self.is_on.borrow_and_update();
         if self.state.is_off {
             (self.on, self.state.coming) = (None, None);
+            self.state.is_test = false;
             self.found.clear();
             self.state.output = Output::default();
         }

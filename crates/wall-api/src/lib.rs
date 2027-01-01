@@ -33,6 +33,8 @@ pub struct State {
     pub version: String,
     /// Nothing is drawn or sent until somebody turns it on again.
     pub is_off: bool,
+    /// Instead of the scene every panel shows its name.
+    pub is_test: bool,
     /// The scene on the wall. None when none was started yet.
     pub on: Option<On>,
     /// The key of a scene that was started and comes as soon as its films are open.
@@ -134,6 +136,8 @@ pub enum Command {
     Start { scene: String, day: Option<Day> },
     /// Puts on the wall what was changed since its scene came.
     Again {},
+    /// Shows the name and the points of every panel on it, until a scene is started or this is turned off.
+    Test { on: bool },
     /// Turns the wall on or off. It stays so over a restart.
     Turn { on: bool },
     /// Chooses a film or a text of a scene for a day. The wall stays as it is.
@@ -154,6 +158,15 @@ pub enum Command {
     /// Changes the stage, also under a scene that is on it. With other outputs the wall is dark for a
     /// moment.
     Stage { to: Box<Layout>, was: Box<Layout> },
+}
+
+/// A stage that was made in another program.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct Preset {
+    pub stage: Layout,
+    /// What of it could not be taken over. In Slovak, for people.
+    pub notes: Vec<String>,
 }
 
 /// Why something was not done.

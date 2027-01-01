@@ -82,10 +82,15 @@ fn an_ai_sees_what_there_is_to_choose() {
         "films",
         "scenes",
         "show_films",
+        "stage",
         "styles",
     ];
     assert_eq!(names, all);
     assert!(how.contains("`draw_scene`"), "{how}");
+
+    let stage = told_json(&server, "stage", json!({}));
+    assert_eq!(stage["size"], json!([2580.0, 360.0]));
+    assert_eq!(stage["panel"][1]["name"], "stred");
 
     let scenes = told_json(&server, "scenes", sunday());
     let film = json!({"element": "film", "kind": "film", "value": "red.mov"});

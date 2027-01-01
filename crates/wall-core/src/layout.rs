@@ -369,8 +369,8 @@ impl Layout {
         windows
     }
 
-    /// The output that shows all of the stage, and the row in which it begins: an overview, or one that is
-    /// the stage point by point.
+    /// The output that shows all of the stage and nothing beside it, and the row in which it begins: an
+    /// overview of the same shape, or one that is the stage point by point.
     pub fn whole(&self) -> Option<(u32, &Output)> {
         let is_whole = |(_, output): &(u32, &Output)| {
             let is_there = |panel: &Panel| {
@@ -379,7 +379,15 @@ impl Layout {
             };
             output.size.map(|side| side as f32) == self.size && self.panels.iter().all(is_there)
         };
-        let overview = self.rows().find(|(_, output)| output.overview);
+        let is_full = |(_, output): &(u32, &Output)| {
+            let [width, height] = output.size.map(|side| side as f32);
+            let shape = self.size[0] / self.size[1];
+            // To a point: its sides are whole numbers.
+            let is_near =
+                (width / shape - height).abs() < 1.0 || (height * shape - width).abs() < 1.0;
+            output.overview && is_near
+        };
+        let overview = self.rows().find(is_full);
         overview.or_else(|| self.rows().find(is_whole))
     }
 

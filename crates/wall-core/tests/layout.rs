@@ -269,18 +269,14 @@ fn what_cannot_be_right_with_a_stage_is_named() {
         wrong(|l| l.outputs[2].size[0] = 0),
         [Unfit::OutputSize(at("prehľad"))]
     );
-    // Seven of them fit, and one point more does not.
-    assert_eq!(wrong(|l| l.outputs[2].size[1] = LARGEST - 1720), []);
+    // All of them fit, with the 339 of the view for the page, and one point more does not.
+    assert_eq!(wrong(|l| l.outputs[2].size[1] = LARGEST - 2059), []);
     assert_eq!(
-        wrong(|l| l.outputs[2].size[1] = LARGEST - 1719),
+        wrong(|l| l.outputs[2].size[1] = LARGEST - 2058),
         [Unfit::Large([1920, LARGEST + 1])]
     );
-    // The view for the page would not fit any more.
-    let crowded = wrong(|l| {
-        l.outputs[2].overview = false;
-        l.outputs[2].size[1] = LARGEST - 1720;
-    });
-    assert_eq!(crowded, [Unfit::Large([1920, LARGEST + 339])]);
+    // One that is this view needs no other.
+    assert_eq!(wrong(|l| l.outputs[2].size = [1900, 500]), []);
     assert_eq!(
         wrong(|l| l.panels[0].place.width = 0.0),
         [Unfit::Place(at("ľavé"))]
@@ -423,7 +419,8 @@ fn the_page_has_a_picture_of_every_stage() {
     assert_eq!(hall.drawn(), hall);
     assert_eq!(hall.view(), hall);
     // Here an output is for that.
-    let stage = layout();
+    let mut stage = layout();
+    stage.outputs[2].size = [950, 250];
     let (top, whole) = stage.whole().unwrap();
     assert_eq!((top, whole.name.as_str()), (1720, "prehľad"));
     assert_eq!(stage.drawn(), stage);
@@ -438,6 +435,12 @@ fn the_page_has_a_picture_of_every_stage() {
     // 1900 x 500 as it fits into 1290 x 720.
     assert_eq!((top, whole.size, whole.overview), (1720, [1290, 339], true));
     assert_eq!(drawn.windows().len(), stage.windows().len() + 4);
+    assert_eq!(stage.view().points(), [1290, 339]);
+    // One of another shape has something beside the stage, which would be taken for a part of it.
+    let mut stage = layout();
+    stage.outputs[2].size = [1920, 1080];
+    assert_eq!(stage.whole(), None);
+    assert_eq!(stage.drawn().outputs[3].size, [1290, 339]);
     assert_eq!(stage.view().points(), [1290, 339]);
     // A panel that lies elsewhere in the output than it hangs is not as people see it.
     let mut turned = Layout::default();

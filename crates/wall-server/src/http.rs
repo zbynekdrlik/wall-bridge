@@ -28,7 +28,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 use tracing::info;
-use wall_api::{Code, Command, Wall};
+use wall_api::{Code, Command, Preset, Wall};
 use wall_core::Day;
 use wstack_state::{Body, Door, Failed, Link, Outcome, Place, Refused, Who};
 
@@ -139,6 +139,19 @@ async fn bring(
 fn shown(View { packed, is_whole }: View) -> Response {
     let keep = "private, max-age=86400, immutable";
     picture(packed, if is_whole { keep } else { "no-store" })
+}
+
+/// What an output preset of Arena says of a stage. Nothing is changed by it.
+async fn preset(text: String) -> Result<Json<Preset>, Failed<Code>> {
+    let read = wall_arena::stage(&text);
+    let read = read.map_err(|why| Failed::new(Code::Unfit, why.to_string()))?;
+    let wrong = read.layout.check().into_iter().map(|one| one.to_string());
+    let notes = read.notes.into_iter().chain(wrong).collect();
+    info!(stage = ?read.layout, ?notes, "a preset of Arena");
+    Ok(Json(Preset {
+        stage: read.layout,
+        notes,
+    }))
 }
 
 /// How the program is, for the icon beside the clock and for who watches over the rig.
@@ -274,6 +287,12 @@ pub fn router(
             "/media/{file}/{from}/{of}",
             put_with(bring, |op| op.summary("A part of a new film"))
                 .layer(DefaultBodyLimit::max(PART)),
+        )
+        .api_route(
+            "/preset",
+            post_with(preset, |op| {
+                op.summary("An output preset of Resolume Arena as a stage, which is not saved")
+            }),
         )
         .route("/stop", axum::routing::post(stop).layer(from_fn(near)))
         .with_state(own);

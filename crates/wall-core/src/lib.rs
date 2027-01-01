@@ -4,6 +4,7 @@
 mod day;
 mod layout;
 mod look;
+mod pattern;
 mod prepared;
 mod said;
 mod scene;
@@ -12,6 +13,7 @@ mod stage;
 pub use day::{Day, NoDay};
 pub use layout::{LARGEST, Laid, Layout, Output, Panel, Spot, To, Unfit, Window};
 pub use look::{Across, Colour, Down, Look, Outline, Shadow, Style};
+pub use pattern::shade;
 pub use prepared::{Chosen, Days, Prepared};
 pub use said::Said;
 pub use scene::{Element, Fit, Paint, Place, Scene, Source, Vignette, Words, Wrong};

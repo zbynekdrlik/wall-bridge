@@ -21,13 +21,13 @@ use wstack_state::{Failed, Link, Outcome};
 
 /// Pictures of films in one answer.
 const MOST: usize = 12;
-const INSTRUCTIONS: &str = "wall-bridge draws the scenes of an LED wall, 2580 x 360 points, for the \
+const INSTRUCTIONS: &str = "wall-bridge draws the scenes of an LED wall for the \
     services of a church: films, texts and the live words of other programs. People start the scenes; \
     these tools prepare them and change nothing that is on the wall. Start with `scenes`: it says what \
     can be chosen for a day in each scene, and what is chosen. `films` names the films and stills, \
     `show_films` shows them. Look at every scene with `draw_scene` before you save anything, with the \
     values and styles you want to have, and show the pictures to who asked for them. Then save with \
-    `choose`, one value after the other. A style of letters is for all scenes and all days: change one \
+    `choose`, one value after the other. `stage` says how large the wall is and where its panels hang. A style of letters is for all scenes and all days: change one \
     with `change_style` only when somebody asks for that.";
 
 #[derive(Clone)]
@@ -143,6 +143,13 @@ impl Tools {
         });
         let scenes: Vec<Value> = scenes.collect();
         pretty(&json!({ "day": day, "scenes": scenes, "troubles": state.troubles }))
+    }
+
+    /// The stage: its size, its panels with their places on it, and the outputs that feed them. A scene is
+    /// laid on the stage, and only what lies on a panel is seen.
+    #[tool(annotations(read_only_hint = true))]
+    async fn stage(&self) -> Result<String, String> {
+        pretty(&json!(*self.store.now().stage))
     }
 
     /// The films and stills that can be chosen, by the names of their files.

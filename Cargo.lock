@@ -4774,6 +4774,7 @@ dependencies = [
  "tungstenite",
  "ureq",
  "wall-api",
+ "wall-arena",
  "wall-core",
  "wall-draw",
  "wgpu",
@@ -5636,3 +5637,39 @@ checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
 dependencies = [
  "zune-core",
 ]
+
+[[patch.unused]]
+name = "film-source"
+version = "2.20.0"
+
+[[patch.unused]]
+name = "gpu-card"
+version = "2.20.0"
+
+[[patch.unused]]
+name = "layers"
+version = "2.20.0"
+
+[[patch.unused]]
+name = "lettering"
+version = "2.20.0"
+
+[[patch.unused]]
+name = "ndi-stream"
+version = "2.20.0"
+
+[[patch.unused]]
+name = "rig-service"
+version = "2.20.0"
+
+[[patch.unused]]
+name = "spout-in"
+version = "2.20.0"
+
+[[patch.unused]]
+name = "spout-names"
+version = "2.20.0"
+
+[[patch.unused]]
+name = "spout-out"
+version = "2.20.0"

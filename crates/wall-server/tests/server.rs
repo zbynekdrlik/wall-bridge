@@ -1209,11 +1209,109 @@ fn a_stage_can_be_changed_while_the_wall_is_off() {
     to["panel"][0]["place"] = json!([0, 0, 100, 100]);
     to["panel"][0]["to"][0]["at"] = json!([0, 0, 100, 100]);
     server.done("stage", json!({"to": to, "was": was}));
-    assert_eq!(server.state()["isOff"], true);
+    server.until(|state| state["isOff"] == true);
     server.done("turn", json!({"on": true}));
     // The one before is kept for a moment for who asks.
     server.wall_with(BLUE, |wall| {
         wall.is(40, 40, BLUE) && wall.is(60, 60, BLACK) && wall.is(440, 60, BLUE)
     });
+    server.end();
+}
+
+#[test]
+fn every_panel_shows_which_one_it_is_until_a_scene_comes() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    // The colour beside the name, on each of the three.
+    let shades = |wall: &Picture| [15, 445, 875].map(|x| wall.at(x, 15));
+    let is_pattern = |wall: &Picture| {
+        let [left, middle, right] = shades(wall);
+        let edges = [0, 430, 860].map(|x| wall.at(x, 50));
+        edges.iter().all(|edge| edge.iter().all(|one| *one > 150))
+            && left != middle
+            && middle != right
+            && wall.letters() > 300
+    };
+    let until = |is: &dyn Fn(&Picture) -> bool| {
+        let end = Instant::now() + SOON;
+        while !is(&server.picture("/wall.jpg")) {
+            assert!(Instant::now() < end, "it never was there");
+            sleep(Duration::from_millis(50));
+        }
+    };
+    // With nothing on the wall before it, and then over a scene.
+    for before in [None, Some("modra")] {
+        if let Some(scene) = before {
+            server.done("start", json!({"scene": scene}));
+            server.until(|state| state["on"]["scene"] == scene);
+        }
+        server.done("test", json!({"on": true}));
+        server.until(|state| state["isTest"] == true);
+        until(&is_pattern);
+        assert_eq!(server.state()["on"]["scene"], json!(before));
+        // It is right also after a panel was moved.
+        let was = server.state()["stage"].clone();
+        let mut to = was.clone();
+        to["panel"][0]["name"] = json!(format!("{}+", was["panel"][0]["name"].as_str().unwrap()));
+        server.done("stage", json!({"to": to, "was": was}));
+        assert_eq!(server.state()["isTest"], true);
+        until(&is_pattern);
+        server.done("test", json!({"on": false}));
+        server.until(|state| state["isTest"] == false);
+        let colour = if before.is_some() { BLUE } else { BLACK };
+        server.wall_with(colour, |wall| {
+            wall.is(430, 50, colour) && wall.is(640, 90, colour)
+        });
+    }
+    server.done("test", json!({"on": true}));
+    server.until(|state| state["isTest"] == true);
+    server.done("start", json!({"scene": "modra"}));
+    server.until(|state| state["isTest"] == false && state["on"]["scene"] == "modra");
+    server.wall(BLUE);
+
+    server.done("turn", json!({"on": false}));
+    let (status, said) = server.ask("test", json!({"on": true}));
+    assert_eq!((status, &said["error"]["code"]), (409, &json!("off")));
+    server.end();
+}
+
+#[test]
+fn a_preset_of_arena_is_read_and_changes_nothing() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let before = server.state();
+    let corners = |right: u32, bottom: u32| {
+        let corners = [(0, 0), (right, 0), (right, bottom), (0, bottom)];
+        let corners = corners.map(|(x, y)| format!(r#"<v x="{x}" y="{y}" />"#));
+        corners.concat()
+    };
+    let (from, to) = (corners(640, 360), corners(1280, 720));
+    let preset = format!(
+        r#"<XmlState name="A"><ScreenSetup name="ScreenSetup">
+        <CurrentCompositionTextureSize width="640" height="360" /><screens>
+        <Screen name="LED"><OutputDevice><OutputDeviceCapture name="DeckLink_SDI 8" /></OutputDevice>
+        <layers><Slice uniqueId="1"><Params name="Common"><Param name="Name" value="stred" /></Params>
+        <Params name="Input"><ParamChoice name="Input Source" value="0:1" /></Params>
+        <InputRect orientation="0">{from}</InputRect><OutputRect orientation="0">{to}</OutputRect>
+        </Slice></layers></Screen></screens></ScreenSetup></XmlState>"#
+    );
+    let ask = |text: &str| {
+        let agent = ureq::Agent::config_builder().http_status_as_error(false);
+        let agent: ureq::Agent = agent.build().into();
+        let mut answer = agent.post(server.url("/preset")).send(text).unwrap();
+        let said: Value = answer.body_mut().read_json().unwrap();
+        (answer.status().as_u16(), said)
+    };
+    let (status, said) = ask(&preset);
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(said["stage"]["size"], json!([640.0, 360.0]));
+    let place = json!([0.0, 0.0, 1280.0, 720.0]);
+    let to = json!([{"output": "LED", "at": place}]);
+    assert_eq!(said["stage"]["panel"][0]["to"], to);
+    let note = "výstup „LED“ išiel cez „DeckLink_SDI 8“, jeho rozmer v súbore nie je";
+    assert_eq!(said["notes"], json!([note]));
+    let (status, said) = ask("<XmlState></XmlState>");
+    assert_eq!((status, &said["error"]["code"]), (422, &json!("unfit")));
+    assert_eq!(server.state()["stage"], before["stage"]);
     server.end();
 }

@@ -35,6 +35,7 @@ toml = "0.8"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+wall-arena = { path = "../wall-arena" }
 wall-api = { path = "../wall-api", features = ["schema"] }
 wall-core = { path = "../wall-core" }
 wall-draw = { path = "../wall-draw" }
