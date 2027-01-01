@@ -73,7 +73,11 @@ fn main() -> ExitCode {
 }
 
 fn serve(root: &Path) -> anyhow::Result<()> {
-    let config = Config::read(&root.join("config.toml"))?;
+    let config = Config::read(root)?;
+    if let Some(keep_off) = config.ndi.as_ref().and_then(|ndi| ndi.keep_off.as_ref()) {
+        // SAFETY: there is only the thread that writes the log, and that reads no such variable.
+        unsafe { std::env::set_var("NSTACK_KEEP_OFF", keep_off) };
+    }
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
         let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.port));

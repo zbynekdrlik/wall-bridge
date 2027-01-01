@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 typedef struct { const char *name, *groups; bool clock_video, clock_audio; } Wanted;
@@ -34,6 +35,8 @@ bool NDIlib_initialize(void) {
 
 void *NDIlib_send_create(const Wanted *wanted) {
     FILE *file = fopen(wanted->name, "a");
+    const char *keep_off = getenv("NSTACK_KEEP_OFF");
+    if (file && keep_off) fprintf(file, "not in %s\n", keep_off);
     if (file && (wanted->groups || wanted->clock_video || wanted->clock_audio)) fputs("strange\n", file);
     return file;
 }

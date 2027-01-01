@@ -1,6 +1,8 @@
 //! The program itself, as it is started on the computer of the wall.
 
 mod folder;
+#[cfg(unix)]
+mod ndi;
 
 use folder::{ffmpeg, folder};
 use std::fs;
@@ -34,7 +36,17 @@ fn it_runs_until_it_is_asked_to_end_and_writes_its_log() {
     let port = free.local_addr().unwrap().port();
     drop(free);
     let ffmpeg = ffmpeg();
-    let config = format!("port = {port}\nffmpeg = '{}'\n", ffmpeg.display());
+    // The library lies in the folder, and what the program sends stays out of the sound's network.
+    #[cfg(unix)]
+    let ndi = {
+        ndi::library(root.path());
+        let source = root.path().join("source");
+        let ndi = "[ndi]\nlibrary = './ndi.so'\nkeep_off = '10.0.0.0/8'";
+        format!("{ndi}\nname = '{}'\n", source.display())
+    };
+    #[cfg(windows)]
+    let ndi = "";
+    let config = format!("port = {port}\nffmpeg = '{}'\n{ndi}", ffmpeg.display());
     fs::write(root.path().join("config.toml"), config).unwrap();
     let mut command = program();
     command.arg("--root").arg(root.path());
@@ -56,6 +68,12 @@ fn it_runs_until_it_is_asked_to_end_and_writes_its_log() {
         sleep(Duration::from_millis(50));
     };
     assert!(ended.success(), "{ended:?}");
+    #[cfg(unix)]
+    {
+        let sent = fs::read_to_string(root.path().join("source")).unwrap();
+        assert!(sent.starts_with("not in 10.0.0.0/8\n"), "{sent}");
+        assert!(sent.ends_with("end\n"), "{sent}");
+    }
     let log = log(root.path());
     assert!(
         log.contains("listens") && log.contains("the wall ends"),

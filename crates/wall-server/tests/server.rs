@@ -4,6 +4,8 @@ mod folder;
 #[cfg(windows)]
 #[path = "../../spout-in/tests/help/mod.rs"]
 mod help;
+#[cfg(unix)]
+mod ndi;
 
 use film_source::Kind;
 use film_source::write::{Loop, alike, plain};
@@ -214,13 +216,14 @@ fn what_is_prepared_is_in_the_still_and_on_the_wall_only_when_it_is_asked_for() 
     );
     assert_eq!(state["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(state["fonts"], json!(["Anton-Regular.ttf"]));
+    // Before the first picture the program says of itself that nothing is drawn yet.
+    assert!(server.picture("/wall.jpg").is(600, 90, BLACK));
     let status = server.status();
     assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         (&status["health"], &status["problems"]),
         (&json!("ok"), &json!([]))
     );
-    assert!(server.picture("/wall.jpg").is(600, 90, BLACK));
 
     // The nearest day that was prepared is the one that counts.
     server.choose("2027-01-03", "nazov", "POKOJ", None);
@@ -363,20 +366,15 @@ fn what_is_off_stays_off_until_it_is_turned_on() {
     server.end();
 }
 
-/// The one that stands in for it is built here, for which Windows has no compiler at hand.
 #[cfg(unix)]
 #[test]
 fn what_is_drawn_goes_over_the_network_until_it_is_turned_off() {
     let dir = folder();
-    let [library, source] = ["ndi.so", "source"].map(|name| dir.path().join(name));
-    let code = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ndi.c");
-    let mut compiler = std::process::Command::new("cc");
-    compiler.args(["-shared", "-fPIC", "-pthread", "-o"]);
-    let built = compiler.arg(&library).arg(code).status().unwrap();
-    assert!(built.success());
+    let source = dir.path().join("source");
     let ndi = Ndi {
         name: source.display().to_string(),
-        library,
+        library: ndi::library(dir.path()),
+        keep_off: None,
     };
     let sent = || fs::read_to_string(&source).unwrap_or_default();
     let until = |is: &dyn Fn(&str) -> bool| {

@@ -81,8 +81,12 @@ impl Rig {
         let mut problems: Vec<String> = troubles
             .map(|trouble| format!("{}: {}", trouble.place, trouble.what))
             .collect();
+        // The card and the sender are not open yet, or do not open.
+        let is_late = !state.is_off && !*self.is_on.borrow();
         if !is_there {
             problems.push("program neodpovedá".into());
+        } else if is_late {
+            problems.push("obraz sa ešte nekreslí".into());
         }
         let power = if state.is_off {
             PowerState::Off
@@ -123,7 +127,7 @@ impl Rig {
             machine: self.machine.clone(),
             state: power,
             switchable: true,
-            health: match (is_there, problems.is_empty()) {
+            health: match (is_there && !is_late, problems.is_empty()) {
                 (true, true) => "ok",
                 (true, false) => "warn",
                 (false, _) => "bad",
@@ -150,11 +154,12 @@ mod tests {
     use serde_json::json;
     use wall_api::{On, Output, Trouble};
 
-    fn rig() -> (Rig, watch::Sender<BTreeSet<Program>>) {
+    fn rig() -> (Rig, watch::Sender<BTreeSet<Program>>, watch::Sender<bool>) {
         let config = Config {
             ndi: Some(Ndi {
                 name: "wall".into(),
                 library: "n.dll".into(),
+                keep_off: None,
             }),
             machine: Some(Machine {
                 name: "songs-snv".into(),
@@ -164,16 +169,14 @@ mod tests {
         };
         let silent = watch::Sender::new(BTreeSet::new());
         let programs = vec![(Program::Presenter, "ws://presenter.lan:81/live?x=1".into())];
-        let is_on = watch::channel(true).1;
-        (
-            Rig::new(&config, programs, silent.subscribe(), is_on),
-            silent,
-        )
+        let is_on = watch::Sender::new(true);
+        let rig = Rig::new(&config, programs, silent.subscribe(), is_on.subscribe());
+        (rig, silent, is_on)
     }
 
     #[test]
     fn the_rig_is_told_how_the_wall_is() {
-        let (rig, silent) = rig();
+        let (rig, silent, is_on) = rig();
         let mut state = State {
             on: Some(On {
                 scene: "kazen".into(),
@@ -231,6 +234,13 @@ mod tests {
             ..State::default()
         };
         silent.send_replace(BTreeSet::new());
+        is_on.send_replace(false);
+        let now = told(Some(&State::default()));
+        assert_eq!(
+            (&now["state"], &now["health"]),
+            (&json!("on"), &json!("bad"))
+        );
+        assert_eq!(now["problems"], json!(["obraz sa ešte nekreslí"]));
         let now = told(Some(&off));
         assert_eq!(
             (&now["state"], &now["health"]),

@@ -29,6 +29,8 @@ pub struct Ndi {
     pub name: String,
     /// The file of the library that sends it.
     pub library: PathBuf,
+    /// The networks where it is not to appear, as nstack wants them: `10.77.7.0/24`.
+    pub keep_off: Option<String>,
 }
 
 impl Default for Config {
@@ -44,16 +46,33 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Without the file everything is as in the default.
-    pub fn read(file: &Path) -> anyhow::Result<Config> {
+    /// The file in this folder. Without it everything is as in the default.
+    pub fn read(root: &Path) -> anyhow::Result<Config> {
+        let file = root.join("config.toml");
         let name = || file.display().to_string();
-        match std::fs::read_to_string(file) {
-            // The mistake has its line in it.
-            Ok(text) => toml::from_str(&text).map_err(|why| anyhow!("{}: {why}", name())),
-            Err(why) if why.kind() == ErrorKind::NotFound => Ok(Config::default()),
-            Err(why) => Err(why).with_context(name),
-        }
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(why) if why.kind() == ErrorKind::NotFound => String::new(),
+            Err(why) => return Err(why).with_context(name),
+        };
+        // The mistake has its line in it.
+        let config = toml::from_str(&text).map_err(|why| anyhow!("{}: {why}", name()));
+        let mut config: Config = config?;
+        config.ffmpeg = within(root, config.ffmpeg);
+        config.ndi = config.ndi.map(|ndi| Ndi {
+            library: within(root, ndi.library),
+            ..ndi
+        });
+        Ok(config)
     }
+}
+
+/// Where a file is that is written without its whole path. A name alone the system looks for.
+fn within(root: &Path, file: PathBuf) -> PathBuf {
+    if file.components().count() == 1 {
+        return file;
+    }
+    root.join(file)
 }
 
 #[cfg(test)]
@@ -62,9 +81,20 @@ mod tests {
 
     fn read(text: &str) -> Result<Config, String> {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("config.toml");
-        std::fs::write(&file, text).unwrap();
-        Config::read(&file).map_err(|why| format!("{why:#}"))
+        std::fs::write(dir.path().join("config.toml"), text).unwrap();
+        Config::read(dir.path()).map_err(|why| format!("{why:#}"))
+    }
+
+    #[test]
+    fn a_file_is_looked_for_in_the_folder_of_the_program() {
+        let root = Path::new(if cfg!(windows) { r"C:\root" } else { "/root" });
+        for (file, wanted) in [
+            ("ffmpeg", PathBuf::from("ffmpeg")),
+            ("fetched/ffmpeg", root.join("fetched/ffmpeg")),
+            (root.to_str().unwrap(), root.into()),
+        ] {
+            assert_eq!(within(root, file.into()), wanted);
+        }
     }
 
     #[test]
@@ -73,11 +103,12 @@ mod tests {
             r#"
 port = 18930
 card = "4060"
-ffmpeg = 'C:\f\ffmpeg.exe'
+ffmpeg = "ffmpeg8"
 
 [ndi]
 name = "wall"
-library = 'C:\n\nstack.dll'
+library = "nstack.dll"
+keep_off = "10.77.7.0/24"
 
 [machine]
 name = "songs-snv"
@@ -87,10 +118,11 @@ addresses = ["10.77.9.26"]
         let wanted = Config {
             port: 18930,
             card: Some("4060".into()),
-            ffmpeg: r"C:\f\ffmpeg.exe".into(),
+            ffmpeg: "ffmpeg8".into(),
             ndi: Some(Ndi {
                 name: "wall".into(),
-                library: r"C:\n\nstack.dll".into(),
+                library: "nstack.dll".into(),
+                keep_off: Some("10.77.7.0/24".into()),
             }),
             machine: Some(Machine {
                 name: "songs-snv".into(),
@@ -105,7 +137,12 @@ addresses = ["10.77.9.26"]
     fn the_file_of_the_installer_says_how_it_is_without_it() {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../installer/config.toml");
         let text = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(read(&text).unwrap(), Config::default());
+        let config = read(&text).unwrap();
+        // That one the installer has fetched.
+        assert!(config.ffmpeg.ends_with("fetched/ffmpeg.exe"));
+        let ffmpeg = config.ffmpeg.clone();
+        let usual = Config::default();
+        assert_eq!(config, Config { ffmpeg, ..usual });
         // And what is in the remarks is right.
         let lines = text.lines().map(|line| {
             let key = line.strip_prefix("# ");
@@ -113,7 +150,8 @@ addresses = ["10.77.9.26"]
                 .unwrap_or("")
         });
         let all = read(&lines.collect::<Vec<_>>().join("\n")).unwrap();
-        assert!(all.ndi.is_some() && all.machine.is_some() && all.card.is_some());
+        assert!(all.ndi.unwrap().keep_off.is_some());
+        assert!(all.machine.is_some() && all.card.is_some());
         assert_eq!(all.port, PORT);
     }
 
@@ -132,11 +170,9 @@ addresses = ["10.77.9.26"]
     #[test]
     fn a_file_that_cannot_be_read_is_not_the_default() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
-            Config::read(&dir.path().join("none")).unwrap(),
-            Config::default()
-        );
+        assert_eq!(Config::read(dir.path()).unwrap(), Config::default());
         // It is a folder.
+        std::fs::create_dir(dir.path().join("config.toml")).unwrap();
         assert!(Config::read(dir.path()).is_err());
     }
 }

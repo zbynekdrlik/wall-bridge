@@ -98,7 +98,7 @@ pub async fn run(
         let (media, fonts) = (media.clone(), fonts.clone());
         let (part, ndi, pictures) = (config.card.clone(), config.ndi.clone(), sources.pictures);
         let open = move || {
-            let sender = ndi.as_ref().map(|Ndi { name, library }| {
+            let sender = ndi.as_ref().map(|Ndi { name, library, .. }| {
                 ndi::Sender::open(library, name).map_err(|why| anyhow!(why))
             });
             Ok(Tools {
