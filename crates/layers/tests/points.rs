@@ -789,6 +789,40 @@ fn a_shadow_goes_as_far_on_every_side() {
     }
 }
 
+/// It falls to the same side then.
+#[test]
+fn a_shadow_turns_with_its_layer() {
+    let card = card();
+    let card = card.as_ref().unwrap();
+    let with = |place| {
+        let look = Look {
+            shadow: Some(Shadow {
+                right: 3.0,
+                down: -2.0,
+                blur: 6.0,
+                colour: [1.0; 3],
+                share: Share::WHOLE,
+            }),
+            ..Default::default()
+        };
+        let one = Layer {
+            look,
+            ..layer(colour(RED), place)
+        };
+        card.draw(Ground::Black, &[one])
+    };
+    let turned = with(Place {
+        turn: 90.0,
+        ..place(24.0, 12.0, 16.0, 8.0)
+    });
+    let upright = with(place(28.0, 8.0, 8.0, 16.0));
+    for y in 0..CANVAS[1] {
+        for x in 0..CANVAS[0] {
+            turned.is(x, y, upright.at(x, y));
+        }
+    }
+}
+
 /// Of a shadow that is much larger than the canvas only a part is made. What is seen of it is the same.
 #[test]
 fn a_shadow_that_goes_over_the_canvas_is_as_soft_as_a_small_one() {
@@ -869,6 +903,27 @@ fn a_shadow_is_as_soft_as_its_layer() {
         let wanted = (share * 255.0_f32).round() as u8;
         assert!(red.abs_diff(wanted) <= 2, "{x}: {red} and not {wanted}");
     }
+}
+
+/// The picture that a shadow is made in begins here where the shadow does.
+#[test]
+fn a_soft_shadow_at_the_side_of_the_canvas_is_soft_once() {
+    let card = card();
+    let card = card.as_ref().unwrap();
+    let look = Look {
+        soft: [8.0, 0.0, 0.0, 0.0],
+        shadow: shadow(0.0, [1.0; 3]).map(|one| Shadow { right: 24.0, ..one }),
+        ..Default::default()
+    };
+    let one = Layer {
+        look,
+        ..layer(colour(WHITE), place(-24.0, 8.0, 16.0, 16.0))
+    };
+    let seen = card.draw(Ground::Black, &[one]);
+    // The middle of the point is 2.5 of 8 points away from the edge.
+    let soft = seen.at(2, 16)[0];
+    assert!(soft.abs_diff(80) <= 2, "{soft}");
+    seen.is(12, 16, WHITE);
 }
 
 #[test]

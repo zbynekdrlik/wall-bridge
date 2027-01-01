@@ -209,10 +209,12 @@ fn draw(
             troubles.clone_from(&found);
             let _ = news.send(News::Troubles(found));
         }
+        let drawn = ring.send(encoder, room).context("the card")?;
         let going = Going {
             began,
+            wrote: began.elapsed(),
             missed: beat.missed(),
-            drawn: ring.send(encoder, room).context("the card")?,
+            drawn,
         };
         wall.sent();
         // Who sends has the reason.

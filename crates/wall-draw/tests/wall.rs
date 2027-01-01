@@ -675,7 +675,9 @@ fn what_swells_is_larger_while_it_comes() {
     for (x, red) in [(796, 0), (799, 128), (900, 128), (904, 0)] {
         near(half.pixel(x, 180), [red, 0, 0, 255], 2);
     }
-    near(half.pixel(850, 128), [128, 0, 0, 255], 2);
+    for y in [128, 231] {
+        near(half.pixel(850, y), [128, 0, 0, 255], 2);
+    }
     let whole = wall.draw(10.0);
     near(whole.pixel(799, 180), BLACK, 0);
     near(whole.pixel(801, 180), RED, 0);

@@ -18,6 +18,8 @@ const ROUND: Duration = Duration::from_secs(10);
 /// A picture on its way.
 pub struct Going {
     pub began: Instant,
+    /// The card had the work after so long.
+    pub wrote: Duration,
     /// So many before it were left out.
     pub missed: u64,
     pub drawn: Drawn,
@@ -35,7 +37,7 @@ pub fn run(
     let mut round = Instant::now();
     for going in take {
         let picture = going.drawn.wait()?;
-        counter.drawn(going.began.elapsed(), going.missed);
+        counter.drawn(going.wrote, going.began.elapsed(), going.missed);
         if let Some(sender) = sender {
             sender.send(&picture, SIZE, RATE);
         }
