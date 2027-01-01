@@ -3,7 +3,7 @@
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use wall_core::{Day, Days, Look, Scene, Style};
+use wall_core::{Day, Days, Layout, Look, Scene, Style};
 use wstack_state::{Api, Never};
 
 /// Of the page and of this interface, when the settings of the computer say nothing else.
@@ -41,6 +41,8 @@ pub struct State {
     pub scenes: Vec<Named>,
     /// What people chose for each day.
     pub days: Days,
+    /// The panels that are played on, and the outputs that feed them.
+    pub stage: Layout,
     pub look: Look,
     /// The films and stills that can be chosen.
     pub media: Vec<String>,
@@ -149,6 +151,9 @@ pub enum Command {
         to: Box<Style>,
         was: Box<Style>,
     },
+    /// Changes the stage, also under a scene that is on it. With other outputs the wall is dark for a
+    /// moment.
+    Stage { to: Box<Layout>, was: Box<Layout> },
 }
 
 /// Why something was not done.
@@ -165,6 +170,8 @@ pub enum Code {
     Off,
     /// Somebody else has changed it meanwhile.
     Changed,
+    /// The stage cannot be like this. The message says why, in Slovak.
+    Unfit,
     /// The file could not be written.
     NotSaved,
     #[serde(other)]
@@ -180,6 +187,7 @@ impl wstack_state::Code for Code {
         match self {
             Code::NotFound => 404,
             Code::Changed | Code::Off => 409,
+            Code::Unfit => 422,
             _ => 500,
         }
     }

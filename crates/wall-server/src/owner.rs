@@ -14,7 +14,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::block_in_place;
 use tracing::{info, warn};
 use wall_api::{Code, Command, Named, On, Output, State, Trouble, Wall};
-use wall_core::{Day, is_alike};
+use wall_core::{Day, Layout, is_alike};
 use wstack_state::{Change, Done, Failed, Outcome, Request, Watch};
 
 /// So many changes may wait for somebody who reads slowly. After that they get the whole state.
@@ -35,6 +35,8 @@ pub struct Owner {
     told: Map<String, Value>,
     changes: broadcast::Sender<Change>,
     on: Option<Arc<Started>>,
+    /// The stage that is drawn.
+    stage: Arc<Layout>,
     /// What the drawing has found wrong.
     found: Vec<Trouble>,
 }
@@ -57,6 +59,7 @@ impl Owner {
             told: fields(&state),
             state,
             power: store.power(),
+            stage: store.now().stage.clone(),
             store,
             orders,
             films,
@@ -79,7 +82,7 @@ impl Owner {
 
     /// Turns the drawing on, with the scene that was on the wall last.
     fn begin(&mut self) -> Result<(), Failed<Code>> {
-        self.order(Order::On)?;
+        self.order(Order::On(self.stage.clone()))?;
         if let Some(Kept { scene, day }) = self.store.kept() {
             info!(scene, %day, "on the wall again");
             if self.start(&scene, day, true).is_err() {
@@ -90,6 +93,22 @@ impl Owner {
             }
         }
         Ok(())
+    }
+
+    /// Another stage counts at once. With other outputs all is opened anew.
+    fn stand(&mut self, stage: &Arc<Layout>) {
+        let last = std::mem::replace(&mut self.stage, stage.clone());
+        if self.power == PowerState::Off {
+            return;
+        }
+        let told = if last.outputs == stage.outputs {
+            self.order(Order::Stand(stage.clone()))
+        } else {
+            self.order(Order::Off).and_then(|()| self.begin())
+        };
+        if let Err(why) = told {
+            warn!(?why, "the stage is not another one");
+        }
     }
 
     fn order(&self, order: Order) -> Result<(), Failed<Code>> {
@@ -184,6 +203,7 @@ impl Owner {
             Command::Style { style, to, was } => {
                 self.store.style(&style, *to, &was).map_err(failed)
             }
+            Command::Stage { to, was } => self.store.stand(*to, &was).map_err(failed),
         }
     }
 
@@ -225,6 +245,9 @@ impl Owner {
     /// Takes over what is in the files now, and what it means for the scene that is on.
     fn look_up(&mut self) {
         let book = self.store.now();
+        if book.stage != self.stage {
+            self.stand(&book.stage);
+        }
         // At the start and while it is turned on it is not on yet, but it is not off either.
         self.state.is_off = self.power == PowerState::Off && !*self.is_on.borrow_and_update();
         if self.state.is_off {
@@ -238,6 +261,7 @@ impl Owner {
         });
         self.state.scenes = scenes.collect();
         self.state.days = book.days.clone();
+        self.state.stage = Layout::clone(&book.stage);
         self.state.look = book.look.clone();
         self.state.media.clone_from(&book.media);
         self.state.fonts.clone_from(&book.fonts);
@@ -315,6 +339,7 @@ fn failed(why: SaveError) -> Failed<Code> {
     let code = match why {
         SaveError::Changed(_) => Code::Changed,
         SaveError::Nothing(_) => Code::NotFound,
+        SaveError::Unfit(_) => Code::Unfit,
         SaveError::File(..) => Code::NotSaved,
     };
     Failed::new(code, why.to_string())

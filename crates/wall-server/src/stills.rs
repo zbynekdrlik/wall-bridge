@@ -8,12 +8,14 @@ use std::sync::Arc;
 use std::thread;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
-use wall_core::{Look, Scene};
+use wall_core::{Layout, Look, Scene};
 use wall_draw::Stills;
 
 pub struct Asked {
     /// For the log.
     pub what: String,
+    /// The stage that it is on.
+    pub layout: Arc<Layout>,
     pub scene: Scene,
     pub look: Arc<Look>,
     /// Gets also whether all of it is there.
@@ -27,15 +29,16 @@ pub fn start(
     fonts: PathBuf,
 ) -> io::Result<mpsc::Sender<Asked>> {
     let (ask, mut asked) = mpsc::channel::<Asked>(64);
-    let open = move || {
+    let open = move |view: &Arc<Layout>| {
         let card = crate::card(card.as_deref()).map_err(|why| why.to_string())?;
-        Stills::new(&card, &media, &fonts)
+        Stills::new(&card, view, &media, &fonts)
     };
     let work = move || {
         let mut stills: Option<Stills> = None;
         while let Some(asked) = asked.blocking_recv() {
             let Asked {
                 what,
+                layout,
                 scene,
                 look,
                 who,
@@ -44,8 +47,9 @@ pub fn start(
             if who.is_closed() {
                 continue;
             }
+            let view = Arc::new(layout.view());
             if stills.is_none() {
-                match open() {
+                match open(&view) {
                     Ok(opened) => stills = Some(opened),
                     Err(why) => {
                         warn!(why, "no card for stills");
@@ -54,13 +58,18 @@ pub fn start(
                 }
             }
             let Some(by) = &mut stills else { continue };
-            match by.take(&scene, &look) {
+            let stood = by.stand(&view);
+            let taken = stood.and_then(|()| {
+                let taken = by.take(&scene, &look);
+                taken.map_err(|why| why.to_string())
+            });
+            match taken {
                 Ok((still, troubles)) => {
                     info!(what, ?troubles, "a still");
                     let _ = who.send((still, troubles.is_empty()));
                 }
                 Err(why) => {
-                    warn!(%why, what, "no still");
+                    warn!(why, what, "no still");
                     // The next one gets a new card.
                     stills = None;
                 }

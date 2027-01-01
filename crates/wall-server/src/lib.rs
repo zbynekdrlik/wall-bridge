@@ -54,7 +54,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tracing::{error, info, warn};
 use views::Views;
-use wall_core::{Day, Said};
+use wall_core::{Day, Layout, Said};
 use wstack_https::{Https, Site, Store as Secrets};
 use wstack_state::Link;
 
@@ -110,16 +110,21 @@ pub async fn run(
     let wall = {
         let (media, fonts) = (media.clone(), fonts.clone());
         let (part, ndi, pictures) = (config.card.clone(), config.ndi.clone(), sources.pictures);
-        let open = move || {
-            let stream = ndi
-                .as_ref()
-                .map(|ndi| Stream::open(&ndi.name, Some(ndi.port), draw::RATE, Some(&ndi.library)));
+        let open = move |layout: &Layout| {
+            let mut streams = Vec::new();
+            for (ndi, (number, output)) in (ndi.iter())
+                .flat_map(|ndi| layout.outputs.iter().enumerate().map(move |it| (ndi, it)))
+            {
+                let (name, port) = ndi.source(number, &output.name);
+                info!(output = output.name, name, port, "goes out");
+                streams.push(Stream::open(&name, port, draw::RATE, Some(&ndi.library))?);
+            }
             Ok(Tools {
                 card: card(part.as_deref())?,
                 media: media.clone(),
                 fonts: fonts.clone(),
                 pictures: pictures.clone(),
-                stream: stream.transpose()?,
+                streams,
             })
         };
         let (lines, beats) = (lines.clone(), pulse.clone());

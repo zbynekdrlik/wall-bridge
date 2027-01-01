@@ -1,12 +1,13 @@
 //! Takes the pictures back from the card, sends them and counts them.
 
 use crate::count::Counter;
-use crate::draw::{News, SIZE};
+use crate::draw::News;
 use crate::memory;
 use crate::pulse::Pulse;
-use gpu_card::{Drawn, Picture, Still};
-use ndi_stream::{Frame, Stream};
-use std::sync::mpsc::Receiver;
+use gpu_card::{Drawn, Picture, RING, Still};
+use ndi_stream::{Frame, NdiError, Stream};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
@@ -38,40 +39,123 @@ pub struct Going {
     pub drawn: Drawn,
 }
 
-/// Until no more pictures come. Whoever asks gets the next one.
+/// A part of the picture, as wide as it says from the left edge on.
+#[derive(Debug, Clone, Copy)]
+pub struct Part {
+    pub top: u32,
+    pub size: [u32; 2],
+}
+
+impl Part {
+    /// Its rows, each with the rest of the picture behind it.
+    fn of<'a>(&self, picture: &'a Picture) -> &'a [u8] {
+        let [from, long] = [self.top, self.size[1]].map(|rows| rows as usize * picture.stride());
+        &picture.rgba()[from..from + long]
+    }
+
+    fn copy(&self, picture: &Picture) -> Still {
+        let [width, height] = self.size;
+        let rows = self.of(picture).chunks_exact(picture.stride());
+        let rows = rows.flat_map(|row| &row[..width as usize * 4]);
+        Still {
+            width,
+            height,
+            rgba: rows.copied().collect(),
+        }
+    }
+}
+
+/// A picture that is back from the card, for all who send a part of it.
+struct Back {
+    late: Duration,
+    began: Instant,
+    picture: Picture,
+}
+
+/// Who needs the pictures besides the streams.
+pub struct Others<'a> {
+    /// What of them people look at.
+    pub view: Part,
+    /// Whoever asks gets the next one.
+    pub asked: &'a mut mpsc::Receiver<oneshot::Sender<Still>>,
+    pub news: &'a mpsc::UnboundedSender<News>,
+    pub pulse: &'a Pulse,
+}
+
+/// Until no more pictures come. Every stream has a thread of its own: a large one takes some milliseconds
+/// for a picture, and the others do not wait for it.
 pub fn run(
     take: &Receiver<Going>,
-    stream: Option<&Stream>,
-    asked: &mut mpsc::Receiver<oneshot::Sender<Still>>,
-    news: &mpsc::UnboundedSender<News>,
-    pulse: &Pulse,
+    streams: &[(Part, Stream)],
+    others: Others,
+) -> anyhow::Result<()> {
+    thread::scope(|scope| {
+        let mut gives = Vec::new();
+        let mut threads = Vec::new();
+        for (number, (part, stream)) in streams.iter().enumerate() {
+            // Nobody waits here: there are never more pictures than the ring has. One who is slow keeps
+            // them, and then some are left out for all.
+            let (give, back) = sync_channel(RING);
+            let thread = thread::Builder::new().name(format!("send {number}"));
+            threads.push(thread.spawn_scoped(scope, move || send(&back, *part, stream))?);
+            gives.push(give);
+        }
+        let done = collect(take, gives, others);
+        for thread in threads {
+            let sent = thread.join();
+            sent.map_err(|_| anyhow::anyhow!("the sending broke down"))??;
+        }
+        done
+    })
+}
+
+fn send(back: &Receiver<Arc<Back>>, part: Part, stream: &Stream) -> Result<(), NdiError> {
+    for one in back {
+        wait(one.late, one.began);
+        let [width, height] = part.size;
+        stream.send(Frame {
+            width,
+            height,
+            stride: one.picture.stride(),
+            rgba: part.of(&one.picture),
+            solid: true,
+        })?;
+    }
+    Ok(())
+}
+
+fn collect(
+    take: &Receiver<Going>,
+    gives: Vec<SyncSender<Arc<Back>>>,
+    others: Others,
 ) -> anyhow::Result<()> {
     let mut counter = Counter::default();
     let mut round = Instant::now();
     for going in take {
+        let (late, began) = (going.late, going.began);
         let picture = going.drawn.wait()?;
-        counter.drawn(going.wrote, going.began.elapsed(), going.missed);
-        if let Some(stream) = stream {
-            wait(going.late, going.began);
-            let [width, height] = SIZE;
-            stream.send(Frame {
-                width,
-                height,
-                stride: picture.stride(),
-                rgba: picture.rgba(),
-                solid: true,
-            })?;
+        counter.drawn(going.wrote, began.elapsed(), going.missed);
+        let back = Arc::new(Back {
+            late,
+            began,
+            picture,
+        });
+        for give in &gives {
+            // Who does not take it any more has the reason.
+            if give.send(back.clone()).is_err() {
+                return Ok(());
+            }
         }
-        pulse.beat();
-        while let Ok(who) = asked.try_recv() {
-            let _ = who.send(copy(&picture));
+        others.pulse.beat();
+        while let Ok(who) = others.asked.try_recv() {
+            let _ = who.send(others.view.copy(&back.picture));
         }
         if round.elapsed() >= ROUND {
             round = Instant::now();
             let report = std::mem::take(&mut counter).report();
             let memory = memory::used();
             info!(%report, memory, "the last ten seconds");
-            let _ = news.send(News::Output(Output {
+            let _ = others.news.send(News::Output(Output {
                 pictures: report.pictures as u32,
                 missed: report.missed as u32,
                 p99_ms: report.p99 as f32,
@@ -80,17 +164,6 @@ pub fn run(
         }
     }
     Ok(())
-}
-
-/// Without the rest of its rows.
-fn copy(picture: &Picture) -> Still {
-    let row = SIZE[0] as usize * 4;
-    let rows = picture.rgba().chunks_exact(picture.stride());
-    Still {
-        width: SIZE[0],
-        height: SIZE[1],
-        rgba: rows.flat_map(|line| &line[..row]).copied().collect(),
-    }
 }
 
 #[cfg(test)]

@@ -1111,3 +1111,109 @@ fn a_spout_sender_is_on_the_wall_and_its_end_is_told() {
     server.wall([200; 3]);
     server.end();
 }
+
+/// Two panels far from each other, each with an output of its own.
+#[cfg(unix)]
+fn two_panels() -> Value {
+    json!({
+        "size": [2580, 360],
+        "output": [{"name": "ľavá", "size": [400, 100]}, {"name": "pravá", "size": [300, 200]}],
+        "panel": [
+            {"name": "vľavo", "place": [0, 0, 800, 200], "to": [{"output": "ľavá", "at": [0, 0, 400, 100]}]},
+            {"name": "vpravo", "place": [2280, 160, 300, 200], "to": [{"output": "pravá", "at": [0, 0, 300, 200]}]},
+        ],
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn every_output_of_a_stage_goes_out_on_its_own_and_the_page_sees_all_of_it() {
+    let dir = folder();
+    let source = dir.path().join("source");
+    let ndi = Ndi {
+        name: source.display().to_string(),
+        library: library(),
+        port: 6059,
+        keep_off: None,
+    };
+    let server = Server::with(dir.path(), Some(ndi));
+    let until = |output: &str, line: &str| {
+        let source = dir.path().join(format!("source{output}"));
+        let end = Instant::now() + SOON;
+        loop {
+            let sent = fs::read_to_string(&source).unwrap_or_default();
+            if sent.ends_with(line) {
+                break;
+            }
+            let last = sent.lines().last();
+            assert!(Instant::now() < end, "{output}: {last:?} and not {line:?}");
+            sleep(Duration::from_millis(20));
+        }
+    };
+    server.done("start", json!({"scene": "kazen"}));
+    until("", "2580x360 RGBX 60/1 kind 1 255,0,0\n");
+
+    // The scene goes on, on another stage.
+    let hall = server.state()["stage"].clone();
+    server.done("stage", json!({"to": two_panels(), "was": hall}));
+    until("", "400x100 RGBX 60/1 kind 1 255,0,0\n");
+    until(" pravá", "300x200 RGBX 60/1 kind 1 255,0,0\n");
+    let all = server.wall_with(RED, |wall| wall.is(1289, 179, RED));
+    // People see each panel where it hangs, and nothing between them.
+    assert!(all.is(395, 95, RED) && all.is(1145, 85, RED));
+    for (x, y) in [(405, 10), (10, 105), (700, 90), (1200, 75), (1135, 120)] {
+        assert!(all.is(x, y, BLACK), "{x} {y}: {:?}", all.at(x, y));
+    }
+    let still = server.picture("/still/2027-01-02/modra");
+    assert!(still.is(10, 10, BLUE) && still.is(700, 90, BLACK));
+
+    // A panel is moved under it, and nothing is opened anew for that.
+    let mut moved = two_panels();
+    moved["panel"][0]["place"][0] = json!(1000);
+    let was = server.state()["stage"].clone();
+    server.done("stage", json!({"to": moved, "was": was}));
+    server.wall_with(BLACK, |wall| {
+        wall.is(510, 10, RED) && wall.is(10, 10, BLACK)
+    });
+    let sent = fs::read_to_string(&source).unwrap();
+    assert_eq!(sent.matches("end\n").count(), 1);
+
+    // What was seen before is not there any more, and what cannot be is refused.
+    let late = server.ask("stage", json!({"to": two_panels(), "was": hall}));
+    assert_eq!((late.0, &late.1["error"]["code"]), (409, &json!("changed")));
+    let mut beside = moved.clone();
+    beside["panel"][0]["to"][0]["at"][0] = json!(10);
+    let (status, said) = server.ask("stage", json!({"to": beside, "was": moved}));
+    assert_eq!((status, &said["error"]["code"]), (422, &json!("unfit")));
+    let why = "panel „vľavo“ sa nezmestí do výstupu „ľavá“";
+    assert_eq!(said["error"]["message"], why);
+    server.end();
+
+    // It is there again after a restart.
+    fs::write(&source, "").unwrap();
+    let server = Server::start(dir.path());
+    assert_eq!(server.state()["stage"]["panel"][0]["place"][0], 1000.0);
+    server.wall_with(BLACK, |wall| wall.is(510, 10, RED));
+    server.end();
+}
+
+#[test]
+fn a_stage_can_be_changed_while_the_wall_is_off() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    server.done("start", json!({"scene": "modra"}));
+    server.wall(BLUE);
+    server.done("turn", json!({"on": false}));
+    let was = server.state()["stage"].clone();
+    let mut to = was.clone();
+    to["panel"][0]["place"] = json!([0, 0, 100, 100]);
+    to["panel"][0]["to"][0]["at"] = json!([0, 0, 100, 100]);
+    server.done("stage", json!({"to": to, "was": was}));
+    assert_eq!(server.state()["isOff"], true);
+    server.done("turn", json!({"on": true}));
+    // The one before is kept for a moment for who asks.
+    server.wall_with(BLUE, |wall| {
+        wall.is(40, 40, BLUE) && wall.is(60, 60, BLACK) && wall.is(440, 60, BLUE)
+    });
+    server.end();
+}

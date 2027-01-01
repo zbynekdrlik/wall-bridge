@@ -1,6 +1,5 @@
 //! The pictures that people look at: of the wall as it is, and of how something will be on it.
 
-use crate::draw::SIZE;
 use crate::owner;
 use crate::stills::Asked;
 use crate::store::Book;
@@ -12,11 +11,11 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, timeout};
 use wall_api::Code;
-use wall_core::{CANVAS, Day, Element, Fit, Look, Paint, Place, Scene, Source};
+use wall_core::{Day, Element, Look, Place, Scene, Source};
 use wstack_state::Failed;
 
-/// A picture on the page is this large: half of the wall.
-const SMALL: [u32; 2] = [SIZE[0] / 2, SIZE[1] / 2];
+/// A picture on the page fits into this: half of the wall of the hall is as wide.
+const SMALL: [f32; 2] = [1290.0, 720.0];
 const QUALITY: u8 = 85;
 /// The picture of the wall is made so often at most, however many pages look at it.
 const FRESH: Duration = Duration::from_millis(400);
@@ -71,51 +70,38 @@ impl Views {
         let started = owner::prepared(book, key, day)
             .ok_or_else(|| Failed::new(Code::NotFound, format!("there is no scene {key:?}")))?;
         let what = format!("{day} {key}");
-        self.still(what, started.scene, started.look).await
+        self.still(what, book, started.scene, started.look).await
     }
 
-    /// A film or a still alone on the wall.
+    /// A film or a still alone over the whole stage.
     pub async fn medium(&self, book: &Book, file: String) -> Result<View, Failed<Code>> {
         if !book.media.contains(&file) {
             let what = format!("there is no film {file:?}");
             return Err(Failed::new(Code::NotFound, what));
         }
-        let alone = Element {
-            name: file.clone(),
-            source: Source::File(file.clone()),
-            place: Place {
-                left: 0.0,
-                top: 0.0,
-                width: CANVAS[0],
-                height: CANVAS[1],
-                turn: 0.0,
-            },
-            fit: Fit::Cover,
-            style: None,
-            paint: Paint::default(),
-            prepared: false,
-            gives_way: false,
-            fade: None,
-            swells: false,
-        };
+        let [width, height] = book.stage.size;
+        let all = Place::from([0.0, 0.0, width, height]);
+        let alone = Element::new(&file, Source::File(file.clone()), all);
         let alone = Scene {
             name: String::new(),
             fade: 0.0,
             order: 0,
             elements: vec![alone],
         };
-        self.still(file, alone, Arc::default()).await
+        self.still(file, book, alone, Arc::default()).await
     }
 
     async fn still(
         &self,
         what: String,
+        book: &Book,
         scene: Scene,
         look: Arc<Look>,
     ) -> Result<View, Failed<Code>> {
         let (who, still) = oneshot::channel();
         let asked = Asked {
             what,
+            layout: book.stage.clone(),
             scene,
             look,
             who,
@@ -142,12 +128,20 @@ fn unavailable(what: &str) -> Failed<Code> {
     Failed::new(Code::Unavailable, what)
 }
 
+/// As large as it is on the page, in points.
+fn small(size: [u32; 2]) -> [u32; 2] {
+    let parts = [0, 1].map(|side| SMALL[side] / size[side] as f32);
+    let scale = parts[0].min(parts[1]).min(1.0);
+    size.map(|side| ((side as f32 * scale).round() as u32).max(1))
+}
+
 /// Smaller and packed, beside everything else.
 async fn jpeg(still: Still) -> Option<Bytes> {
     let pack = move || {
-        let small = still.smaller(SMALL);
+        let size = small([still.width, still.height]);
+        let small = still.smaller(size);
         let mut packed = Vec::new();
-        let [width, height] = SMALL.map(|side| side as u16);
+        let [width, height] = size.map(|side| side as u16);
         let encoder = Encoder::new(&mut packed, QUALITY);
         let done = encoder.encode(&small.rgba, width, height, ColorType::Rgba);
         done.ok().map(|()| Bytes::from(packed))
@@ -160,6 +154,14 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
+    #[test]
+    fn a_picture_is_as_large_as_the_page_needs_it() {
+        assert_eq!(small([2580, 360]), [1290, 180]);
+        assert_eq!(small([1920, 1080]), [1280, 720]);
+        assert_eq!(small([700, 300]), [700, 300]);
+        assert_eq!(small([8192, 1]), [1290, 1]);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn one_picture_of_the_wall_is_for_all_who_ask_at_about_the_same_time() {
         let (wall, mut asked) = mpsc::channel::<oneshot::Sender<Still>>(8);
@@ -169,7 +171,7 @@ mod tests {
         tokio::spawn(async move {
             while let Some(who) = asked.recv().await {
                 count.fetch_add(1, SeqCst);
-                let [width, height] = SIZE;
+                let [width, height] = [2580, 360];
                 let rgba = vec![0; (width * height * 4) as usize];
                 let _ = who.send(Still {
                     width,

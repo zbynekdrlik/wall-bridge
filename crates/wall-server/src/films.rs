@@ -1,7 +1,6 @@
 //! Films that somebody sends to the page. They come in parts, because what lies between the page and
 //! the program takes no large ones, and ffmpeg makes them into DXV, which the card reads by itself.
 
-use crate::draw::SIZE;
 use crate::store::Store;
 use film_source::{Film, Picture, is_photo};
 use std::fs::{self, File, OpenOptions};
@@ -374,9 +373,12 @@ impl Films {
     }
 }
 
+/// A still is read for a place of this size when it is tried.
+const TRIED: [u32; 2] = [1920, 1080];
+
 /// Whether the card gets pictures out of it. ffmpeg before version 8 wrote some that nobody can read.
 fn read(path: &Path) -> Result<(), String> {
-    Film::open(path, SIZE)?.read(0, &mut Picture::default())
+    Film::open(path, TRIED)?.read(0, &mut Picture::default())
 }
 
 /// Whether Windows takes it as the name of a file, and nothing else than a file.

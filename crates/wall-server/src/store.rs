@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use tracing::{info, warn};
-use wall_core::{Day, Days, Look, Prepared, Scene, Source, Style};
+use wall_core::{Day, Days, Layout, Look, Prepared, Scene, Source, Style};
 
 /// So many old versions of each file are kept.
 const KEPT: usize = 30;
@@ -23,6 +23,7 @@ const TRIES: usize = 1000;
 /// new version can bring another look, and theirs stays.
 const LOOK: &str = "look.toml";
 const STYLES: &str = "styles.toml";
+const STAGE: &str = "stage.toml";
 const NOW: &str = "now.toml";
 const SOURCES: &str = "sources.toml";
 const POWER: &str = "power.json";
@@ -33,6 +34,8 @@ const FONTS: [&str; 2] = ["ttf", "otf"];
 /// All that lies in the folder.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Book {
+    /// What is played on. The wall of the hall when there is no file.
+    pub stage: Arc<Layout>,
     /// As it counts: with the styles that people changed.
     pub look: Look,
     pub came: Look,
@@ -48,6 +51,24 @@ pub struct Book {
     pub sources: Sources,
     /// What is wrong with the files now.
     pub troubles: Vec<Trouble>,
+}
+
+/// A stage that can be drawn. One in which something cannot be is no better than a broken file.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "Layout")]
+struct Fitting(Layout);
+
+impl TryFrom<Layout> for Fitting {
+    type Error = SaveError;
+
+    fn try_from(layout: Layout) -> Result<Fitting, SaveError> {
+        let wrong = layout.check();
+        if wrong.is_empty() {
+            return Ok(Fitting(layout));
+        }
+        let wrong: Vec<String> = wrong.iter().map(ToString::to_string).collect();
+        Err(SaveError::Unfit(wrong.join("; ")))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +117,9 @@ pub enum SaveError {
     Changed(String),
     #[error("{0}")]
     Nothing(String),
+    /// In Slovak, for people.
+    #[error("{0}")]
+    Unfit(String),
     #[error("the file {0} could not be saved: {1}")]
     File(String, io::Error),
 }
@@ -198,6 +222,21 @@ impl Store {
             changed.insert(name.into(), style);
         }
         self.write(STYLES, &changed)
+    }
+
+    /// Another stage. `was` is how the writer saw it.
+    pub fn stand(&self, stage: Layout, was: &Layout) -> Result<(), SaveError> {
+        let _at_work = self.at_work.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = self.now().stage.clone();
+        if *now == stage {
+            return Ok(());
+        }
+        if *now != *was {
+            return Err(SaveError::Changed(format!("{now:?}")));
+        }
+        let fitting = Fitting::try_from(stage)?;
+        info!(stage = ?fitting.0, "another stage");
+        self.write(STAGE, &fitting)
     }
 
     pub fn kept(&self) -> Option<Kept> {
@@ -314,7 +353,11 @@ impl Store {
         let came = (last.came != Look::default()).then_some(&last.came);
         let changed = (!last.changed.is_empty()).then_some(&last.changed);
         let sources = (last.sources != Sources::default()).then_some(&last.sources);
+        let stage = Fitting(Layout::clone(&last.stage));
+        let stage = (*last.stage != Layout::default()).then_some(&stage);
+        let stage = self.part(STAGE, stage, &mut trouble);
         let mut book = Book {
+            stage: stage.map_or_else(Arc::default, |Fitting(stage)| stage.into()),
             came: self.part(LOOK, came, &mut trouble).unwrap_or_default(),
             changed: (self.part(STYLES, changed, &mut trouble)).unwrap_or_default(),
             sources: (self.part(SOURCES, sources, &mut trouble)).unwrap_or_default(),
@@ -324,7 +367,7 @@ impl Store {
         book.look.styles.extend(book.changed.clone());
         for (file, key) in self.files("scenes", &mut trouble) {
             if let Some(scene) = self.part::<Scene>(&file, last.scenes.get(&key), &mut trouble) {
-                for wrong in scene.check(&book.look) {
+                for wrong in scene.check(&book.look, &book.stage) {
                     trouble(&file, wrong.to_string());
                 }
                 book.scenes.insert(key, scene);

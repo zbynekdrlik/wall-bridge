@@ -5,7 +5,7 @@ use crate::lines::Lines;
 use crate::patience::Waiting;
 use crate::pictures;
 use crate::pulse::Pulse;
-use crate::send::{self, Going};
+use crate::send::{self, Going, Others, Part};
 use anyhow::{Context, anyhow};
 use gpu_card::{Card, Ring, Still};
 use ndi_stream::Stream;
@@ -19,10 +19,9 @@ use std::time::Instant;
 use tokio::sync::{mpsc, oneshot, watch};
 use tracing::info;
 use wall_api::Output;
-use wall_core::{CANVAS, Day, Look, Said, Scene, Stage};
+use wall_core::{Day, Layout, Look, Said, Scene, Stage};
 use wall_draw::{Trouble, Wall};
 
-pub const SIZE: [u32; 2] = [CANVAS[0] as u32, CANVAS[1] as u32];
 pub const RATE: u32 = 60;
 
 /// A scene as it is to be on the wall.
@@ -38,8 +37,10 @@ pub struct Started {
 pub enum Order {
     /// This scene comes, as if it had been there long ago or in its time.
     Scene(Arc<Started>, bool),
-    /// Opens the card and the sender, and draws.
-    On,
+    /// Opens the card and the senders, and draws this stage.
+    On(Arc<Layout>),
+    /// Another stage with the same outputs.
+    Stand(Arc<Layout>),
     /// Gives back all that is open, and waits.
     Off,
 }
@@ -58,7 +59,8 @@ pub struct Tools {
     pub fonts: PathBuf,
     /// The senders of pictures, by their names in the scenes.
     pub pictures: BTreeMap<String, String>,
-    pub stream: Option<Stream>,
+    /// One for each output, or none at all.
+    pub streams: Vec<Stream>,
 }
 
 /// Why the drawing has come to an end.
@@ -69,8 +71,9 @@ enum End {
 }
 
 impl Tools {
-    fn wall(&self) -> anyhow::Result<Wall> {
-        let wall = Wall::new(&self.card, &self.media, &self.fonts).map_err(|why| anyhow!(why))?;
+    fn wall(&self, layout: &Arc<Layout>) -> anyhow::Result<Wall> {
+        let wall = Wall::new(&self.card, layout, &self.media, &self.fonts);
+        let wall = wall.map_err(|why| anyhow!(why))?;
         let pictures = pictures::open(&self.card, &self.pictures);
         Ok(wall.with(pictures.context("the pictures of other programs")?))
     }
@@ -78,7 +81,7 @@ impl Tools {
 
 /// Draws and sends whenever it is on, until nobody can give orders any more, or something breaks.
 pub fn run(
-    open: impl Fn() -> anyhow::Result<Tools>,
+    open: impl Fn(&Layout) -> anyhow::Result<Tools>,
     orders: &Receiver<Order>,
     lines: &Lines,
     mut asked: mpsc::Receiver<oneshot::Sender<Still>>,
@@ -87,15 +90,15 @@ pub fn run(
     pulse: &Pulse,
 ) -> anyhow::Result<()> {
     while let Ok(order) = orders.recv() {
-        if !matches!(order, Order::On) {
+        let Order::On(layout) = order else {
             continue;
-        }
-        let tools = open()?;
+        };
+        let tools = open(&layout)?;
         info!(card = tools.card.name, "the wall is on");
         pulse.beat();
         lines.is_old.store(true, Ordering::Release);
         is_on.send_replace(true);
-        let end = work(tools, orders, lines, &mut asked, news, pulse)?;
+        let end = work(tools, &layout, orders, lines, &mut asked, news, pulse)?;
         if matches!(end, End::Over) {
             break;
         }
@@ -107,26 +110,46 @@ pub fn run(
 
 fn work(
     mut tools: Tools,
+    layout: &Layout,
     orders: &Receiver<Order>,
     lines: &Lines,
     asked: &mut mpsc::Receiver<oneshot::Sender<Still>>,
     news: &mpsc::UnboundedSender<News>,
     pulse: &Pulse,
 ) -> anyhow::Result<End> {
-    let stream = tools.stream.take();
+    let streams = std::mem::take(&mut tools.streams);
     let card = &tools.card;
-    let ring = Ring::new(card, SIZE[0], SIZE[1]).solid();
+    let layout = Arc::new(layout.drawn());
+    let part = |(top, output): (u32, &wall_core::Output)| Part {
+        top,
+        size: output.size,
+    };
+    // The one that is only for the page comes last, and nobody sends it.
+    let streams: Vec<_> = layout.rows().map(part).zip(streams).collect();
+    let view = layout.whole().map(part);
+    let view = view.expect("what is drawn has a view of all");
+    let [width, height] = layout.points();
+    let ring = Ring::new(card, width, height).solid();
     // Not every picture of another program can go to another thread, so it is made here.
-    let wall = tools.wall()?;
+    let wall = tools.wall(&layout)?;
+    let mut stage = Stage::default();
+    stage.stand(&layout, 0.0);
     thread::scope(|scope| {
         // As many as the ring has: who draws never waits here.
         let (give, take) = sync_channel(gpu_card::RING);
-        let sending = thread::Builder::new()
-            .name("send".into())
-            .spawn_scoped(scope, move || {
-                send::run(&take, stream.as_ref(), asked, news, pulse)
-            })?;
-        let drawn = draw(card, &ring, wall, orders, lines, news, |going| {
+        let sending =
+            thread::Builder::new()
+                .name("send".into())
+                .spawn_scoped(scope, move || {
+                    let others = Others {
+                        view,
+                        asked,
+                        news,
+                        pulse,
+                    };
+                    send::run(&take, &streams, others)
+                })?;
+        let drawn = draw(card, &ring, (wall, stage), orders, lines, news, |going| {
             give.send(going).is_ok()
         });
         drop(give);
@@ -141,7 +164,7 @@ fn work(
 fn draw(
     card: &Card,
     ring: &Ring,
-    mut wall: Wall,
+    (mut wall, mut stage): (Wall, Stage),
     orders: &Receiver<Order>,
     lines: &Lines,
     news: &mpsc::UnboundedSender<News>,
@@ -149,7 +172,6 @@ fn draw(
 ) -> anyhow::Result<End> {
     let start = Instant::now();
     let mut beat = Beat::new(RATE);
-    let mut stage = Stage::default();
     // Waits until all of it can be drawn.
     let mut coming: Waiting<(Arc<Started>, bool)> = Waiting::none();
     // The newest of it waits for its letters.
@@ -171,7 +193,13 @@ fn draw(
                     wall.try_again();
                     coming.instead((next, is_old), now);
                 }
-                Ok(Order::On) => {}
+                Ok(Order::On(_)) => {}
+                Ok(Order::Stand(layout)) => {
+                    let layout = Arc::new(layout.drawn());
+                    let stood = wall.stand(&layout);
+                    stood.map_err(|why| anyhow!(why).context("the new stage"))?;
+                    stage.stand(&layout, now);
+                }
                 Ok(Order::Off) => return Ok(End::Off),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return Ok(End::Over),
@@ -187,8 +215,8 @@ fn draw(
             stage.hear(&words, now);
         }
         let ready = coming.take(now, |(next, _)| {
-            let lacks = stage.lacks(&next.scene, &next.look, now).into_iter();
-            let lacks = lacks.map(|element| (element, &*next.look));
+            let lacks = stage.lacks(&next.scene, &next.look, now);
+            let lacks = lacks.iter().map(|laid| (laid, &*next.look));
             wall.get_ready(lacks, &words)
         });
         if let Some(((next, is_old), is_ready)) = ready {

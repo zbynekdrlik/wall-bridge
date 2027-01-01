@@ -2,6 +2,7 @@
 //! What people prepare is in the folder itself.
 
 use anyhow::{Context, anyhow};
+use ndi_stream::ports::PORTS;
 use rig_service::Machine;
 use serde::Deserialize;
 use std::io::ErrorKind;
@@ -59,6 +60,21 @@ pub struct Ndi {
 /// wall-songs has 5990 and 5995 on songs-snv, and Arena those from 5961 on.
 fn own_port() -> u16 {
     6000
+}
+
+impl Ndi {
+    /// The name and the port of the source for an output. The first one has them as they are written; each
+    /// of the others has its own name behind that, and the next port. Beyond the ports that there are for
+    /// this it takes any.
+    pub fn source(&self, number: usize, output: &str) -> (String, Option<u16>) {
+        if number == 0 {
+            return (self.name.clone(), Some(self.port));
+        }
+        let port = u16::try_from(number).ok();
+        let port = port.and_then(|number| self.port.checked_add(number));
+        let port = port.filter(|port| PORTS.contains(port));
+        (format!("{} {output}", self.name), port)
+    }
 }
 
 impl Default for Config {
@@ -182,6 +198,21 @@ port = 8443
             }),
         };
         assert_eq!(Config::read(dir.path()).unwrap(), wanted);
+    }
+
+    #[test]
+    fn every_output_has_a_source_that_is_found_again() {
+        let ndi = Ndi {
+            name: "wall-bridge".into(),
+            library: "nstack.dll".into(),
+            port: 6059,
+            keep_off: None,
+        };
+        // Who shows the wall of the hall knows this one.
+        assert_eq!(ndi.source(0, "stena"), ("wall-bridge".into(), Some(6059)));
+        let wings = "wall-bridge krídla".to_string();
+        assert_eq!(ndi.source(1, "krídla"), (wings.clone(), Some(6060)));
+        assert_eq!(ndi.source(2, "krídla"), (wings, None));
     }
 
     /// The one that the installer puts there says in remarks how it is without it.

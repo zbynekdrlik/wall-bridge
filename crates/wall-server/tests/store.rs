@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
-use wall_core::{Colour, Day, Scene, Source, Style};
+use wall_core::{Colour, Day, Layout, Scene, Source, Style};
 use wall_server::sources::Sources;
 use wall_server::store::{Book, Kept, SaveError, Store, Trouble};
 
@@ -477,4 +477,76 @@ fn every_program_that_the_scenes_show_is_in_the_sources_that_come_with_them() {
         );
     }
     assert!(names.into_iter().eq(sources.pictures.into_keys()));
+}
+
+/// A stage without the left screen.
+fn smaller() -> Layout {
+    let mut stage = Layout::default();
+    stage.panels.remove(0);
+    stage
+}
+
+#[test]
+fn the_stage_is_the_hall_until_there_is_another_one() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    let hall = Layout::default();
+    assert_eq!(*store.now().stage, hall);
+    store.stand(smaller(), &hall).unwrap();
+    assert_eq!(*store.now().stage, smaller());
+    assert_eq!(*Store::open(dir.path()).unwrap().now().stage, smaller());
+    // Who saw another one is told, and who wants what is there already is not.
+    let late = store.stand(hall.clone(), &hall);
+    assert!(matches!(late, Err(SaveError::Changed(_))), "{late:?}");
+    store.stand(smaller(), &hall).unwrap();
+    store.stand(hall.clone(), &smaller()).unwrap();
+    assert_eq!(*store.now().stage, hall);
+    assert_eq!(old(dir.path(), "stage").len(), 1);
+    // The hall again, also when its file is gone.
+    fs::remove_file(dir.path().join("stage.toml")).unwrap();
+    store.look_again();
+    assert_eq!(*store.now().stage, hall);
+}
+
+#[test]
+fn a_stage_that_cannot_be_drawn_never_takes_the_place_of_a_good_one() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    store.stand(smaller(), &Layout::default()).unwrap();
+    let mut beside = smaller();
+    beside.panels[0].to[0].at.left = 2000.0;
+    let refused = store.stand(beside.clone(), &smaller());
+    let why = "panel „stred“ sa nezmestí do výstupu „stena“";
+    assert!(
+        matches!(&refused, Err(SaveError::Unfit(is)) if is == why),
+        "{refused:?}"
+    );
+    assert_eq!(*store.now().stage, smaller());
+    // By hand it can be written, and is told.
+    let text = toml::to_string(&beside).unwrap();
+    fs::write(dir.path().join("stage.toml"), text).unwrap();
+    store.look_again();
+    let book = store.now();
+    assert_eq!(*book.stage, smaller());
+    let [trouble] = &book.troubles[..] else {
+        panic!("{:?}", book.troubles);
+    };
+    assert_eq!(trouble.file, "stage.toml");
+    assert!(trouble.what.contains(why), "{}", trouble.what);
+    // After a restart the last good one is among the old ones.
+    assert_eq!(*Store::open(dir.path()).unwrap().now().stage, smaller());
+}
+
+#[test]
+fn a_scene_is_looked_through_with_the_stage_that_is_there() {
+    let dir = folder();
+    let scene =
+        "name = \"Logo\"\n[[element]]\nname = \"logo\"\nfile = \"a.mov\"\non = [\"vľavo\"]\n";
+    fs::write(dir.path().join("scenes/logo.toml"), scene).unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    assert_eq!(store.now().troubles, []);
+    store.stand(smaller(), &Layout::default()).unwrap();
+    let troubles = &store.now().troubles;
+    assert_eq!(troubles.len(), 1, "{troubles:?}");
+    assert!(troubles[0].file == "scenes/logo.toml" && troubles[0].what.contains("vľavo"));
 }
