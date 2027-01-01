@@ -275,9 +275,23 @@ impl Reader {
         dst: impl FnOnce() -> ID3D11Texture2D,
     ) -> Result<Probe> {
         let mut steps = PollSteps::default();
-        let r = self.poll_steps(ctx, max_wait_ms, dst, &mut steps);
+        let r = self.poll_steps(ctx, max_wait_ms, dst, || Ok(true), &mut steps);
         self.steps = steps;
         r
+    }
+
+    /// Like `poll`, but the sender cannot write before `copied` comes back: it waits until the card
+    /// has made the copy. Without that the sender gets the mutex while the copy is only queued, and
+    /// when the card is late, half of its next picture is in it. `false` gives the copy up.
+    #[cfg(feature = "wgpu")]
+    pub(crate) fn poll_whole(
+        &mut self,
+        ctx: &ID3D11DeviceContext,
+        max_wait_ms: u32,
+        dst: impl FnOnce() -> ID3D11Texture2D,
+        copied: impl FnOnce() -> Result<bool>,
+    ) -> Result<Probe> {
+        self.poll_steps(ctx, max_wait_ms, dst, copied, &mut PollSteps::default())
     }
 
     /// Where the last `poll` spent its time (#38).
@@ -296,6 +310,7 @@ impl Reader {
         ctx: &ID3D11DeviceContext,
         max_wait_ms: u32,
         dst: impl FnOnce() -> ID3D11Texture2D,
+        copied: impl FnOnce() -> Result<bool>,
         steps: &mut PollSteps,
     ) -> Result<Probe> {
         let Some(o) = &self.open else {
@@ -350,8 +365,12 @@ impl Reader {
             steps.ask_us += flush_t.duration_since(t).as_micros() as u64;
             unsafe { ctx.Flush() };
             steps.ask_flush_us += flush_t.elapsed().as_micros() as u64;
+            let copied = copied();
             unlock(o.mutex, held);
-            self.pending = true;
+            self.pending = copied?;
+            if !self.pending {
+                return Ok(Probe::Busy);
+            }
         }
 
         let t = Instant::now();

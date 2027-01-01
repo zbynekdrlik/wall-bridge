@@ -9,7 +9,7 @@ use crate::slots::{self, Slot};
 use crate::{Probe, Reader, read_info};
 use std::time::{Duration, Instant};
 use wgpu::hal::api::Dx12;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, LUID};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, LUID, WAIT_FAILED};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Resource};
@@ -18,12 +18,16 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_SHARED_RESOURCE_READ, DXGI_SHARED_RESOURCE_WRITE, IDXGIAdapter1,
     IDXGIFactory4, IDXGIResource1,
 };
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::core::{Interface, PCWSTR};
 
 /// One is shown, one is written, and one is free when the card is late with either.
 const TEXTURES: usize = 4;
 /// How long a look may wait for the sender's lock.
 const LOCK_MS: u32 = 2;
+/// How long the sender's lock is kept for a copy that the card does not finish. Senders wait 67 ms for
+/// it before they leave a picture out.
+const COPY_MS: u64 = 50;
 /// A texture that could not be opened is tried again after this long. Each attempt can cost memory
 /// on the card that never comes back (wall-bridge#34).
 const AGAIN: Duration = Duration::from_secs(1);
@@ -93,6 +97,62 @@ struct Shared {
     used: Option<wgpu::SubmissionIndex>,
 }
 
+/// Waits until the card has done what it was given.
+struct Copied {
+    fence: ID3D11Fence,
+    waits: u64,
+    event: HANDLE,
+}
+
+impl Copied {
+    fn new(fence: ID3D11Fence) -> Result<Copied, LiveError> {
+        // SAFETY: a plain call; the event is closed by `drop`.
+        let event = unsafe { CreateEventW(None, false, false, PCWSTR::null()) };
+        Ok(Copied {
+            fence,
+            waits: 0,
+            event: event.map_err(failed("CreateEventW"))?,
+        })
+    }
+
+    /// `false` when it is not done after [`COPY_MS`].
+    fn wait(&mut self, context: &ID3D11DeviceContext4) -> windows::core::Result<bool> {
+        self.waits += 1;
+        let until = Instant::now() + Duration::from_millis(COPY_MS);
+        // SAFETY: the fence is of the same device as the context, and the event is open.
+        unsafe {
+            context.Signal(&self.fence, self.waits)?;
+            context.Flush();
+            self.fence.SetEventOnCompletion(self.waits, self.event)?;
+            // The event can still be from a wait that was given up, so the fence has the last word.
+            while self.fence.GetCompletedValue() < self.waits {
+                let left = until.saturating_duration_since(Instant::now());
+                // Rounded up: a wait of 0 ms would be no wait.
+                let left = left.as_micros().div_ceil(1000) as u32;
+                if left == 0 || WaitForSingleObject(self.event, left) == WAIT_FAILED {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+}
+
+impl Drop for Copied {
+    fn drop(&mut self) {
+        // SAFETY: the event is ours.
+        let _ = unsafe { CloseHandle(self.event) };
+    }
+}
+
+fn fence(device: &ID3D11Device5) -> Result<ID3D11Fence, LiveError> {
+    let mut fence: Option<ID3D11Fence> = None;
+    // SAFETY: `fence` lives as long as the call.
+    unsafe { device.CreateFence(0, D3D11_FENCE_FLAG_NONE, &mut fence) }
+        .map_err(failed("CreateFence"))?;
+    Ok(fence.expect("CreateFence gave it"))
+}
+
 /// Follows one sender by its name, through its ends, returns and changes of size.
 pub struct Live {
     name: String,
@@ -108,6 +168,7 @@ pub struct Live {
     /// Counts the pictures: it has the number of the last one that the card has written.
     written: ID3D11Fence,
     pictures: u64,
+    copied: Copied,
     /// The texture that `newest` gave, and where it is in `shared`.
     last: Option<wgpu::Texture>,
     given: Option<usize>,
@@ -123,10 +184,6 @@ impl Live {
             .cast()
             .map_err(failed("ID3D11DeviceContext4 of Direct3D 11.4"))?;
         let fences: ID3D11Device5 = ours.cast().map_err(failed("ID3D11Device5"))?;
-        let mut written: Option<ID3D11Fence> = None;
-        // SAFETY: `written` lives as long as the call.
-        unsafe { fences.CreateFence(0, D3D11_FENCE_FLAG_NONE, &mut written) }
-            .map_err(failed("CreateFence"))?;
         Ok(Live {
             name: name.into(),
             card,
@@ -136,8 +193,9 @@ impl Live {
             context,
             kind: None,
             shared: Vec::new(),
-            written: written.expect("CreateFence gave it"),
+            written: fence(&fences)?,
             pictures: 0,
+            copied: Copied::new(fence(&fences)?)?,
             last: None,
             given: None,
             refused: None,
@@ -148,8 +206,10 @@ impl Live {
         &self.name
     }
 
-    /// Asks the sender once, and takes its picture when it is a new one. It never waits for the
-    /// card, and at most 2 ms for the sender. After an error it can be asked again.
+    /// Asks the sender once, and takes its picture when it is a new one. It waits at most 2 ms for
+    /// the sender, and then until the card has copied its picture, because the sender would write
+    /// into it meanwhile. That depends on what else the card does, so call it where a few
+    /// milliseconds do no harm. After an error it can be asked again.
     pub fn look(&mut self) -> Result<Seen, LiveError> {
         let Some(info) = read_info(&self.name) else {
             self.reader.close();
@@ -164,7 +224,8 @@ impl Live {
             return Ok(Seen::Waiting);
         };
         let to = &self.shared[at].written;
-        let probe = self.reader.poll(&self.context, LOCK_MS, || to.clone());
+        let copied = || self.copied.wait(&self.context);
+        let probe = (self.reader).poll_whole(&self.context, LOCK_MS, || to.clone(), copied);
         match probe.map_err(failed("a look at the picture"))? {
             Probe::Same => Ok(Seen::Same),
             Probe::Busy | Probe::LockTimeout => Ok(Seen::Waiting),
