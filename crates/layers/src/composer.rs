@@ -1,7 +1,7 @@
 //! Puts the layers together on the card.
 
 use crate::layer::{Form, What};
-use crate::numbers::{COLOUR, Raw, SHADOW, raw, seen, smaller, valid};
+use crate::numbers::{COLOUR, Raw, SHADOW, raw, seen, smaller};
 use crate::rooms::Rooms;
 use crate::{Blend, Layer, LayerError, Picture, Place, Shadow, Share};
 use wgpu::util::DeviceExt;
@@ -267,7 +267,7 @@ impl Composer {
             height: height + 2.0 * around,
             turn,
         };
-        (valid(&layer.place) && seen(&place, self.canvas)).then_some(())?;
+        seen(&place, self.canvas).then_some(())?;
         let mut shape = layer.clone();
         shape.share = Share::WHOLE;
         shape.look = Default::default();
@@ -275,7 +275,6 @@ impl Composer {
         let grain = smaller(around).unwrap_or(1.0);
         let (view, size) = self.blurred(encoder, &shape, around, around, grain)?;
         let whole = Layer {
-            cut: Default::default(),
             look: Default::default(),
             ..layer.clone()
         };

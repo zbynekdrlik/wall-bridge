@@ -28,7 +28,8 @@ fn spread_(in: Corner) -> @location(0) vec4f {
     var sum = vec4f();
     var all = 0.0;
     // A bell that has come down to almost nothing where it ends.
-    let count = ceil(spread.far);
+    // The caller never asks for so many: it is here because a loop without an end stops the card.
+    let count = min(ceil(spread.far), 16.0);
     for (var i = -count; i <= count; i += 1.0) {
         let part = i * 2.5 / spread.far;
         let weight = exp(-0.5 * part * part) * f32(abs(i) <= spread.far);

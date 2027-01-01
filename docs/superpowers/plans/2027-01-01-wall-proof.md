@@ -99,7 +99,7 @@ How: four textures of `D3D11_RESOURCE_MISC_SHARED | SHARED_NTHANDLE`, opened in 
 - [x] `count.rs`, `beat.rs`, `args.rs` (pure) with their tests: a picture that is too late is counted as missed, never made up for; nothing adds up over hours.
 - [x] `tests/runs.rs`: the whole program on the software card with a film that the test writes.
 - [x] The still of a text looked at.
-- [ ] Green in CI on Linux and on Windows.
+- [x] Green in CI on Linux and on Windows (run 53069615054).
 
 `ndi.rs` opens nstack's library by itself, because vstack's `av-ndi` is not there for Windows yet and the proof should come before that work. It goes when `av-ndi` is there.
 

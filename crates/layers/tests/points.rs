@@ -706,6 +706,131 @@ fn a_shadow_lies_under_its_layer() {
 }
 
 #[test]
+fn a_blurred_layer_gets_its_colours_and_its_share_once() {
+    let card = card();
+    let card = card.as_ref().unwrap();
+    let grey = card.picture([4, 4], Form::Opaque, |_, _| [200, 200, 200, 255]);
+    let look = Look {
+        blur: 4.0,
+        brightness: 0.5,
+        ..Default::default()
+    };
+    let one = Layer {
+        look,
+        share: Share::of(1, 2),
+        ..layer(grey, ALL)
+    };
+    (card.draw(Ground::Black, &[one])).is(32, 16, [50, 50, 50, 255]);
+}
+
+#[test]
+fn a_blurred_layer_is_turned_once() {
+    let card = card();
+    let card = card.as_ref().unwrap();
+    let red = card.picture([4, 4], Form::Opaque, |_, _| RED);
+    let look = Look {
+        blur: 2.0,
+        ..Default::default()
+    };
+    // From 20 to 44 across and 12 to 20 down, and then upright.
+    let upright = Place {
+        turn: 90.0,
+        ..place(20.0, 12.0, 24.0, 8.0)
+    };
+    let one = Layer {
+        look,
+        ..layer(red, upright)
+    };
+    let seen = card.draw(Ground::Black, &[one]);
+    for (x, y) in [(32, 6), (32, 25), (29, 16), (34, 16)] {
+        seen.is(x, y, RED);
+    }
+    for (x, y) in [(24, 16), (40, 16), (32, 1), (32, 30)] {
+        seen.is(x, y, BLACK);
+    }
+}
+
+fn shadow(blur: f32, colour: [f32; 3]) -> Option<Shadow> {
+    Some(Shadow {
+        right: 0.0,
+        down: 0.0,
+        blur,
+        colour,
+        share: Share::WHOLE,
+    })
+}
+
+#[test]
+fn a_shadow_goes_as_far_on_every_side() {
+    let card = card();
+    let card = card.as_ref().unwrap();
+    let look = Look {
+        shadow: shadow(6.0, [1.0; 3]),
+        ..Default::default()
+    };
+    let one = Layer {
+        look,
+        ..layer(colour(RED), place(24.0, 8.0, 16.0, 16.0))
+    };
+    let seen = card.draw(Ground::Black, &[one]);
+    for far in 1..=6 {
+        let sides = [
+            (24 - far, 16),
+            (39 + far, 16),
+            (32, 8 - far),
+            (32, 23 + far),
+        ];
+        let [left, right, top, bottom] = sides.map(|(x, y)| seen.at(x, y)[1]);
+        let said = format!("{far}: {left} {right} {top} {bottom}");
+        assert!(left.abs_diff(right) <= 2, "{said}");
+        assert!(top.abs_diff(bottom) <= 2, "{said}");
+        assert!(left.abs_diff(top) <= 2, "{said}");
+        assert!(far > 1 || left > 60, "{said}");
+    }
+}
+
+/// What is done to the colours of a layer is not done to its shadow.
+#[test]
+fn a_shadow_has_its_own_colour() {
+    let card = card();
+    let card = card.as_ref().unwrap();
+    let look = Look {
+        brightness: 0.0,
+        shadow: shadow(0.0, [1.0, 0.0, 0.0]).map(|one| Shadow { right: 8.0, ..one }),
+        ..Default::default()
+    };
+    let one = Layer {
+        look,
+        ..layer(colour(GREEN), place(16.0, 8.0, 16.0, 16.0))
+    };
+    let seen = card.draw(Ground::Black, &[flat(BLUE), one]);
+    seen.is(24, 16, BLACK);
+    seen.is(36, 16, RED);
+    seen.is(44, 16, BLUE);
+}
+
+#[test]
+fn what_has_no_size_has_no_shadow() {
+    let card = card();
+    let card = card.as_ref().unwrap();
+    let look = Look {
+        shadow: shadow(6.0, [1.0; 3]),
+        ..Default::default()
+    };
+    for at in [
+        place(32.0, 8.0, 0.0, 16.0),
+        place(f32::NAN, 8.0, 16.0, 16.0),
+        place(0.0, 8.0, f32::INFINITY, 16.0),
+    ] {
+        let one = Layer {
+            look,
+            ..layer(colour(RED), at)
+        };
+        (card.draw(Ground::Black, &[one])).is(32, 16, BLACK);
+    }
+}
+
+#[test]
 fn with_nothing_under_it_the_result_has_its_transparency() {
     let card = card();
     let card = card.as_ref().unwrap();
@@ -839,4 +964,11 @@ fn a_format_that_changes_the_numbers_is_refused() {
         );
     }
     assert!(new(OUT, bound, [8, 8]).is_none());
+}
+
+#[test]
+fn an_error_says_what_is_wrong() {
+    let said = LayerError::Format(TextureFormat::Rgba8UnormSrgb).to_string();
+    assert!(said.contains("Rgba8UnormSrgb"), "{said}");
+    assert_eq!(LayerError::Texture("empty").to_string(), "empty");
 }
