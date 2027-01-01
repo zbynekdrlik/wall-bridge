@@ -396,3 +396,22 @@ fn the_next_sunday_is_found() {
     let day = day("2027-12-05");
     assert_eq!((day.year(), day.month(), day.day()), (2027, 12, 5));
 }
+
+/// What the installer puts on the computer of the wall.
+#[test]
+fn the_scenes_that_come_with_the_program_are_right() {
+    let wall = concat!(env!("CARGO_MANIFEST_DIR"), "/../../installer/wall");
+    let look = std::fs::read_to_string(format!("{wall}/look.toml")).unwrap();
+    let look: Look = toml::from_str(&look).unwrap();
+    let mut names = Vec::new();
+    for file in std::fs::read_dir(format!("{wall}/scenes")).unwrap() {
+        let file = file.unwrap().path();
+        let scene = std::fs::read_to_string(&file).unwrap();
+        let scene: Scene = toml::from_str(&scene).unwrap_or_else(|why| panic!("{file:?}: {why}"));
+        assert_eq!(scene.check(&look), [], "{file:?}");
+        names.push((scene.order, scene.name));
+    }
+    names.sort();
+    let orders = names.windows(2).all(|two| two[0].0 < two[1].0);
+    assert!(names.len() == 14 && orders, "{names:?}");
+}

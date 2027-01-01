@@ -1,0 +1,23 @@
+name = "1 min"
+order = 30
+fade = 1.5
+
+[[element]]
+name = "klip rozmazaný"
+live = "songplayer"
+place = [-630, -500, 3840, 2160]
+fade = 0.7
+paint = { blur = 40 }
+
+[[element]]
+name = "klip"
+live = "songplayer"
+place = [-630, -500, 3840, 2160]
+paint = { vignette = { from = 0.25, to = 1, share = 1 } }
+
+[[element]]
+name = "odpočet"
+words = "countdown"
+place = [870, 0, 840, 360]
+style = "odpočet"
+paint = { share = 0.7 }

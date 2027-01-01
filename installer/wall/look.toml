@@ -1,0 +1,54 @@
+# The look of all scenes. The fonts lie in the folder `fonts`; those of Windows and of the owner are not here.
+seam = 20
+
+[style.nadpis]
+font = "yumindb.ttf"
+size = 115
+line = 1.1
+
+[style."nadpis vľavo"]
+font = "yumindb.ttf"
+size = 115
+line = 1.1
+across = "left"
+
+[style."názov kázne"]
+font = "yumindb.ttf"
+size = 200
+line = 1.1
+
+[style.vers]
+font = "Roboto-Regular.ttf"
+size = 72
+down = "top"
+
+[style."miesto verša"]
+font = "Roboto-Black.ttf"
+size = 72
+
+[style.titulky]
+font = "AdventPro-ExpandedExtraBold.ttf"
+size = 86
+down = "bottom"
+
+[style."názov piesne"]
+font = "yuminl.ttf"
+size = 36
+across = "right"
+down = "bottom"
+
+[style."názov piesne vľavo"]
+font = "yuminl.ttf"
+size = 36
+across = "left"
+down = "bottom"
+
+[style."odpočet"]
+font = "yumindb.ttf"
+size = 360
+
+[style."odpočet vľavo"]
+font = "yumindb.ttf"
+size = 130
+across = "left"
+down = "top"

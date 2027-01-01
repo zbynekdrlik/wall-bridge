@@ -1,0 +1,23 @@
+name = "Košík"
+order = 90
+fade = 1.5
+
+[[element]]
+name = "film"
+file = "Chromatic Grunge Hope - Slow - 4K.mov"
+place = [-15.6, -554.4, 2611.2, 1468.8]
+prepared = true
+paint = { share = 0.9 }
+
+[[element]]
+name = "účet"
+file = "ucet oprava.png"
+place = [72.5, -909, 2434.9, 2739.3]
+fit = "whole"
+paint = { tint = "#ffffff", shadow = { right = 4, down = 7, blur = 12, colour = "#000024", share = 1 } }
+
+[[element]]
+name = "holubica"
+file = "holubica_B(2).png"
+place = [1859.3, -327, 1014.1, 1014.1]
+paint = { share = 0.2 }

@@ -1,0 +1,29 @@
+name = "Uvítanie"
+order = 40
+fade = 1.5
+
+[[element]]
+name = "film"
+file = "Chromatic Grunge Hope - Slow - 4K.mov"
+place = [-15.6, -554.4, 2611.2, 1468.8]
+prepared = true
+
+[[element]]
+name = "holubica"
+file = "holubica_B.png"
+place = [2285.8, 25.6, 154.4, 154.4]
+paint = { share = 0.8 }
+
+[[element]]
+name = "logo"
+file = "NEW LEVEL grafika-01.png"
+place = [1991.1, 49.6, 390, 260.7]
+paint = { share = 0.8 }
+
+[[element]]
+name = "text"
+text = "VITAJTE\nV CIRKVI"
+place = [40, 20, 1660, 320]
+style = "nadpis vľavo"
+prepared = true
+paint = { share = 0.8 }

@@ -1,0 +1,50 @@
+name = "5 min"
+order = 20
+fade = 1.5
+
+[[element]]
+name = "klip rozmazaný"
+live = "songplayer"
+place = [-630, -500, 3840, 2160]
+fade = 0.7
+paint = { blur = 40 }
+
+[[element]]
+name = "klip"
+live = "songplayer"
+place = [-630, -500, 3840, 2160]
+paint = { vignette = { from = 0.25, to = 1, share = 1 } }
+
+[[element]]
+name = "holubica"
+file = "holubica_B.png"
+place = [2381, 83, 97, 97]
+paint = { share = 0.35 }
+
+[[element]]
+name = "logo"
+file = "NEW LEVEL grafika-01.png"
+place = [2180, 94.7, 255.2, 170.7]
+paint = { share = 0.35 }
+
+[[element]]
+name = "názov piesne"
+words = "title"
+place = [1720, 300, 835, 45]
+style = "názov piesne"
+fade = 3
+
+[[element]]
+name = "titulky"
+words = "line_sk"
+place = [120, 250, 2340, 100]
+style = "titulky"
+fade = 0.7
+paint = { share = 0.6 }
+
+[[element]]
+name = "odpočet"
+words = "countdown"
+place = [870, 40, 840, 260]
+style = "odpočet"
+paint = { share = 0.6 }

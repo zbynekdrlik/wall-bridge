@@ -93,7 +93,7 @@ Elements belong together by their name. The same source, place and appearance in
 **Produces:** `Wall::new(&Card, media: &Path, fonts: &Path)`, `Wall::get_ready(&mut self, elements: &[&Element], look: &Look) -> bool`, `Wall::draw(&mut self, encoder, to: &TextureView, shown: &[Shown], look: &Look, now: f64) -> Vec<Trouble>`, `Stills::new(&Card, media, fonts)`, `Stills::take(&mut self, scene: &Scene, look: &Look) -> Result<(Still, Vec<Trouble>), GpuError>` for the page's preview, on a card of its own. `Stage::lacks(&scene)` says which elements a scene still needs.
 
 - Films and stills are read on a thread of their own, letters painted on another; an element without its picture yet is left out. Before a scene comes, the program asks `get_ready` at each picture, for at most 1 s.
-- A text is set as large as its style says, and smaller until it fits into its box. No letter ever lies on an edge between two screens: the words make room for it, and a single word that is too wide gets smaller. Who wants a letter on each screen writes three elements.
+- A text is set as large as its style says, and smaller until it fits into its box. Words keep off the edge between two screens as long as they stay together: where that would tear a row apart, move words far or make the letters smaller than three quarters, a word lies on the edge (found with the real scenes, 1.1.2027: the strict rule left holes as wide as a word).
 - The text is painted once and kept until the words, the style, the box or the seam change. The outline comes from the distance fields of `lettering`, the shadow from `layers`. A font that is not there is replaced by another one, and that is told.
 - Elements that turn into each other are put together by adding, in a picture of their own, and laid over what is under them.
 
@@ -133,5 +133,5 @@ A film that is sent to the page is converted by `ffmpeg` to DXV, 30 a second, at
 
 ### Task 8: the scenes of `Bridge`
 
-- [ ] The 14 scenes that were used in December and the look are written as files in `installer/wall/`, by the positions read from `Bridge.avc` (columns 1 to 21 of the deck `NewLevel`), with what Presenter, SongPlayer and wall-songs give named as `words` and `live`. No film of the owner goes into the repository.
+- [x] The 14 scenes that were used in December and the look are written as files in `installer/wall/`, by the positions read from `Bridge.avc` (columns 1 to 21 of the deck `NewLevel`), with what Presenter, SongPlayer and wall-songs give named as `words` and `live`. No film of the owner goes into the repository. Checked by the test `the_scenes_that_come_with_the_program_are_right`. Sizes of letters are estimates until the comparison; the fonts of Windows and of the owner are named and not in the repository.
 - [ ] Every one is drawn with the real films and looked at beside Arena's picture of it. The comparison point by point belongs to step 3 of the design.

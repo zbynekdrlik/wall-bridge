@@ -34,7 +34,8 @@ impl From<Colour> for String {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Look {
-    /// No letter comes nearer than this to the edge between two screens.
+    /// Words keep so far from the edge between two screens, unless they would get much smaller or far
+    /// from each other.
     #[serde(default)]
     pub seam: f32,
     #[serde(default, rename = "style")]
