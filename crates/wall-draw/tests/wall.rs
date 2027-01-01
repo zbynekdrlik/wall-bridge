@@ -591,5 +591,9 @@ fn the_picture_of_another_program_is_on_the_wall() {
     // Its program has stopped, and it is half gone.
     (given.lock().unwrap()).picture = Some(plain_texture(&card, [64, 64], RED));
     given.lock().unwrap().faded = 0.5;
-    near(wall.draw_with(9.0).0.pixel(1730, 180), [128, 0, 127, 255], 1);
+    near(
+        wall.draw_with(9.0).0.pixel(1730, 180),
+        [128, 0, 127, 255],
+        1,
+    );
 }
