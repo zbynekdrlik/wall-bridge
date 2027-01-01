@@ -2,6 +2,8 @@
 
 **Where it stands (1.1.2027):** resolume-snv (`win-resolume`, 10.77.9.21), the PC this program ran on, is erased. The wall hangs on cam3 and takes one NDI source of 2580x360 from Arena on songs-snv, so nothing of wall-bridge is in the path of the picture now. Next is #69: wall-bridge takes the place of Arena's composition `Bridge` on songs-snv. Design: `docs/superpowers/specs/2027-01-01-resolume-bridge-replacement-design.md`. What is below about SNV, its display and its installation describes the old program until #69 replaces it.
 
+<!-- airuleset:stack-exception wgpu instead of Direct3D 11 for drawing the wall — owner, 1.1.2027, wall-bridge#69 -->
+
 Owner, 1.1.2027: what other projects need too is kept in the stack projects (picture in vstack, page in wstack, network video in nstack). wall-bridge pins a release and keeps no copy.
 
 A Windows process that reads Resolume Arena's Spout output (`Arena - Screen 2`, 7680×1080) and shows it on a wall at the PC's own card (NVIDIA Surround 7680×1080@60).
