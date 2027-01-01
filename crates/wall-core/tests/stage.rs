@@ -601,6 +601,19 @@ fn a_scene_that_is_asked_for_again_while_it_comes_goes_on_coming() {
     assert_eq!(sizes(&stage, 27.5), [("text:b".into(), 0.5, 1.05)]);
 }
 
+/// By a mistake in a file. It is told, and shown all the same.
+#[test]
+fn two_of_one_name_do_not_grow_with_every_press() {
+    let twins = || scene(1.0, &[file("film", "a"), file("film", "b")]);
+    let mut stage = Stage::default();
+    for press in 0..4 {
+        let at = f64::from(press) * 10.0;
+        go(&mut stage, twins(), at);
+        let both = [("film:a", 1.0, false), ("film:b", 1.0, true)];
+        is(&stage, at + 5.0, &both);
+    }
+}
+
 /// Half a text through half of another one cannot be read, so it is enough that one of them swells.
 #[test]
 fn one_that_swells_and_one_that_does_not_are_never_mixed() {

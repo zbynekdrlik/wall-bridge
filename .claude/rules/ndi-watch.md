@@ -19,4 +19,4 @@ paths:
   - At 60 fps a gap is over 41.7 ms (2.5 frames); single 42-43 ms gaps also occur on an idle picture and are noise. A visible freeze is 150 ms or more.
   - Many `status_change`, on BG with `format` UYVY/UYVA in turn: wall-songs' switch is changing the program (zbynekdrlik/wall-songs#23), not a network fault. On the evening of 24.12.2026 most gaps were such changes.
 - `--stills DIR --every SECONDS` also keeps pictures, `DIR/<source>/<local time>.jpg`: for laying Arena's scenes beside ours (#69). About 100 KB each, and nothing deletes them.
-- Tests: `python -m unittest -v test_gaps test_ndi test_stills` in `tools/ndi-watch`, with the Python of the venv (no NDI needed; `test_ndi` compiles a stand-in library with `cc`); CI runs them in `test-linux`.
+- Tests: `python -m unittest -v test_gaps test_ndi test_stills test_watch` in `tools/ndi-watch`, with the Python of the venv (no NDI needed; `test_ndi` compiles a stand-in library with `cc`); CI runs them in `test-linux`.

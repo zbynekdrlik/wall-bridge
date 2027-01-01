@@ -73,7 +73,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q -r requirements.txt
-          "$RUNNER_TEMP/venv/bin/python" -m unittest -v test_gaps test_ndi test_stills
+          "$RUNNER_TEMP/venv/bin/python" -m unittest -v test_gaps test_ndi test_stills test_watch
 
   coverage:
     needs: [ui]

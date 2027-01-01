@@ -166,6 +166,26 @@ test("the content of an earlier day is shown and can be kept", async ({ page }) 
   expect(days["2032-05-09"].kazen.nazov).toBe("AMEN");
 });
 
+test("a film of an earlier day that is taken away cannot be kept, and the page says so", async ({ page }) => {
+  // For this page only the red one is there.
+  await page.routeWebSocket("**/api/v1/ws", (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) =>
+      socket.send(String(message).replace(/"media":\[[^\]]*\]/, '"media":["red.mov"]')),
+    );
+  });
+  const args = { day: "2034-01-01", scene: "kazen", element: "film", value: "green.mov", was: null };
+  const chosen = await page.request.post("/api/v1/command", { data: { name: "choose", args } });
+  expect(chosen.ok()).toBe(true);
+  await prepareFor(page, "2034-01-08");
+  await expect(card(page, "Kázeň")).toContainText("chýba film");
+  await expect(page.getByText("Vybraný film už v počítači nie je.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Nechať ako minule" })).toBeHidden();
+  await page.getByRole("region", { name: "film", exact: true }).getByRole("button", { name: "red" }).click();
+  await expect(card(page, "Kázeň")).toContainText("pripravená");
+  await expect(page.getByText("Vybraný film už v počítači nie je.")).toBeHidden();
+});
+
 /** What another page would ask for. */
 async function elsewhere(page: Page, day: string, value: string, was: string | null) {
   const args = { day, scene: "kazen", element: "nazov", value, was };

@@ -632,6 +632,24 @@ fn what_was_missing_is_looked_for_when_somebody_asks_again() {
     assert!(count(&still, [860, 0, 860, 360], WHITE) > 500);
 }
 
+/// Each key that is pressed asks for it again, and the scene waits until it is ready.
+#[test]
+fn a_font_that_never_comes_is_not_waited_for() {
+    let (_one, card) = card();
+    let (media, letters) = (media(), tempfile::tempdir().unwrap());
+    let mut wall = Wall::new(&card, media.path(), letters.path()).unwrap();
+    let (words, look) = (Said::default(), look());
+    let title = text("názov", "MIER", ALL);
+    for press in 0..2 {
+        wall.try_again();
+        let end = Instant::now() + Duration::from_secs(20);
+        while !wall.get_ready([(&title, &look)], &words) {
+            assert!(Instant::now() < end, "press {press}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 /// What is seen of it is better than nothing.
 #[test]
 fn a_film_that_is_damaged_further_on_stays_when_somebody_asks_again() {

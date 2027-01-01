@@ -203,6 +203,21 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_film_that_is_taken_away_is_told() {
+        let mut state = state();
+        let film = [("film".to_owned(), "b.mov".to_owned())].into();
+        let prepared = Prepared([("nova".to_owned(), film)].into());
+        state.days = [(at("2027-01-03"), prepared)].into_iter().collect();
+        let of = |state: &State, day: &str| Content::of(state, at(day), &state.scenes[1]);
+        assert_eq!(of(&state, "2027-01-02"), Content::Never);
+        assert_eq!(of(&state, "2027-01-03"), Content::Gone);
+        assert_eq!(of(&state, "2027-01-10"), Content::Gone);
+        state.media = vec!["b.mov".into()];
+        assert_eq!(of(&state, "2027-01-03"), Content::Done);
+        assert_eq!(of(&state, "2027-01-10"), Content::Old);
+    }
+
+    #[test]
     fn the_mark_changes_with_what_is_seen_and_with_nothing_else() {
         let first = state();
         let of =
