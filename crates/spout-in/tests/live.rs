@@ -201,11 +201,11 @@ fn a_picture_that_cannot_be_opened_is_told_and_tried_again_later() {
     assert!(live.look().is_err());
 }
 
-/// One writes as fast as it can while the other draws: nothing that is drawn may be half of one
+/// One writes as fast as it can, each time as soon as it gets the lock, while the other draws: nothing that is drawn may be half of one
 /// picture and half of another.
 #[test]
-fn five_hundred_pictures_in_a_row_are_whole() {
-    const PICTURES: u32 = 500;
+fn thousands_of_pictures_in_a_row_are_whole() {
+    const PICTURES: u32 = 5000;
     let card = Card::open();
     let (ready, is_ready) = mpsc::channel();
     let (finish, finished) = mpsc::channel::<()>();
@@ -216,7 +216,6 @@ fn five_hundred_pictures_in_a_row_are_whole() {
         for picture in 1..=PICTURES {
             let colour = [(picture % 256) as u8, (picture / 256) as u8, 7, 255];
             s.write(&dev, &ctx, || halves(&ctx, &s.tex, [320, 180], [colour; 2]));
-            sleep(Duration::from_millis(1));
         }
         // Until the last one was seen.
         finished.recv().unwrap();
