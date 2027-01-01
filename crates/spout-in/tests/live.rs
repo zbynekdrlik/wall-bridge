@@ -8,7 +8,7 @@ use help::{TestSender, device, fill, sender, sender_of, texture};
 use spout_in::{Live, LiveError, Seen};
 use std::sync::mpsc;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wgpu::util::TextureBlitter;
 use windows::Win32::Graphics::Direct3D11::{ID3D11DeviceContext, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -201,48 +201,59 @@ fn a_picture_that_cannot_be_opened_is_told_and_tried_again_later() {
     assert!(live.look().is_err());
 }
 
-/// One writes as fast as it can, each time as soon as it gets the lock, while the other draws: nothing that is drawn may be half of one
-/// picture and half of another.
+/// One writes as fast as it can, each time as soon as it gets the lock, while the other draws: nothing
+/// that is drawn may be half of one picture and half of another.
 #[test]
 fn thousands_of_pictures_in_a_row_are_whole() {
-    const PICTURES: u32 = 5000;
+    const SEEN: u32 = 200;
     let card = Card::open();
     let (ready, is_ready) = mpsc::channel();
+    let (rest, is_to_rest) = mpsc::channel();
     let (finish, finished) = mpsc::channel::<()>();
     let sending = std::thread::spawn(move || {
         let (dev, ctx) = device();
         let s = sender(&dev, "live-many", 320, 180);
-        ready.send(()).unwrap();
-        for picture in 1..=PICTURES {
-            let colour = [(picture % 256) as u8, (picture / 256) as u8, 7, 255];
+        let mut picture = 0u32;
+        // How many it takes until enough were seen depends on the computer.
+        while is_to_rest.try_recv().is_err() {
+            picture += 1;
+            if picture == 1000 {
+                ready.send(0).unwrap();
+            }
+            let [blue, green, red, _] = picture.to_le_bytes();
+            let colour = [blue, green, red, 255];
             s.write(&dev, &ctx, || halves(&ctx, &s.tex, [320, 180], [colour; 2]));
         }
+        ready.send(picture).unwrap();
         // Until the last one was seen.
         finished.recv().unwrap();
     });
     is_ready.recv().unwrap();
     let mut live = Live::follow(&card.device, "live-many").unwrap();
     arrives(&mut live);
-    let (mut last, mut different) = (0, 0);
-    for _ in 0..50_000 {
+    let (mut last, mut different, mut end) = (0, 0, None);
+    let begin = Instant::now();
+    while end != Some(last) {
+        assert!(
+            begin.elapsed() < Duration::from_secs(60),
+            "{different} were seen, the last was {last} and not {end:?}"
+        );
         live.look().unwrap();
         let (_, points) = card.draw(&mut live);
-        let [red, green, blue, _] = points[0];
         assert!(
             points.iter().all(|p| *p == points[0]),
             "two pictures in one after {last}"
         );
-        assert_eq!(red, 7);
-        let picture = u32::from(green) * 256 + u32::from(blue);
+        let [red, green, blue, _] = points[0];
+        let picture = u32::from_le_bytes([blue, green, red, 0]);
         assert!(picture >= last, "{picture} after {last}");
         different += u32::from(picture > last);
         last = picture;
-        if last == PICTURES {
-            break;
+        if different == SEEN && end.is_none() {
+            rest.send(()).unwrap();
+            end = is_ready.recv().ok();
         }
     }
     finish.send(()).unwrap();
     sending.join().unwrap();
-    assert_eq!(last, PICTURES);
-    assert!(different > 50, "only {different} were seen");
 }
