@@ -9,10 +9,12 @@ drop a receiver, or dies, does not hold up the others.
 Sources go by name only: their ports change with every restart of the songs PC.
 
 Log: DIR/ndi-watch.YYYY-MM-DD.jsonl (UTC). Events: start, connect, format, gap, stall
-(no frame for STALL_S), resume, minute, error.
+(no frame for STALL_S), resume, minute, error. With --stills a picture of each source is kept every
+so many seconds, named by the local time.
 """
 
 import argparse
+import ctypes
 import json
 import multiprocessing
 import os
@@ -22,6 +24,7 @@ from datetime import datetime, timezone
 
 import ndi
 from gaps import Tracker, reconnect_due
+from stills import Stills
 
 STALL_S = 1.0  # no frame for this long: log a stall, log the resume with its length
 RECV_NAME = "wall-bridge ndi-watch (dev1)"
@@ -47,7 +50,7 @@ class Log:
         print(line, flush=True)
 
 
-def watch(name: str, library: str, log: Log) -> None:
+def watch(name: str, library: str, log: Log, stills: Stills | None) -> None:
     try:
         lib = ndi.Ndi(library)
         recv = lib.connect(name, RECV_NAME)
@@ -74,6 +77,9 @@ def watch(name: str, library: str, log: Log) -> None:
                 cur = (v.xres, v.yres, v.rate_n, v.rate_d, v.fourcc)
                 stamp, timecode = v.timestamp, v.timecode
                 loop_ms, busy_ms = busy_ms, 0.0
+                if stills and v.data and stills.is_due(now):
+                    data = ctypes.string_at(v.data, v.line_stride * v.yres)
+                    stills.keep(now, data, v.xres, v.yres, v.line_stride)
                 kind = None  # freed here, never again in finally
                 lib.free(recv, v)
                 if cur != fmt:
@@ -135,14 +141,17 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--library", required=True, help="libnstack.so or libndi.so.6")
     p.add_argument("--log-dir", required=True)
+    p.add_argument("--stills", help="the folder for stills, one folder in it for each source")
+    p.add_argument("--every", type=float, default=10, help="seconds from one still to the next")
     p.add_argument("sources", nargs="+", help="NDI source names")
     args = p.parse_args()
     log = Log(args.log_dir)
     log.write("-", "start", sources=args.sources, stall_s=STALL_S, pid=os.getpid())
     watchers = []
     for name in args.sources:
-        t = multiprocessing.Process(target=watch, args=(name, args.library, log), name=name,
-                                    daemon=True)
+        stills = Stills(os.path.join(args.stills, name), args.every) if args.stills else None
+        t = multiprocessing.Process(target=watch, args=(name, args.library, log, stills),
+                                    name=name, daemon=True)
         t.start()
         watchers.append(t)
     while all(t.is_alive() for t in watchers):
