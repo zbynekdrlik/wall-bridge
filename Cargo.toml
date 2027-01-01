@@ -10,6 +10,8 @@ edition = "2024"
 opt-level = 3
 strip = true
 lto = true
+# A thread that panics must not leave a program that answers but draws nothing: it ends, and the scheduled
+# task starts it again. That is so for a panic in the HTTPS of the page too.
 panic = "abort"
 
 # The tests draw pictures and letters with them point by point.

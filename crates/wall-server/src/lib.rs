@@ -173,7 +173,8 @@ pub async fn run(
     let (told, https) = watch::channel(None);
     let silent = lines.silent.subscribe();
     let rig = Rig::new(&config, programs, silent, is_on, pulse, https);
-    let router = http::router(link, store, films.clone(), views, rig, end);
+    let name = config.tls.as_ref().map(|tls| tls.name.as_str());
+    let router = http::router(link, store, films.clone(), views, rig, end, name);
     let public = public(
         config.tls,
         Secrets::new(&settings.secrets),
@@ -219,11 +220,16 @@ async fn public(
         app: "wall-bridge".into(),
         no_token: "there is no token of Cloudflare: `--cloudflare-token` takes it".into(),
     };
-    let tell = move |https: Https| {
+    wstack_https::serve(site, secrets, page, move |https| tell(&told, https)).await
+}
+
+/// It is called again every few seconds while the port is taken.
+fn tell(told: &watch::Sender<Option<Https>>, https: Https) {
+    let https = Some(https);
+    if *told.borrow() != https {
         info!(?https, "the public name");
-        told.send_replace(Some(https));
-    };
-    wstack_https::serve(site, secrets, page, tell).await
+        told.send_replace(https);
+    }
 }
 
 /// Listens to the programs as long as the wall is on.
@@ -247,5 +253,30 @@ async fn listen(
         // and then they tell all that is so.
         lines.silent.send_replace(BTreeSet::new());
         lines.said.send_replace(Said::default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_the_public_name_is_goes_on_only_when_it_is_new() {
+        let (told, mut heard) = watch::channel(None);
+        let mut is_new = |error: &str| {
+            let error = Some(error.into());
+            let https = Https {
+                name: "wall.example.org".into(),
+                until: None,
+                error,
+            };
+            tell(&told, https.clone());
+            let is_new = heard.has_changed().unwrap();
+            assert_eq!(*heard.borrow_and_update(), Some(https));
+            is_new
+        };
+        assert!(is_new("the port is taken"));
+        assert!(!is_new("the port is taken"));
+        assert!(is_new("there is no token"));
     }
 }

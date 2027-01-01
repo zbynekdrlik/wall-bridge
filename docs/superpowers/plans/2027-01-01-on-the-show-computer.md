@@ -69,7 +69,7 @@ What is asked of `wstack-install`: https://github.com/zbynekdrlik/wstack/issues/
 
 - [x] The fonts and the films that the scenes name are there; the file names in `look.toml` are the real ones.
 - [ ] Each of the 14 scenes beside Arena's picture of the same scene; what differs is mended or written down.
-- [ ] 30 minutes with all sources: 60 pictures a second, 99 of 100 in 8 ms, under 1.5 GB; wall-songs and dasio as before. 1.1.2027, 09:07 to 09:43: all of it but the 8 ms (#69); once more with `26084cd`, whose log says where the time goes.
+- [x] 30 minutes with all sources: 60 pictures a second, 99 of 100 in 8 ms, under 1.5 GB; wall-songs and dasio as before. 1.1.2027, 09:07 to 09:43: all of it but the 8 ms (#69); 12:50 to 13:21 with `26084cd`: 4.54 ms in the middle, 178 of 183 rounds within 8 ms, 1 picture of 109,909 left out.
 - [x] Installed by the installer, and the page opens over the network. The start by the logon is tried on the runner of CI only: nobody logs off on songs-snv for it.
 
 ### Task 7: The trial

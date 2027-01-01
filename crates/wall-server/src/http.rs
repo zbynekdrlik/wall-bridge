@@ -188,8 +188,8 @@ async fn page(request: Request) -> Response {
     answer.unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
-/// What no page needs is not there under a public name: that way leads through a tunnel, which ends on
-/// this computer, so the address of who asks says nothing.
+/// What no page needs is not there under a public name: from outside that way leads through a tunnel, which
+/// ends on this computer, so the address of who asks says nothing.
 async fn near(request: Request, next: Next) -> Response {
     let host = request.headers().get(HOST);
     let host = host.and_then(|host| host.to_str().ok()?.parse::<Authority>().ok());
@@ -229,6 +229,7 @@ async fn stop(
     Ok(())
 }
 
+/// `name` is the public one, when the page is served under it here.
 pub fn router(
     link: Link<Wall>,
     store: Arc<Store>,
@@ -236,8 +237,10 @@ pub fn router(
     views: Views,
     rig: Rig,
     end: oneshot::Sender<()>,
+    name: Option<&str>,
 ) -> Router {
     let door = Door::new(link.clone()).domains(&["newlevel.media"]);
+    let door = door.domains(name.as_slice());
     let tools = mcp::service(link.clone(), store.clone(), views.clone());
     let own = Own {
         door: door.clone(),

@@ -29,8 +29,9 @@ ffmpeg = "ffmpeg/ffmpeg.exe"
 # name = "songs-snv"
 # addresses = ["10.77.9.26"]
 
-# The page over HTTPS under its public name, beside its own port. The certificate comes by itself, when
-# there is a token of Cloudflare that may write the records of the zone:
+# The page over HTTPS under its public name too. Without it there is only the page on its own port. The
+# certificate comes by itself, when there is a token of Cloudflare that may write the records of the zone.
+# The user who runs the program gives it, another one's cannot be opened:
 # Get-Content token.txt | & wall-bridge.exe --root FOLDER --cloudflare-token 2>&1 | Out-Host
 # [tls]
 # name = "wallsnv.newlevel.media"

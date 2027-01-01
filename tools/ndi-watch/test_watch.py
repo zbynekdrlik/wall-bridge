@@ -18,7 +18,8 @@ def is_running(pid: int) -> bool:
     try:
         with open(f"/proc/{pid}/stat") as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
+    # The second one when it goes between the opening and the reading.
+    except (FileNotFoundError, ProcessLookupError):
         return False
 
 

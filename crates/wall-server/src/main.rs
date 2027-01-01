@@ -23,7 +23,8 @@ log is in FOLDER/logs, its page and its API are at the port. Do not kill it: POS
 same computer ends it.
 
 With --cloudflare-token it keeps the token that comes over the standard input in FOLDER/tls and ends. With
-it the program gets the certificate for the public name in FOLDER/config.toml.";
+it the program gets the certificate for the public name in FOLDER/config.toml. On Windows only the user who
+gives it can open it again, so that has to be the one who runs the program.";
 
 /// Days of the log that are kept.
 const LOGS: usize = 14;
@@ -46,7 +47,8 @@ fn read(given: impl IntoIterator<Item = String>) -> anyhow::Result<Asked> {
         ["--root", root] => Ok(Asked::Run(root.into())),
         ["--root", root, "--cloudflare-token"] => Ok(Asked::KeepToken(root.into())),
         [] => bail!("--root is missing"),
-        _ => bail!("{} is not known", given.join(" ")),
+        // Without what was given: there may be a token in it.
+        _ => bail!("it is not started like this"),
     }
 }
 
@@ -101,6 +103,10 @@ fn secrets(root: &Path) -> PathBuf {
 
 /// Not as an argument, which every user of the computer could see.
 fn keep_token(root: &Path) -> Result<(), String> {
+    let config = root.join("config.toml");
+    if !config.is_file() {
+        return Err(format!("{} is not there", config.display()));
+    }
     let token = Token::read(std::io::stdin().lock())?;
     Store::new(&secrets(root)).keep_token(&token)?;
     println!("the token is kept");
