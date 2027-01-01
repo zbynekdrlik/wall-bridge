@@ -16,9 +16,14 @@ use wall_api::Output;
 /// The numbers are told so often.
 const ROUND: Duration = Duration::from_secs(10);
 
-/// How long a picture that is drawn so long after its moment still waits before it is handed over.
-fn wait(_drawn: Duration) -> Duration {
-    Duration::ZERO
+/// So long after its moment a picture is handed over, also when it is drawn sooner. vdisplay shows it by
+/// when that was: the drawing takes 1 to 12 ms, and of uneven ones two fall into one refresh now and then.
+/// What is up to 4.8 ms late it evens out itself (`HYSTERESIS_NS` in its `wall.rs`).
+const HANDED_OVER: Duration = Duration::from_millis(8);
+
+/// How long a picture that is drawn so long after its moment still waits.
+fn wait(drawn: Duration) -> Duration {
+    HANDED_OVER.saturating_sub(drawn)
 }
 
 /// A picture on its way.
