@@ -21,9 +21,9 @@ const ROUND: Duration = Duration::from_secs(10);
 /// What is up to 4.8 ms late it evens out itself (`HYSTERESIS_NS` in its `wall.rs`).
 const HANDED_OVER: Duration = Duration::from_millis(8);
 
-/// How long a picture that is drawn so long after its moment still waits.
-fn wait(drawn: Duration) -> Duration {
-    HANDED_OVER.saturating_sub(drawn)
+/// Waits until a picture may be handed over, whose drawing began then, so long after its moment.
+fn wait(late: Duration, began: Instant) {
+    thread::sleep(HANDED_OVER.saturating_sub(late + began.elapsed()));
 }
 
 /// A picture on its way.
@@ -52,7 +52,7 @@ pub fn run(
         let picture = going.drawn.wait()?;
         counter.drawn(going.wrote, going.began.elapsed(), going.missed);
         if let Some(stream) = stream {
-            thread::sleep(wait(going.late + going.began.elapsed()));
+            wait(going.late, going.began);
             let [width, height] = SIZE;
             stream.send(Frame {
                 width,
@@ -102,9 +102,19 @@ mod tests {
     #[test]
     fn pictures_are_handed_over_evenly_however_long_they_take_to_draw() {
         let ms = Duration::from_millis;
-        for drawn in [1, 3, 7] {
-            assert_eq!(ms(drawn) + wait(ms(drawn)), ms(8), "{drawn} ms");
+        for (late, drawn) in [(0, 0), (0, 5), (3, 0), (3, 4)] {
+            let began = Instant::now();
+            thread::sleep(ms(drawn));
+            wait(ms(late), began);
+            let after = ms(late) + began.elapsed();
+            assert!(
+                after >= ms(8),
+                "{late} ms late, drawn in {drawn}: {after:?}"
+            );
         }
-        assert_eq!(wait(ms(12)), Duration::ZERO, "a late one goes at once");
+        // A late one goes at once. A whole second, so that a busy computer does not matter.
+        let began = Instant::now();
+        wait(ms(1000), began);
+        assert!(began.elapsed() < ms(1000));
     }
 }

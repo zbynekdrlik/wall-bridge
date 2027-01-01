@@ -160,7 +160,7 @@ fn draw(
         wall.look_ahead(&stage.at(now), now);
         thread::sleep(due.saturating_sub(start.elapsed()));
         let began = Instant::now();
-        let late = start.elapsed().saturating_sub(due);
+        let late = began.duration_since(start).saturating_sub(due);
         loop {
             match orders.try_recv() {
                 Ok(Order::Scene(next, is_old)) => {
