@@ -1,6 +1,10 @@
 # wall-bridge — Project Instructions
 
-A Windows process on the SNV Resolume PC (`win-resolume`, 10.77.9.21). It reads Resolume Arena's Spout output (`Arena - Screen 2`, 7680×1080) and shows it on the LED/TV wall (NVIDIA Surround 7680×1080@60).
+**Where it stands (1.1.2027):** resolume-snv (`win-resolume`, 10.77.9.21), the PC this program ran on, is erased. The wall hangs on cam3 and takes one NDI source of 2580x360 from Arena on songs-snv, so nothing of wall-bridge is in the path of the picture now. Next is #69: wall-bridge takes the place of Arena's composition `Bridge` on songs-snv. Design: `docs/superpowers/specs/2027-01-01-resolume-bridge-replacement-design.md`. What is below about SNV, its display and its installation describes the old program until #69 replaces it.
+
+Owner, 1.1.2027: what other projects need too is kept in the stack projects (picture in vstack, page in wstack, network video in nstack). wall-bridge pins a release and keeps no copy.
+
+A Windows process that reads Resolume Arena's Spout output (`Arena - Screen 2`, 7680×1080) and shows it on a wall at the PC's own card (NVIDIA Surround 7680×1080@60).
 
 How it works:
 - It takes the wall display off the Windows desktop (Display.Core "specialized" display).
@@ -24,7 +28,6 @@ It started as an MVP inside songplayer (zbynekdrlik/songplayer#259, 29.10.2026).
   - fmt, clippy, Linux tests, coverage floor (`.github/coverage-floor`, wb-core), diff-scoped mutants (wb-core), version check;
   - Windows build + tests, Pester installer tests, Playwright dashboard test (`e2e/`);
   - release: `dev-latest` from dev, `v<version>` from main.
-  - snv-e2e (dev pushes only): the self-hosted runner on SNV installs the bundle over production and runs `e2e/snv/verify.ps1` (status ok with the new version, specialized 7680, sender connected, an `/api/windows` window since the install, no engine window, tray icon in the taskbar or hidden by the operator, dashboard version). Runner: `docs/runner.md`.
 - Spec: `docs/superpowers/specs/2026-10-29-wall-bridge-production-design.md`. Plan: `docs/superpowers/plans/2026-10-29-wall-bridge-production.md`. Ticket #2.
 
 ## Deploy / test
