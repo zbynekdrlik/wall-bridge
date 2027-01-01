@@ -3,6 +3,7 @@
 
 use crate::config::Config;
 use serde::{Deserialize, Serialize};
+pub use spout_in::Crop;
 use std::collections::HashSet;
 
 /// The card drives at most four displays.
@@ -17,29 +18,6 @@ pub struct Mode {
     pub height: u32,
     /// Refresh rate in mHz: 59 940 = 59.94 Hz.
     pub hz_milli: u32,
-}
-
-/// A slice of the sender's picture, in its pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Crop {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-impl Crop {
-    /// The part of the slice that lies in a picture of this size (`None` = nothing does).
-    pub fn within(&self, width: u32, height: u32) -> Option<Crop> {
-        let w = self.width.min(width.saturating_sub(self.x));
-        let h = self.height.min(height.saturating_sub(self.y));
-        (w > 0 && h > 0).then_some(Crop {
-            width: w,
-            height: h,
-            ..*self
-        })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

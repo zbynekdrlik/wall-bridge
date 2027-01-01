@@ -46,10 +46,6 @@ impl LockGate {
 
     /// How long to wait for the mutex: `max_ms` normally, 0 while bypassing.
     pub fn wait_ms(&self, max_ms: u32, now_ms: u64) -> u32 {
-        if self.bypass(now_ms) {
-            0
-        } else {
-            max_ms
-        }
+        if self.bypass(now_ms) { 0 } else { max_ms }
     }
 }

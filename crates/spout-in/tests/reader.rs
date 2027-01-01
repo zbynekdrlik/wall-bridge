@@ -5,12 +5,10 @@
 //! there, one by one (`--exact`), like `a_slice_is_read_alone`.
 #![cfg(windows)]
 
+use spout_in::wire::{Content, INFO_LEN, NAME_SLOT};
+use spout_in::{Crop, Probe, Reader, list_senders};
 use std::ffi::CString;
 use std::sync::{Mutex, MutexGuard};
-use wb_core::preset::Crop;
-use wb_core::spout_wire::{Content, INFO_LEN, NAME_SLOT};
-use wb_spout::{list_senders, Probe, Reader};
-use windows::core::{Interface, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, INVALID_HANDLE_VALUE};
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -18,6 +16,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::IDXGIResource;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::core::{Interface, PCSTR, PCWSTR};
 
 fn device() -> (ID3D11Device, ID3D11DeviceContext) {
     let mut d = None;

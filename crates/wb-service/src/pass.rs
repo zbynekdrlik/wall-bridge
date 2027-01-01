@@ -1,13 +1,13 @@
 //! One shader pass that covers a whole texture, for the scaler (#40) and the fade (#48).
 
-use wb_spout::shader::compile;
+use spout_in::shader::compile;
 use windows::core::{s, Error, Result};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
-pub use wb_spout::look::view;
+pub use spout_in::look::view;
 
 /// One triangle that covers the target; `uv` runs 0–1 over it from the top left. The pixel
 /// shader of the pass follows, with the entry `ps`.

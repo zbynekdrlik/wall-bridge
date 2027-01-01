@@ -1,6 +1,7 @@
 //! The instants of Arena's last pictures (#33), for a sender that wants to follow Arena's frames.
 
 use serde::Serialize;
+pub use spout_in::Look;
 use std::collections::VecDeque;
 use std::time::Instant;
 
@@ -20,16 +21,6 @@ pub struct Arrival {
     /// No pause before a vblank lay in front of the look, and the answer was not late: the pause
     /// and the looks around it take less than two pauses.
     pub exact: bool,
-}
-
-/// One look at the sender's texture: the GPU did it some time between `asked` and `read`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Look {
-    /// Counts the times a texture was opened or read afresh; looks of different ones cannot be
-    /// compared.
-    pub opening: u64,
-    pub asked: Instant,
-    pub read: Instant,
 }
 
 /// Tells when each new picture came from the looks at the sender's texture.

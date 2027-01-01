@@ -2,26 +2,10 @@
 //! each miss on the vblank path into preallocated buffers; they are formatted only in the
 //! 10 s window line.
 use crate::timefmt::hms_utc;
+pub use spout_in::PollSteps;
 
 /// A `Reader::poll` call this slow or slower is recorded with its steps.
 pub const SLOW_POLL_US: u64 = 4_000;
-
-/// What one `Reader::poll` call spent its time on, in µs. 0 = the step did not run.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PollSteps {
-    /// Waits for Arena's mutex (before a look).
-    pub lock_us: u64,
-    /// Queueing the reader's own copy of the picture and the look at it.
-    pub ask_us: u64,
-    /// The `Flush` after it.
-    pub ask_flush_us: u64,
-    /// The `Map` of the look's answer (it never waits for the GPU).
-    pub map_us: u64,
-    /// Queueing the copy of a new picture to the texture the caller names.
-    pub copy_us: u64,
-    /// The `Flush` after a new picture's copy.
-    pub copy_flush_us: u64,
-}
 
 /// One poll that took `SLOW_POLL_US` or more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

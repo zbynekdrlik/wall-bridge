@@ -1,4 +1,4 @@
-use wb_core::spout_wire::{parse_info, parse_names, INFO_LEN, NAME_SLOT};
+use spout_in::wire::{INFO_LEN, NAME_SLOT, parse_info, parse_names};
 
 fn info_bytes(handle: u32, w: u32, h: u32, format: u32) -> Vec<u8> {
     let mut b = vec![0u8; INFO_LEN];
@@ -59,7 +59,7 @@ fn full_width_name_has_no_terminator() {
 }
 
 mod held_content {
-    use wb_core::spout_wire::{Content, Signature};
+    use spout_in::wire::{Content, Signature};
 
     /// What a picture shows whose R, G and B lie between `lo` and `hi`.
     fn shows(lo: [u32; 3], hi: [u32; 3]) -> Content {

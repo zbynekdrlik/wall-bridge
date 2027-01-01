@@ -23,10 +23,10 @@ tracing-appender = "0.2"
 ureq = { version = "2", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-wb-spout = { path = "../wb-spout" }
+spout-in = { path = "../spout-in" }
 wb-scanout = { path = "../wb-scanout" }
 wb-topology = { path = "../wb-topology" }
-windows = { version = "0.58", features = [
+windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Direct3D",
   "Win32_Graphics_Direct3D11",

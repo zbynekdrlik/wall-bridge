@@ -16,6 +16,7 @@
 //! [`FAILURE_REOPEN_MS`] to [`FAILURE_REOPEN_MAX_MS`] instead of costing 33 MB per check.
 
 use serde::Serialize;
+pub use spout_in::SenderSeen;
 
 /// Refresh a listed sender after this long without a new picture (stuck reader state behind
 /// a live name), then back off (see [`STALL_REFRESH_MAX_MS`]). Harmless for a static scene:
@@ -38,18 +39,6 @@ fn failure_gap_ms(failures: u32) -> u64 {
         0 | 1 => 0,
         n => (FAILURE_REOPEN_MS << (n - 2).min(16)).min(FAILURE_REOPEN_MAX_MS),
     }
-}
-
-/// What the Windows side read for the sender at one check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SenderSeen {
-    /// Shared texture handle from the 280 B `SharedTextureInfo` mapping.
-    pub handle: u32,
-    pub width: u32,
-    pub height: u32,
-    /// The name is in the `SpoutSenderNames` list. Informational: another process's Spout
-    /// clean-up can drop a live sender's name (SNV 20.11.2026), so the mapping decides.
-    pub listed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

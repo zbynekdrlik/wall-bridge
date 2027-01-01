@@ -8,4 +8,4 @@ wb-core = { path = "../wb-core" }
 
 [target.'cfg(windows)'.dependencies]
 tracing = "0.1"
-windows = { version = "0.58", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }

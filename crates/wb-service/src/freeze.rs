@@ -67,10 +67,10 @@ mod output {
     use crate::api::Shared;
     use crate::engine::now_ms;
     use crate::pass::{self, Pass};
+    use spout_in::wire::Content;
     use std::sync::Arc;
     use tracing::{error, info, warn};
     use wb_core::freeze::{Freeze, Keep, Shows, Step};
-    use wb_core::spout_wire::Content;
     use windows::core::{Error, Result};
     use windows::Win32::Foundation::E_FAIL;
     use windows::Win32::Graphics::Direct3D11::*;

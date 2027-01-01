@@ -6,7 +6,7 @@
 //! until the scene is connected again and the picture is not black.
 
 use crate::scene::{ArenaId, Decision, Why, DECIDE_WITHIN_MS};
-use crate::spout_wire::Content;
+use spout_in::wire::Content;
 
 /// The change from the frozen to the live picture.
 pub const FADE_S: f64 = 1.0;

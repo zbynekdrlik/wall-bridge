@@ -20,8 +20,6 @@ pub mod scene;
 pub mod sender;
 pub mod slow_show;
 pub mod sockets;
-pub mod spout_lock;
-pub mod spout_wire;
 pub mod status;
 pub mod switcher;
 pub mod text_cache;

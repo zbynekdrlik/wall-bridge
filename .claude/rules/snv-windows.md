@@ -1,7 +1,7 @@
 ---
 paths:
   - "crates/wb-service/**"
-  - "crates/wb-spout/**"
+  - "crates/spout-in/**"
   - "crates/wb-scanout/**"
   - "crates/wb-topology/**"
   - "installer/**"

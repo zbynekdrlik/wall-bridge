@@ -1,4 +1,4 @@
-use wb_core::spout_lock::{LockGate, STUCK_MS};
+use spout_in::gate::{LockGate, STUCK_MS};
 
 #[test]
 fn a_fresh_gate_waits_for_the_mutex() {

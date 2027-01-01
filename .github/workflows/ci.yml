@@ -13,9 +13,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # Pure crates build and test on Linux; Windows-only crates are checked in the windows job.
-  PURE_CRATES: -p wb-core -p wb-service -p wb-tray -p wb-topology -p wb-ui
+  PURE_CRATES: -p spout-in -p wb-core -p wb-service -p wb-tray -p wb-topology -p wb-ui
   # Coverage floor applies to the pure logic crate; wb-service is mostly Windows glue.
-  COVERAGE_CRATES: -p wb-core
+  COVERAGE_CRATES: -p spout-in -p wb-core
 
 jobs:
   fmt:
@@ -104,8 +104,8 @@ jobs:
         with: { tool: "cargo-mutants,cargo-nextest" }
       - name: Diff-scoped mutation gate (pure crates)
         run: |
-          git diff origin/main...HEAD -- crates/wb-core > pr.diff
-          if [ ! -s pr.diff ]; then echo "no wb-core changes vs main"; exit 0; fi
+          git diff origin/main...HEAD -- crates/spout-in crates/wb-core > pr.diff
+          if [ ! -s pr.diff ]; then echo "no changes of the pure crates vs main"; exit 0; fi
           cargo mutants $COVERAGE_CRATES --in-diff pr.diff --baseline=skip --test-tool=nextest --jobs 2 --shard ${{ matrix.shard }}/4 -- --all-targets
 
   version:

@@ -213,10 +213,10 @@ pub fn read_displays(cfg: &Config, known: &[SeenDisplay]) -> Option<Vec<SeenDisp
 /// Reads the Spout senders, listed or named in `file`, from shared memory.
 #[cfg(windows)]
 pub fn read_senders(cfg: &Config, file: &wb_core::preset::PresetFile) -> Vec<SenderInfo> {
-    wb_core::preset_edit::sender_names(wb_spout::list_senders(), file, cfg)
+    wb_core::preset_edit::sender_names(spout_in::list_senders(), file, cfg)
         .into_iter()
         .filter_map(|name| {
-            let i = wb_spout::read_info(&name)?;
+            let i = spout_in::read_info(&name)?;
             Some(SenderInfo {
                 name,
                 width: i.width,

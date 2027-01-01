@@ -1,13 +1,13 @@
 //! Compiles shaders with the compiler that Windows brings, for the reader here and for the
 //! passes of wb-service.
 
-use windows::core::{s, w, Error, Result, PCSTR};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCOMPILE_OPTIMIZATION_LEVEL3;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::System::LibraryLoader::{
-    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
+use windows::core::{Error, PCSTR, Result, s, w};
 
 type D3DCompileFn = unsafe extern "system" fn(
     data: *const u8,
@@ -28,7 +28,7 @@ type D3DCompileFn = unsafe extern "system" fn(
 fn compiler() -> Result<D3DCompileFn> {
     unsafe {
         let dll = LoadLibraryExW(w!("d3dcompiler_47.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)?;
-        let f = GetProcAddress(dll, s!("D3DCompile")).ok_or_else(Error::from_win32)?;
+        let f = GetProcAddress(dll, s!("D3DCompile")).ok_or_else(Error::from_thread)?;
         Ok(std::mem::transmute::<
             unsafe extern "system" fn() -> isize,
             D3DCompileFn,

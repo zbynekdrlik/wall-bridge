@@ -1,8 +1,8 @@
 //! The last picture stays after an Arena crash until the new Arena plays (#48).
 
+use spout_in::wire::Content;
 use wb_core::freeze::{End, Freeze, Keep, Shows, Start, Step, Word, PLAYS_AFTER_MS};
 use wb_core::scene::{ArenaId, Decision, Why, DECIDE_WITHIN_MS};
-use wb_core::spout_wire::Content;
 
 const OLD: ArenaId = ArenaId {
     pid: 1,

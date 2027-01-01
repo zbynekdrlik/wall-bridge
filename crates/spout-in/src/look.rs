@@ -6,11 +6,11 @@
 //! still have to be fetched from the GPU's memory.
 
 use crate::shader;
-use wb_core::spout_wire::{Signature, SIGNATURE_WORDS};
-use windows::core::{s, Error, Interface, Result};
+use crate::wire::{SIGNATURE_WORDS, Signature};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::{Error, Interface, Result, s};
 
 /// Pixels along one side of a shader group: 8×8 threads of 8×8 pixels.
 const GROUP: u32 = 64;

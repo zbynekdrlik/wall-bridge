@@ -1,26 +1,20 @@
-//! Spout receiver: reads Arena's shared texture (DX11 legacy shared handle) and detects
-//! new pictures by a signature of the whole picture (`look`, #60).
-#![cfg(windows)]
+//! Reads a sender's shared texture (DX11 legacy shared handle) and detects new pictures by a
+//! signature of the whole picture (`look`, #60).
 
-pub mod look;
-pub mod shader;
-
+use crate::gate::LockGate;
+use crate::look;
+use crate::wire::{self, INFO_LEN, Signature, TextureInfo};
+use crate::{Crop, Look, PollSteps, SenderSeen};
 use std::ffi::CString;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
-use wb_core::arrivals::Look;
-use wb_core::miss_diag::PollSteps;
-use wb_core::preset::Crop;
-use wb_core::sender::SenderSeen;
-use wb_core::spout_lock::LockGate;
-use wb_core::spout_wire::{self, Signature, TextureInfo, INFO_LEN};
-use windows::core::{Error, Result, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, E_FAIL, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Threading::*;
+use windows::core::{Error, PCSTR, PCWSTR, Result};
 
 /// Reads a whole named file mapping of `len` bytes (0 = the whole mapping).
 fn read_mapping(name: &str, len: usize) -> Option<Vec<u8>> {
@@ -54,13 +48,13 @@ fn read_mapping(name: &str, len: usize) -> Option<Vec<u8>> {
 /// Names in Spout's `SpoutSenderNames` list.
 pub fn list_senders() -> Vec<String> {
     read_mapping("SpoutSenderNames", 0)
-        .map(|b| spout_wire::parse_names(&b))
+        .map(|b| wire::parse_names(&b))
         .unwrap_or_default()
 }
 
 /// The sender's texture info, if it has published one.
 pub fn read_info(name: &str) -> Option<TextureInfo> {
-    read_mapping(name, INFO_LEN).and_then(|b| spout_wire::parse_info(&b))
+    read_mapping(name, INFO_LEN).and_then(|b| wire::parse_info(&b))
 }
 
 /// Result of one probe of the sender.
@@ -240,11 +234,9 @@ impl Reader {
     }
 
     pub fn close(&mut self) {
-        if let Some(o) = self.open.take() {
-            if let Some(m) = o.mutex {
-                unsafe {
-                    let _ = CloseHandle(m);
-                }
+        if let Some(m) = self.open.take().and_then(|o| o.mutex) {
+            unsafe {
+                let _ = CloseHandle(m);
             }
         }
     }
@@ -388,9 +380,9 @@ impl Reader {
     }
 
     /// What the last new picture showed (black, one colour, image).
-    pub fn last_content(&self) -> spout_wire::Content {
+    pub fn last_content(&self) -> wire::Content {
         self.prev_sig
-            .map_or(spout_wire::Content::Unknown, |s| s.content())
+            .map_or(wire::Content::Unknown, |s| s.content())
     }
 }
 

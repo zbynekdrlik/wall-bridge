@@ -6,16 +6,16 @@
 use wb_core::connector::{Connector, TargetName};
 use wb_core::preset::{pick_mode, Mode};
 use wb_core::preset_edit::rate_text;
-use windows::core::{Interface, HRESULT, HSTRING};
+use windows::core::{Interface, BOOL, HRESULT, HSTRING};
 use windows::Devices::Display::Core::*;
 use windows::Devices::Display::{DisplayMonitor, DisplayMonitorUsageKind};
-use windows::Foundation::Collections::IIterable;
 use windows::Graphics::DirectX::{DirectXColorSpace, DirectXPixelFormat};
 use windows::Graphics::SizeInt32;
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::System::WinRT::Display::IDisplayDeviceInterop;
+use windows_collections::IIterable;
 
 pub struct Scanout {
     pub device: DisplayDevice,
@@ -415,9 +415,7 @@ pub fn open(
         windows::core::Error::new(E_FAIL, "no connected special-purpose display target")
     })?;
 
-    let list: IIterable<DisplayTarget> = <IIterable<DisplayTarget> as TryFrom<
-        Vec<Option<DisplayTarget>>,
-    >>::try_from(vec![Some(target.clone())])?;
+    let list = IIterable::<DisplayTarget>::from(vec![Some(target.clone())]);
     let res = step(
         "acquire",
         manager.TryAcquireTargetsAndCreateEmptyState(&list),
