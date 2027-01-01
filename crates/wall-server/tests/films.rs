@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_api::{Arriving, Step};
+use wall_core::{Layout, Place};
 use wall_server::films::{Films, NoPart};
 use wall_server::store::Store;
 
@@ -132,6 +133,12 @@ fn a_large_film_gets_as_wide_as_is_needed() {
     let kit = kit();
     kit.bring("a.mkv", &film("color=blue:s=4096x2304:r=30:d=0.1", "a.mkv"));
     assert_eq!(kit.open("a.mov").facts().size, [3840, 2160]);
+    // For a stage whose map is wider it stays as it is.
+    let mut stage = Layout::default();
+    stage.panels[2].map = Some(Place::from([3500.0, 0.0, 869.0, 840.0]));
+    kit.store.stand(stage, &Layout::default()).unwrap();
+    kit.bring("b.mkv", &film("color=blue:s=4368x840:r=30:d=0.1", "b.mkv"));
+    assert_eq!(kit.open("b.mov").facts().size, [4368, 840]);
 }
 
 #[test]

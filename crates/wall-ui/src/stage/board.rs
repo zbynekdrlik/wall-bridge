@@ -6,7 +6,7 @@ use leptos::ev::{KeyboardEvent, PointerEvent};
 use leptos::prelude::*;
 use leptos::svg::Svg;
 use leptos::wasm_bindgen::JsCast;
-use wall_core::{Colour, Place};
+use wall_core::{Colour, Place, Turn};
 use web_sys::HtmlElement;
 
 /// In points of the screen: who presses so near to a panel means it, and its corner for its size.
@@ -22,6 +22,8 @@ pub struct Part {
     pub id: Id,
     pub name: String,
     pub place: Place,
+    /// How the panel hangs, so that what is on it lies turned back here.
+    pub turn: Turn,
     /// A spot has none.
     pub colour: Option<Colour>,
     pub shape: Vec<Vec<[f32; 2]>>,
@@ -53,7 +55,13 @@ fn outline(part: &Part) -> String {
         &part.shape
     };
     let line = |line: &Vec<[f32; 2]>| {
-        let points = line.iter().map(|[x, y]| {
+        let points = line.iter().map(|&[x, y]| {
+            let [x, y] = match part.turn.quarters() {
+                0 => [x, y],
+                1 => [y, 1.0 - x],
+                2 => [1.0 - x, 1.0 - y],
+                _ => [1.0 - y, x],
+            };
             let (x, y) = (left + x * width, top + y * height);
             format!("{x:.2} {y:.2}")
         });
@@ -65,8 +73,11 @@ fn outline(part: &Part) -> String {
 /// How large its name is written, and how it is turned. None when nobody could read it.
 fn letters(part: &Part, size: [f32; 2]) -> Option<(f32, f32)> {
     let Place { width, height, .. } = part.place;
-    let is_tall = height > 1.5 * width;
-    let (long, short) = if is_tall {
+    let turn = match part.turn.quarters() {
+        0 if height > 1.5 * width => -90.0,
+        quarters => -90.0 * quarters as f32,
+    };
+    let (long, short) = if turn % 180.0 != 0.0 {
         (height, width)
     } else {
         (width, height)
@@ -76,7 +87,7 @@ fn letters(part: &Part, size: [f32; 2]) -> Option<(f32, f32)> {
     let large = (short * 0.5)
         .min(long * 0.9 / (count * 0.6))
         .min(size[1] * 0.1);
-    (large > size[0] / 170.0).then_some((large, if is_tall { -90.0 } else { 0.0 }))
+    (large > size[0] / 170.0).then_some((large, turn))
 }
 
 /// `is_chosen` may be more than the one thing that somebody pressed: a panel is chosen in the outputs too.
@@ -202,7 +213,9 @@ pub fn Board(
             }
         };
         let words = move || {
-            let part = part.get()?;
+            // Spots lie over the panels and over each other: their names would cover everything.
+            let is_written = !matches!(id, Id::Spot(_)) || is_chosen(id);
+            let part = part.get().filter(|_| is_written)?;
             let (large, turn) = letters(&part, size.get())?;
             let Place {
                 left,
@@ -238,6 +251,7 @@ pub fn Board(
                 aria-pressed=move || is_chosen(id).to_string()
                 on:keydown=key
             >
+                <title>{of(|part| part.name.clone())}</title>
                 <path d=of(outline) fill=fill fill-rule="evenodd" />
                 {words}
                 {corner}
@@ -280,6 +294,7 @@ mod tests {
             id: Id::Panel(0),
             name: name.into(),
             place: Place::from(place),
+            turn: Turn::NONE,
             colour: None,
             shape: Vec::new(),
         }
@@ -294,6 +309,18 @@ mod tests {
         part.shape = vec![cut.clone(), cut];
         let cut = "M10.00 20.00L110.00 45.00L10.00 70.00Z";
         assert_eq!(outline(&part), format!("{cut}{cut}"));
+        // It hangs with its left side above, and its points are where they always were.
+        part.shape.truncate(1);
+        let of = |degrees| {
+            let turn = Turn::new(degrees).unwrap();
+            outline(&Part {
+                turn,
+                ..part.clone()
+            })
+        };
+        assert_eq!(of(90.0), "M10.00 70.00L60.00 20.00L110.00 70.00Z");
+        assert_eq!(of(180.0), "M110.00 70.00L10.00 45.00L110.00 20.00Z");
+        assert_eq!(of(-90.0), "M110.00 20.00L60.00 70.00L10.00 20.00Z");
     }
 
     #[test]
@@ -305,5 +332,10 @@ mod tests {
         let (long, _) = of("Veľmi dlhé meno panela", [0.0, 0.0, 400.0, 100.0]).unwrap();
         assert!((27.0..28.0).contains(&long), "{long}");
         assert_eq!(of("Stred", [0.0, 0.0, 20.0, 20.0]), None);
+        let mut hangs = part("Stred", [0.0, 0.0, 300.0, 600.0]);
+        for (degrees, turn) in [(90.0, -90.0), (181.0, -180.0), (270.0, -270.0)] {
+            hangs.turn = Turn::new(degrees).unwrap();
+            assert_eq!(letters(&hangs, size).unwrap().1, turn);
+        }
     }
 }

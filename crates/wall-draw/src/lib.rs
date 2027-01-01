@@ -9,6 +9,7 @@ mod live;
 mod reels;
 mod shape;
 mod still;
+mod upright;
 
 use gpu_card::Card;
 use layers::{Blend, Composer, Cut, Form, Ground, Layer, LayerError, Picture, Share, Window};
@@ -262,8 +263,13 @@ impl Wall {
                     {
                         continue;
                     }
-                    Piece::One(layer, laid) if laid.is_mapped => (window.map, layer.clone()),
-                    Piece::One(layer, _) => (window.from, layer.clone()),
+                    Piece::One(layer, laid) => {
+                        let (from, panel) = match laid.is_mapped {
+                            true => (window.map, window.panel.mapped()),
+                            false => (window.from, window.panel.place),
+                        };
+                        (from, upright::layer(layer.clone(), &panel, window.turn))
+                    }
                     // It is there already as it is in this window.
                     Piece::Change(picture) => {
                         let cut = Cut {
@@ -272,7 +278,8 @@ impl Wall {
                             right: (window.to.left + window.to.width) / width,
                             bottom: (window.to.top + window.to.height) / height,
                         };
-                        (window.from, over(picture.clone(), window.from, cut))
+                        let from = window.from;
+                        (from, over(picture.clone(), from, cut))
                     }
                 };
                 match views[first..].last_mut() {
@@ -294,15 +301,16 @@ impl Wall {
     /// to be darker.
     fn finish(&self, views: &mut Vec<(Window, Vec<Layer>)>) {
         for (window, dark) in self.layout.windows().into_iter().zip(&self.dark) {
-            let whole = Cut::default();
-            let dark = dark
-                .iter()
-                .map(|dark| over(dark.clone(), window.from, whole));
+            let over_all = |picture| over(picture, window.panel.place, Cut::default());
+            let dark = dark.iter().map(|dark| over_all(dark.clone()));
             let dimmed = (window.brightness < 1.0).then(|| Layer {
                 share: share(1.0 - window.brightness),
-                ..over(Picture::colour([0.0; 3]), window.from, whole)
+                ..over_all(Picture::colour([0.0; 3]))
             });
-            let layers: Vec<Layer> = dark.chain(dimmed).collect();
+            let layers = dark.chain(dimmed);
+            let place = &window.panel.place;
+            let layers = layers.map(|one| upright::layer(one, place, window.turn));
+            let layers: Vec<Layer> = layers.collect();
             if !layers.is_empty() {
                 let view = Window {
                     from: four(window.from),
@@ -431,7 +439,13 @@ fn dark(card: &Card, layout: &Layout) -> Result<Vec<Option<Picture>>, String> {
         if window.panel.shape.is_empty() {
             return Ok(None);
         }
-        let size = [window.to.width, window.to.height].map(|side| side.max(1.0) as u32);
+        // As fine as it is there, for all of the panel.
+        let (to, from) = (window.to, window.from);
+        let scale = [to.width / from.width, to.height / from.height];
+        let scale = window.turn.sides(scale);
+        let all = window.panel.place;
+        let size = [all.width * scale[0], all.height * scale[1]];
+        let size = size.map(|side| side.round().max(1.0) as u32);
         let rgba = shape::dark(&window.panel.shape, size);
         let usage = wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST);
         let texture = card.target("the shape of a panel", FORMAT, size, usage);

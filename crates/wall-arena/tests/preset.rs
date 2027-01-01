@@ -141,13 +141,14 @@ fn panels_hang_where_the_view_has_them() {
     assert_eq!(stripe.place, Place::from([480.0, 0.0, 50.0, 300.0]));
     assert_eq!(stripe.to[0].at, Place::from([1792.0, 256.0, 128.0, 768.0]));
     assert_eq!((stripe.brightness, left.brightness), (0.8, 1.0));
-    // The one that showed people the stage still does, and the others are as large as they were.
+    // The one that showed people the stage still does. The others are as large as they were, also where a
+    // slice goes over the edge: there Arena cut it too.
     assert_eq!(
         layout.outputs,
         [
             output("SDI 1", [1920, 1080], false),
-            output("imag", [1600, 800], false),
-            output("imag 2", [1600, 800], false),
+            output("imag", [1280, 720], false),
+            output("imag 2", [1280, 720], false),
             output("pohľad", [1280, 720], true),
         ]
     );
@@ -168,7 +169,11 @@ fn panels_hang_where_the_view_has_them() {
 /// Without a view that has all of them the composition is the stage.
 #[test]
 fn without_a_view_they_hang_as_in_the_composition() {
-    for (view, notes) in [(&VIEW[..0], 1), (&VIEW[..2], 2)] {
+    // The card has no size, and then either there is nothing on the view or not all of it.
+    for (view, note) in [
+        (&VIEW[..0], "nič z pódia neukazuje"),
+        (&VIEW[..2], "nie sú všetky panely"),
+    ] {
         let read = stage(&festival(view)).unwrap();
         assert_eq!(read.layout.size, [3000.0, 800.0]);
         let left = named(&read.layout, "LEFT");
@@ -182,7 +187,12 @@ fn without_a_view_they_hang_as_in_the_composition() {
         );
         assert_eq!(read.layout.spots[0].map, None);
         assert_eq!(read.layout.check(), []);
-        assert_eq!(read.notes.len(), notes, "{:?}", read.notes);
+        assert_eq!(read.notes.len(), 2, "{:?}", read.notes);
+        assert!(
+            read.notes.iter().any(|one| one.contains(note)),
+            "{:?}",
+            read.notes
+        );
     }
 }
 
@@ -331,6 +341,226 @@ fn what_cannot_be_taken_over_is_told() {
 #[test]
 fn another_file_is_refused() {
     assert!(matches!(stage("<a>"), Err(ArenaError::File(_))));
-    let empty = preset(&[screen("Dummy", NOTHING, &[slice(VIEW[0])])]);
+    let layer = r#"<ParamChoice name="Input Source" value="3:33" />"#;
+    let empty = preset(&[screen("VJ", NDI, &[slice_with(VIEW[0], layer, "")])]);
     assert!(matches!(stage(&empty), Err(ArenaError::Empty)));
+}
+
+/// The corners of a box that was turned so many quarters with the clock.
+fn turned(place: [f32; 4], quarters: usize) -> String {
+    let upright = corners(place);
+    let mut corners: Vec<&str> = upright.split_inclusive("/>").collect();
+    corners.rotate_left(quarters);
+    corners.concat()
+}
+
+/// Televisions that hang on their side and upside down, and a picture of all of them that is upright.
+#[test]
+fn a_panel_hangs_as_its_slice_was_turned() {
+    let from = [[0.0, 0.0, 160.0, 90.0], [200.0, 0.0, 90.0, 160.0]];
+    let whole = [0.0, 0.0, 1280.0, 720.0];
+    let television = |name: &str, number: usize, quarters: usize| {
+        let one = slice((name, from[number], whole));
+        one.replace(&corners(from[number]), &turned(from[number], quarters))
+    };
+    let all = [("A", 0, 2), ("B", 1, 1), ("C", 1, 3), ("D", 0, 0)];
+    let mut screens: Vec<String> = all
+        .iter()
+        .map(|(name, number, quarters)| {
+            screen(
+                &format!("TV {name}"),
+                NDI,
+                &[television(name, *number, *quarters)],
+            )
+        })
+        .collect();
+    // The slice of it was turned, and its place in the output as well.
+    let same = television("A", 0, 2).replace(&corners(whole), &turned(from[0], 2));
+    screens.push(screen("všetky", NDI, &[same]));
+    let read = stage(&preset(&screens)).unwrap();
+    assert_eq!(read.notes, [""; 0]);
+    assert_eq!(read.layout.check(), []);
+    for (name, number, quarters) in all {
+        let panel = named(&read.layout, name);
+        assert_eq!(panel.place, Place::from(from[number]), "{name}");
+        assert_eq!(panel.to[0].turn.degrees(), quarters as f32 * 90.0, "{name}");
+        assert_eq!(panel.to[0].at, Place::from(whole), "{name}");
+    }
+    let to = &named(&read.layout, "A").to[1];
+    assert_eq!((to.turn.degrees(), to.at), (0.0, Place::from(from[0])));
+    // One hung a little askew, and its picture was laid so that nobody sees it: of the stage it has what is
+    // behind it, or its points were turned the other way.
+    let near = |found: [f32; 2], wanted: [f32; 2]| {
+        let is_near = found.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.11);
+        assert!(is_near, "{found:?} {wanted:?}");
+    };
+    let askew = [[969.4, 546.7], [17.4, 563.3], [8.0, 28.3], [960.0, 11.7]];
+    let askew = askew
+        .map(|[x, y]| format!(r#"<v x="{x}" y="{y}" />"#))
+        .concat();
+    let one = slice(("E", whole, whole)).replacen(&corners(whole), &askew, 1);
+    let read = stage(&preset(&[screen("TV", NDI, &[one])])).unwrap();
+    assert_eq!(read.notes, [""; 0]);
+    let panel = named(&read.layout, "E");
+    near([panel.place.width, panel.place.height], [952.1, 535.1]);
+    near([panel.place.left, panel.place.top], [12.7, 20.0]);
+    near([panel.to[0].turn.degrees(), 0.0], [179.0, 0.0]);
+    let [first, right, down, last] = [
+        [-10.0, 10.0],
+        [1920.0, -10.0],
+        [0.0, 1090.0],
+        [1930.0, 1070.0],
+    ];
+    let net = (0..16).map(|one| {
+        let [x, y] = [one % 4, one / 4].map(|step| step as f32 / 3.0);
+        let [x, y] = [0, 1].map(|side| {
+            let upper = first[side] + (right[side] - first[side]) * x;
+            let lower = down[side] + (last[side] - down[side]) * x;
+            upper + (lower - upper) * y
+        });
+        format!(r#"<v x="{x}" y="{y}" />"#)
+    });
+    let net = net.collect::<String>();
+    let net = format!("<Warper><BezierWarper><vertices>{net}</vertices></BezierWarper></Warper>");
+    let one = slice_with(("E", from[0], [-10.0, -10.0, 1940.0, 1100.0]), "", &net);
+    let read = stage(&preset(&[screen("TV", SDI, &[one])])).unwrap();
+    assert_eq!(read.notes.len(), 1, "{:?}", read.notes);
+    let to = &named(&read.layout, "E").to[0];
+    assert_eq!(to.at, Place::from([-5.0, 0.0, 1930.0, 1080.0]));
+    near([to.turn.degrees(), 0.0], [0.6, 0.0]);
+    // Left and right the other way round is no turn.
+    let [one, two, three, four] = [[1280, 0], [0, 0], [0, 720], [1280, 720]]
+        .map(|[x, y]| format!(r#"<v x="{x}" y="{y}" />"#));
+    let mirrored = [one, two, three, four].concat();
+    let one = slice(("F", whole, whole)).replacen(&corners(whole), &mirrored, 1);
+    for file in [
+        one,
+        slice_with(
+            ("F", whole, whole),
+            r#"<Param name="Flip" value="1" />"#,
+            "",
+        ),
+    ] {
+        let read = stage(&preset(&[screen("TV", NDI, &[file])])).unwrap();
+        assert!(named(&read.layout, "F").to[0].turn.is_none());
+        let [note] = &read.notes[..] else {
+            panic!("{:?}", read.notes)
+        };
+        assert!(note.contains("zrkadlovo"), "{note}");
+    }
+}
+
+#[test]
+fn what_is_switched_off_shows_nothing() {
+    let off = |one: String| {
+        one.replacen(
+            r#"name="Enabled" value="1""#,
+            r#"name="Enabled" value="0""#,
+            1,
+        )
+    };
+    let whole = [0.0, 0.0, 200.0, 100.0];
+    let [led, place] = ["LED", "Left Dummy"].map(|name| slice((name, whole, whole)));
+    let gone = screen("starý", NDI, std::slice::from_ref(&led)).replacen(
+        r#"<Param name="Name" value="starý" />"#,
+        r#"<Param name="Name" value="starý" /><Param name="Enabled" value="0" />"#,
+        1,
+    );
+    let file = preset(&[
+        screen("A", NDI, &[led.clone(), off(place)]),
+        screen("B", NDI, &[off(led)]),
+        gone,
+    ]);
+    let read = stage(&file).unwrap();
+    assert_eq!(read.layout.outputs, [output("A", [1280, 720], false)]);
+    let to: Vec<_> = (named(&read.layout, "LED").to.iter())
+        .map(|to| &*to.output)
+        .collect();
+    assert_eq!(to, ["A"]);
+    // Names of places for logos are kept there.
+    let spots: Vec<_> = read.layout.spots.iter().map(|one| &*one.name).collect();
+    assert_eq!(spots, ["Left Dummy"]);
+    let [empty, gone] = &read.notes[..] else {
+        panic!("{:?}", read.notes)
+    };
+    assert!(empty.contains("„B“ nič z pódia neukazuje"), "{empty}");
+    assert!(gone.contains("„starý“ bol v Arene vypnutý"), "{gone}");
+}
+
+/// On another computer Arena forgets the card, and the file is kept so.
+#[test]
+fn outputs_without_their_card_are_still_outputs() {
+    let monitor = |number: usize| {
+        let left = number as f32 * 860.0;
+        let one = slice((
+            &format!("časť {number}"),
+            [left, 0.0, 860.0, 360.0],
+            [0.0, 0.0, 2560.0, 1080.0],
+        ));
+        screen(&format!("M {number}"), NOTHING, &[one])
+    };
+    let read = stage(&preset(&[0, 1, 2].map(monitor))).unwrap();
+    assert_eq!(read.layout.size, [2580.0, 360.0]);
+    let outputs = ["M 0", "M 1", "M 2"].map(|name| output(name, [2560, 1080], false));
+    assert_eq!(read.layout.outputs, outputs);
+    assert!(read.layout.spots.is_empty());
+    assert!(read.notes.len() == 1 && read.notes[0].contains("nemajú v súbore kartu"));
+}
+
+/// A television cuts some points from every edge, so its picture was made larger on purpose. And one that
+/// is on a second output a little beside is still the same one, and no view of the stage.
+#[test]
+fn an_output_does_not_grow_with_what_goes_over_both_edges() {
+    let over = slice((
+        "TV",
+        [0.0, 0.0, 952.0, 535.0],
+        [-10.0, -10.0, 1940.0, 1100.0],
+    ));
+    let other = slice((
+        "LED",
+        [1000.0, 0.0, 952.0, 535.0],
+        [0.0, 0.0, 1920.0, 1152.0],
+    ));
+    let again = slice(("TV", [4.0, 5.0, 952.0, 535.0], [0.0, 0.0, 952.0, 535.0]));
+    let file = preset(&[
+        screen("TV", SDI, &[over]),
+        screen("LED", SDI, std::slice::from_ref(&other)),
+        screen("LED 2", NDI, &[other]),
+        screen("obe", NDI, &[again]),
+    ]);
+    let read = stage(&file).unwrap();
+    assert_eq!(
+        read.layout.outputs,
+        [
+            output("TV", [1920, 1080], false),
+            output("LED", [1920, 1152], false),
+            output("LED 2", [1280, 720], false),
+            output("obe", [1280, 720], false),
+        ]
+    );
+    assert_eq!(read.layout.panels.len(), 2);
+    assert_eq!(read.layout.cut()[0], ("TV", "TV"));
+    assert_eq!(read.notes.len(), 2, "{:?}", read.notes);
+}
+
+/// Twice as dark: the output and the panel on it.
+#[test]
+fn an_output_that_was_darker_makes_its_panels_darker() {
+    let whole = [0.0, 0.0, 200.0, 100.0];
+    let darker = r#"<ParamRange name="Brightness" value="-0.2" />"#;
+    let file = preset(&[screen(
+        "A",
+        NDI,
+        &[slice_with(("LED", whole, whole), darker, "")],
+    )]);
+    let file = file.replacen(
+        r#"<ParamRange name="Opacity" value="1" />"#,
+        r#"<ParamRange name="Opacity" value="1" /><ParamRange name="Brightness" value="-0.5" />"#,
+        1,
+    );
+    let read = stage(&file).unwrap();
+    assert_eq!(
+        (named(&read.layout, "LED").brightness, read.notes),
+        (0.4, Vec::new())
+    );
 }

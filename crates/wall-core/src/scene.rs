@@ -1,6 +1,6 @@
 //! A scene: a name, and what is on the wall in it.
 
-use crate::{Colour, Layout, Look, Shadow};
+use crate::{Colour, Layout, Look, Shadow, Turn};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
@@ -160,6 +160,30 @@ impl Place {
         let right = (self.left + self.width).round();
         let bottom = (self.top + self.height).round();
         Place::from([left, top, right - left, bottom - top])
+    }
+
+    /// As it lies when it is turned back around its middle by the quarters of this, and what is less than
+    /// a quarter does not matter for the box.
+    pub(crate) fn upright(&self, turn: Turn) -> Place {
+        let [width, height] = turn.sides([self.width, self.height]);
+        Place {
+            left: self.left + (self.width - width) / 2.0,
+            top: self.top + (self.height - height) / 2.0,
+            width,
+            height,
+            turn: self.turn,
+        }
+    }
+
+    /// A part of it: left, top, right and bottom from 0 to 1. All of it is the same place to the bit.
+    pub(crate) fn part(&self, [left, top, right, bottom]: [f32; 4]) -> Place {
+        Place {
+            left: self.left + left * self.width,
+            top: self.top + top * self.height,
+            width: (right - left) * self.width,
+            height: (bottom - top) * self.height,
+            turn: self.turn,
+        }
     }
 
     /// The box around both, without their turns.

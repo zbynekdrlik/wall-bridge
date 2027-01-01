@@ -971,3 +971,91 @@ fn stills_can_be_of_one_stage_after_the_other() {
         assert_eq!(count(&still, all, RED), wanted);
     }
 }
+
+/// One panel that is fed four times, hanging in each way that there is, and once more half beside its output.
+/// It has a shape of its own, and none of its sides is like another.
+fn four_ways() -> Layout {
+    let stage = r#"
+        size = [300, 200]
+        output = [
+            { name = "0", size = [200, 100] },
+            { name = "90", size = [100, 200] },
+            { name = "180", size = [200, 100] },
+            { name = "270", size = [100, 200] },
+            { name = "kus", size = [60, 120] },
+        ]
+        [[panel]]
+        name = "panel"
+        place = [50, 40, 200, 100]
+        to = [
+            { output = "0", at = [0, 0, 200, 100] },
+            { output = "90", at = [0, 0, 100, 200], turn = 90 },
+            { output = "180", at = [0, 0, 200, 100], turn = 180 },
+            { output = "270", at = [0, 0, 100, 200], turn = 270 },
+            { output = "kus", at = [-30, -20, 100, 200], turn = 90 },
+        ]
+        brightness = 0.7
+        shape = [[[0, 0], [1, 0], [1, 1], [0.1, 1]], [[0.8, 0.1], [0.9, 0.1], [0.9, 0.6]]]
+    "#;
+    toml::from_str(stage).unwrap()
+}
+
+/// How many of these points are not the same. One on an edge can be rounded to the other side.
+fn others(one: impl Iterator<Item = [u8; 4]>, other: impl Iterator<Item = [u8; 4]>) -> usize {
+    let is_other = |(one, other): &([u8; 4], [u8; 4])| {
+        let mut both = one.iter().zip(other);
+        both.any(|(one, other)| one.abs_diff(*other) > 12)
+    };
+    one.zip(other).filter(is_other).count()
+}
+
+#[test]
+fn a_panel_that_hangs_turned_shows_the_same_as_one_that_does_not() {
+    let (_one, card) = card();
+    let media = media();
+    let layout = Arc::new(four_ways());
+    let mut wall = Live::on(&card, &layout, media.path());
+    let mut logo = film("logo", "still.png", [70.0, 50.0, 60.0, 30.0]);
+    logo.place.as_mut().unwrap().turn = 20.0;
+    let mut title = text("nadpis", "Ľ7", [120.0, 40.0, 130.0, 100.0]);
+    title.paint.shadow = Some(Shadow {
+        right: 9.0,
+        down: 4.0,
+        blur: 3.0,
+        colour: Colour([0, 255, 0]),
+        share: 1.0,
+    });
+    let ground = film("film", "red.mov", [0.0, 0.0, 300.0, 120.0]);
+    wall.go(scene(&[ground, logo.clone(), title]), 0.0);
+    // The second one is seen while the scene changes into another one.
+    let first = wall.draw(5.0);
+    wall.go(scene(&[film("film", "green.mov", ALL), logo]), 5.0);
+    let middle = wall.draw(5.4);
+    let begins: Vec<[u32; 2]> = layout.places().map(|(begin, _)| begin).collect();
+    let points = || (0..100).flat_map(|y| (0..200).map(move |x| [x, y]));
+    for still in [&first, &middle] {
+        // As people see it, and not as it goes to the panel.
+        let seen = |turn: usize| {
+            let [left, top] = begins[turn];
+            points().map(move |[x, y]| {
+                let [right, down] = [199 - x, 99 - y];
+                let [x, y] = [[x, y], [y, right], [right, down], [down, x]][turn];
+                still.pixel(left + x, top + y)
+            })
+        };
+        let colours: std::collections::BTreeSet<_> = seen(0).collect();
+        assert!(colours.len() > 100, "{}", colours.len());
+        for turn in [1, 2, 3] {
+            let others = others(seen(turn), seen(0));
+            assert!(others < 60, "{turn}: {others} points are others");
+        }
+        // The part of it is where it is in the whole one.
+        let part = |[left, top]: [u32; 2]| {
+            let points = (0..120).flat_map(|y| (0..60).map(move |x| [x, y]));
+            points.map(move |[x, y]| still.pixel(left + x, top + y))
+        };
+        let [left, top] = begins[1];
+        let others = others(part(begins[4]), part([left + 30, top + 20]));
+        assert!(others < 20, "{others} points of the part are others");
+    }
+}

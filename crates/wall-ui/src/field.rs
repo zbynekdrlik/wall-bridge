@@ -52,7 +52,8 @@ pub fn text(value: Memo<String>, set: impl Fn(String) + Copy + 'static) -> impl 
 /// As people write it: no more than two places behind the point.
 fn written(number: f32) -> String {
     let number = (f64::from(number) * 100.0).round() / 100.0;
-    number.to_string().replace('.', ",")
+    // Nothing is never written with a minus.
+    (number + 0.0).to_string().replace('.', ",")
 }
 
 fn read(text: &str) -> Option<f32> {
@@ -137,6 +138,7 @@ mod tests {
     #[test]
     fn numbers_are_written_as_people_write_them() {
         assert_eq!([46.0, 0.1, -12.345].map(written), ["46", "0,1", "-12,35"]);
+        assert_eq!([0.0, -0.0, -0.004].map(written), ["0"; 3]);
         assert_eq!(
             [read(" 46 "), read("0,5"), read("0.5")],
             [Some(46.0), Some(0.5), Some(0.5)]

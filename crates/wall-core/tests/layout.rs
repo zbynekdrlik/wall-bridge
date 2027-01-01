@@ -1,7 +1,7 @@
 //! A stage with panels that hang apart: what of a scene is on which of them, and where.
 
 use std::sync::Arc;
-use wall_core::{LARGEST, Laid, Layout, Look, Place, Scene, Stage, Unfit, Wrong};
+use wall_core::{LARGEST, Laid, Layout, Look, Output, Place, Scene, Stage, Turn, Unfit, Wrong};
 
 /// A part of a stage that there was: two wings far from the middle, and a stripe above it. The films for it
 /// were made for a map without gaps.
@@ -134,8 +134,17 @@ fn without_a_file_it_is_the_wall_of_the_hall() {
 fn outputs_lie_below_each_other_and_an_overview_shows_every_panel() {
     let layout = layout();
     assert_eq!(layout.points(), [1920, 2020]);
-    let rows: Vec<_> = layout.rows().map(|(top, one)| (top, &*one.name)).collect();
-    assert_eq!(rows, [(0, "krídla"), (1080, "stred"), (1720, "prehľad")]);
+    let places: Vec<_> = (layout.places())
+        .map(|(begin, one)| (begin, &*one.name))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            ([0, 0], "krídla"),
+            ([0, 1080], "stred"),
+            ([0, 1720], "prehľad")
+        ]
+    );
     let windows = layout.windows();
     let to = |index: usize| (&*windows[index].panel.name, windows[index].to);
     assert_eq!(windows.len(), 9);
@@ -269,14 +278,20 @@ fn what_cannot_be_right_with_a_stage_is_named() {
         wrong(|l| l.outputs[2].size[0] = 0),
         [Unfit::OutputSize(at("prehľad"))]
     );
-    // All of them fit, with the 339 of the view for the page, and one point more does not.
-    assert_eq!(wrong(|l| l.outputs[2].size[1] = LARGEST - 2059), []);
-    assert_eq!(
-        wrong(|l| l.outputs[2].size[1] = LARGEST - 2058),
-        [Unfit::Large([1920, LARGEST + 1])]
-    );
-    // One that is this view needs no other.
-    assert_eq!(wrong(|l| l.outputs[2].size = [1900, 500]), []);
+    // Two as wide as this fit beside each other, and with the view for the page a third one does not.
+    let wide = |outputs: u8| {
+        let mut stage = Layout::default();
+        stage.panels.clear();
+        let outputs = (0..outputs).map(|number| Output {
+            name: number.to_string(),
+            size: [LARGEST / 2, LARGEST - 340],
+            overview: false,
+        });
+        stage.outputs = outputs.collect();
+        stage.check()
+    };
+    assert_eq!([wide(1), wide(2)], [[], []]);
+    assert!(matches!(wide(3)[..], [Unfit::Large(_)]), "{:?}", wide(3));
     assert_eq!(
         wrong(|l| l.panels[0].place.width = 0.0),
         [Unfit::Place(at("ľavé"))]
@@ -297,13 +312,13 @@ fn what_cannot_be_right_with_a_stage_is_named() {
         wrong(|l| l.panels[1].to[0].output = "iný".into()),
         [Unfit::NoOutput(at("pás"), at("iný"))]
     );
-    // What was measured by hand may be half a point beside it.
-    assert_eq!(wrong(|l| l.panels[1].to[0].at.top = 512.4), []);
+    // A part of it may lie beside its output, but not all of it.
+    assert_eq!(wrong(|l| l.panels[1].to[0].at.top = 639.0), []);
     for beside in [
-        wrong(|l| l.panels[1].to[0].at.top = 513.0),
-        wrong(|l| l.panels[1].to[0].at.top = -1.0),
-        wrong(|l| l.panels[1].to[0].at.left = -1.0),
-        wrong(|l| l.panels[1].to[0].at.left = 129.0),
+        wrong(|l| l.panels[1].to[0].at.top = 640.0),
+        wrong(|l| l.panels[1].to[0].at.top = -128.0),
+        wrong(|l| l.panels[1].to[0].at.left = -1792.0),
+        wrong(|l| l.panels[1].to[0].at.left = 1920.0),
     ] {
         assert_eq!(beside, [Unfit::Beside(at("pás"), at("stred"))]);
     }
@@ -413,6 +428,10 @@ fn a_scene_goes_on_when_the_stage_is_changed_under_it() {
 
 #[test]
 fn the_page_has_a_picture_of_every_stage() {
+    assert_eq!(
+        [Layout::default().map_width(), layout().map_width()],
+        [0, 4369]
+    );
     // The hall is its own picture.
     let hall = Layout::default();
     assert_eq!(hall.whole().unwrap().1.name, "stena");
@@ -421,8 +440,8 @@ fn the_page_has_a_picture_of_every_stage() {
     // Here an output is for that.
     let mut stage = layout();
     stage.outputs[2].size = [950, 250];
-    let (top, whole) = stage.whole().unwrap();
-    assert_eq!((top, whole.name.as_str()), (1720, "prehľad"));
+    let (begin, whole) = stage.whole().unwrap();
+    assert_eq!((begin, whole.name.as_str()), ([0, 1720], "prehľad"));
     assert_eq!(stage.drawn(), stage);
     assert_eq!(stage.view().outputs, std::slice::from_ref(whole));
     // And here none: a small one comes behind the others, and no panel has to go there.
@@ -431,9 +450,12 @@ fn the_page_has_a_picture_of_every_stage() {
     assert_eq!(stage.whole(), None);
     let drawn = stage.drawn();
     assert_eq!(drawn.outputs[..2], stage.outputs);
-    let (top, whole) = drawn.whole().unwrap();
+    let (begin, whole) = drawn.whole().unwrap();
     // 1900 x 500 as it fits into 1290 x 720.
-    assert_eq!((top, whole.size, whole.overview), (1720, [1290, 339], true));
+    assert_eq!(
+        (begin, whole.size, whole.overview),
+        ([0, 1720], [1290, 339], true)
+    );
     assert_eq!(drawn.windows().len(), stage.windows().len() + 4);
     assert_eq!(stage.view().points(), [1290, 339]);
     // One of another shape has something beside the stage, which would be taken for a part of it.
@@ -447,4 +469,107 @@ fn the_page_has_a_picture_of_every_stage() {
     let (first, others) = turned.panels.split_at_mut(1);
     std::mem::swap(&mut first[0].to, &mut others[0].to);
     assert_eq!(turned.whole(), None);
+}
+
+/// Eight televisions, a wall and a picture for the one who mixes, as they were at an event.
+#[test]
+fn many_outputs_lie_in_columns() {
+    let mut stage = Layout::default();
+    let output = stage.outputs[0].clone();
+    let names = (1..=9).map(|number| Output {
+        name: format!("TV {number}"),
+        size: [1920, 1080],
+        ..output.clone()
+    });
+    stage.outputs.extend(names);
+    assert_eq!(stage.check(), []);
+    let places: Vec<_> = stage.places().map(|(begin, _)| begin).collect();
+    // Below each other they would have 10,080 rows.
+    assert_eq!(places[..3], [[0, 0], [0, 360], [0, 1440]]);
+    let [width, height] = stage.points();
+    assert!(width <= LARGEST && height <= LARGEST, "{width} x {height}");
+    let all: u32 = stage
+        .outputs
+        .iter()
+        .map(|one| one.size[0] * one.size[1])
+        .sum();
+    assert!(width * height < all / 4 * 5, "{width} x {height} for {all}");
+    let ends = stage.places().map(|([left, top], one)| {
+        // A row is left behind those that do not begin at the edge.
+        top + one.size[1] + u32::from(left > 0)
+    });
+    assert_eq!(ends.max(), Some(height));
+    for (number, ([left, top], one)) in stage.places().enumerate() {
+        for ([x, y], other) in stage.places().skip(number + 1) {
+            let is_apart = left + one.size[0] <= x
+                || x + other.size[0] <= left
+                || top + one.size[1] <= y
+                || y + other.size[1] <= top;
+            assert!(is_apart, "{} and {}", one.name, other.name);
+        }
+    }
+}
+
+#[test]
+fn a_turned_panel_and_one_over_the_edge_show_their_part_of_the_stage() {
+    let with = |at: [f32; 4], turn: f32| {
+        let mut stage = layout();
+        let to = &mut stage.panels[2].to[0];
+        (to.at, to.turn) = (place(at), Turn::new(turn).unwrap());
+        assert_eq!(stage.check(), []);
+        let window = stage.windows().into_iter();
+        let mut window = window.filter(|one| one.panel.name == "stred");
+        let window = window.next().unwrap();
+        let cut = stage.cut().into_iter();
+        let cut = cut.map(|(panel, output)| format!("{panel} {output}"));
+        let cut: Vec<_> = cut.collect();
+        (window.from, window.map, window.to, cut)
+    };
+    let lying = [[650.0, 250.0, 600.0, 200.0], [1289.0, 320.0, 1792.0, 512.0]];
+    // The same around its middle, when it is turned back.
+    let upright = [[850.0, 50.0, 200.0, 600.0], [1929.0, -320.0, 512.0, 1792.0]];
+    // A quarter of it is beside the left edge of the output.
+    let of_lying = [[800.0, 250.0, 450.0, 200.0], [1737.0, 320.0, 1344.0, 512.0]];
+    let of_upright = [[900.0, 50.0, 150.0, 600.0], [2057.0, -320.0, 384.0, 1792.0]];
+    for (turn, all, part) in [
+        (0.0, lying, of_lying),
+        (1.5, lying, of_lying),
+        (90.0, upright, of_upright),
+        (180.0, lying, of_lying),
+        (270.0, upright, of_upright),
+        (-89.0, upright, of_upright),
+    ] {
+        let [from, map] = all.map(place);
+        let to = place([100.0, 1120.0, 600.0, 600.0]);
+        let found = with([100.0, 40.0, 600.0, 600.0], turn);
+        assert_eq!(found, (from, map, to, Vec::new()), "{turn}");
+        let [from, map] = part.map(place);
+        let to = place([0.0, 1080.0, 300.0, 400.0]);
+        let found = with([-100.0, 0.0, 400.0, 400.0], turn);
+        assert_eq!(found, (from, map, to, vec!["stred stred".into()]), "{turn}");
+    }
+    // Its 600 points down are the 600 of its width on the stage.
+    let mut stage = layout();
+    let to = &mut stage.panels[2].to[0];
+    (to.at, to.turn) = (place([0.0, 0.0, 200.0, 600.0]), Turn::new(90.0).unwrap());
+    assert_eq!(stage.grain(&stage.lay(&scene("on = [\"stred\"]"))[0]), 1.0);
+    // People write it in degrees.
+    let text = toml::to_string(&stage).unwrap();
+    assert!(
+        text.contains("turn = 90.0") && !text.contains("turn = 0"),
+        "{text}"
+    );
+    assert_eq!(toml::from_str::<Layout>(&text).unwrap(), stage);
+    let wrong = toml::from_str::<Layout>(&text.replace("turn = 90.0", "turn = nan")).unwrap_err();
+    assert!(wrong.to_string().contains("number of degrees"), "{wrong}");
+    let turns = [0.4, -0.6, 359.9, 360.0, -1e-9, 44.9, 45.1, 315.1].map(|degrees| {
+        let turn = Turn::new(degrees).unwrap();
+        assert!((0.0..360.0).contains(&turn.degrees()), "{degrees}");
+        turn.quarters()
+    });
+    assert_eq!(turns, [0, 0, 0, 0, 0, 0, 1, 0]);
+    // Nobody sees the stage as it is in an output that turns it.
+    let mut hall = Layout::default();
+    hall.panels[1].to[0].turn = Turn::new(180.0).unwrap();
+    assert_eq!(hall.whole(), None);
 }

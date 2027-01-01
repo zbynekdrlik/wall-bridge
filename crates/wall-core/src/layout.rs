@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// All outputs lie below each other in one picture of the card, which has at most so many points a side.
+/// All outputs lie beside each other in one picture of the card, which has at most so many points a side.
 pub const LARGEST: u32 = 8192;
 /// What the page gets of a stage that no output shows as a whole fits into this.
 const VIEW: [f32; 2] = [1290.0, 720.0];
@@ -88,6 +88,63 @@ pub struct To {
     #[serde(with = "four")]
     #[cfg_attr(feature = "schema", schemars(with = "[f32; 4]"))]
     pub at: Place,
+    /// How the panel hangs: turned so far with the clock.
+    #[serde(default, skip_serializing_if = "Turn::is_none")]
+    pub turn: Turn,
+}
+
+/// In degrees, from 0 up to 360. A quarter more or less is how a panel hangs, and the rest how far askew.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(try_from = "f32", into = "f64")]
+#[cfg_attr(feature = "schema", schemars(with = "f32"))]
+pub struct Turn(f32);
+
+impl Turn {
+    pub const NONE: Turn = Turn(0.0);
+
+    /// None when it is no number.
+    pub fn new(degrees: f32) -> Option<Turn> {
+        let degrees = degrees.is_finite().then(|| degrees.rem_euclid(360.0))?;
+        // A little less than nothing is rounded to a whole one.
+        Some(Turn(if degrees < 360.0 { degrees } else { 0.0 }))
+    }
+
+    pub fn is_none(&self) -> bool {
+        *self == Turn::NONE
+    }
+
+    pub fn degrees(self) -> f32 {
+        self.0
+    }
+
+    /// The nearest number of quarters, 0 to 3.
+    pub fn quarters(self) -> usize {
+        (self.0 / 90.0).round() as usize % 4
+    }
+
+    /// The sides of what is so large on the stage, for who looks at the panel as it was made.
+    pub fn sides(self, [width, height]: [f32; 2]) -> [f32; 2] {
+        if self.quarters() % 2 == 1 {
+            [height, width]
+        } else {
+            [width, height]
+        }
+    }
+}
+
+impl From<Turn> for f64 {
+    fn from(turn: Turn) -> f64 {
+        plain(turn.0)
+    }
+}
+
+impl TryFrom<f32> for Turn {
+    type Error = &'static str;
+
+    fn try_from(degrees: f32) -> Result<Turn, &'static str> {
+        Turn::new(degrees).ok_or("a turn has to be a number of degrees")
+    }
 }
 
 /// A place with a name that is no panel: where a logo or a verse goes. It has one of the two.
@@ -173,6 +230,7 @@ impl Default for Layout {
                 to: vec![To {
                     output: output.into(),
                     at: place,
+                    turn: Turn::NONE,
                 }],
                 brightness: 1.0,
                 shape: Vec::new(),
@@ -211,7 +269,7 @@ pub enum Unfit {
     Place(String),
     /// The panel goes into an output that there is not.
     NoOutput(String, String),
-    /// A part of the panel lies beside its output.
+    /// Nothing of the panel lies in its output.
     Beside(String, String),
     Brightness(String),
     Shape(String),
@@ -232,7 +290,7 @@ impl fmt::Display for Unfit {
             }
             Unfit::Large([width, height]) => write!(
                 f,
-                "výstupy majú pod sebou {width} × {height} bodov, najviac môžu mať {LARGEST} na stranu"
+                "výstupy majú spolu {width} × {height} bodov, najviac môžu mať {LARGEST} na stranu"
             ),
             Unfit::Place(name) => write!(f, "„{name}“ nemá miesto na pódiu"),
             Unfit::NoOutput(name, output) => {
@@ -242,7 +300,7 @@ impl fmt::Display for Unfit {
                 )
             }
             Unfit::Beside(name, output) => {
-                write!(f, "panel „{name}“ sa nezmestí do výstupu „{output}“")
+                write!(f, "panel „{name}“ je celý mimo výstupu „{output}“")
             }
             Unfit::Brightness(name) => write!(f, "jas panela „{name}“ musí byť 0 až 1"),
             Unfit::Shape(name) => {
@@ -269,7 +327,8 @@ pub struct Laid {
     pub on: Vec<String>,
 }
 
-/// A panel in the picture of all outputs: what lies in `from` is drawn in `to`.
+/// What of a panel lies in the picture of all outputs: what is in `from` is drawn in `to`. For one that
+/// hangs turned everything is turned back before, around the middle of the panel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Window<'a> {
     pub panel: &'a Panel,
@@ -278,6 +337,7 @@ pub struct Window<'a> {
     pub map: Place,
     /// On whole points.
     pub to: Place,
+    pub turn: Turn,
     pub brightness: f32,
 }
 
@@ -312,36 +372,96 @@ impl Panel {
     }
 }
 
+/// Outputs below each other, and in another column where one would end below `high`.
+fn columns(outputs: &[Output], high: u32) -> impl Iterator<Item = ([u32; 2], &Output)> {
+    let [mut left, mut top, mut wide] = [0_u32; 3];
+    outputs.iter().map(move |output| {
+        let [width, height] = output.size;
+        if top > 0 && top.saturating_add(height) > high {
+            left = left.saturating_add(wide);
+            [top, wide] = [0, 0];
+        }
+        let begin = [left, top];
+        top = top.saturating_add(height);
+        wide = wide.max(width);
+        (begin, output)
+    })
+}
+
+/// See [`Layout::points`].
+fn points<'a>(places: impl Iterator<Item = ([u32; 2], &'a Output)>) -> [u32; 2] {
+    places.fold([0, 0], |[right, bottom], ([left, top], output)| {
+        let [width, height] = output.size;
+        let end = top.saturating_add(height);
+        let end = end.saturating_add(u32::from(left > 0));
+        [right.max(left.saturating_add(width)), bottom.max(end)]
+    })
+}
+
+/// What of a place lies within this size, and which part of it that is: left, top, right and bottom from
+/// 0 to 1. None when nothing does.
+fn inside(at: &Place, [width, height]: [f32; 2]) -> Option<(Place, [f32; 4])> {
+    let [left, top] = [at.left.max(0.0), at.top.max(0.0)];
+    let right = (at.left + at.width).min(width);
+    let bottom = (at.top + at.height).min(height);
+    let part = [
+        (left - at.left) / at.width,
+        (top - at.top) / at.height,
+        (right - at.left) / at.width,
+        (bottom - at.top) / at.height,
+    ];
+    let place = Place::from([left, top, right - left, bottom - top]);
+    place.has_size().then_some((place, part))
+}
+
 impl Layout {
-    /// The points of all outputs together: they lie below each other.
+    /// The points of all outputs together. Behind one that does not begin at the left edge there is a row
+    /// more: NDI reads whole rows from where the picture begins.
     pub fn points(&self) -> [u32; 2] {
-        let width = self.outputs.iter().map(|output| output.size[0]).max();
-        let heights = self.outputs.iter().map(|output| output.size[1]);
-        let height = heights.fold(0, u32::saturating_add);
-        [width.unwrap_or(0), height]
+        points(self.places())
     }
 
-    /// The outputs with the row of the picture in which each one begins.
-    pub fn rows(&self) -> impl Iterator<Item = (u32, &Output)> {
-        let mut next = 0;
-        self.outputs.iter().map(move |output| {
-            let top = next;
-            next += output.size[1];
-            (top, output)
-        })
+    /// So many points a film has across that was made for the map. 0 without a map.
+    pub fn map_width(&self) -> u32 {
+        let maps = self.panels.iter().filter_map(|panel| panel.map);
+        let ends = maps.map(|map| (map.left + map.width).ceil() as u32);
+        ends.max().unwrap_or(0)
+    }
+
+    /// The outputs, and where each one begins in the picture: below each other, and in as many columns as
+    /// make it the smallest.
+    pub fn places(&self) -> impl Iterator<Item = ([u32; 2], &Output)> {
+        let ends = self.outputs.iter().scan(0_u32, |end, output| {
+            *end = end.saturating_add(output.size[1]);
+            Some(*end)
+        });
+        let size = |high: &u32| {
+            let [width, height] = points(columns(&self.outputs, *high));
+            let area = u64::from(width) * u64::from(height);
+            // One that is too large only when there is no other.
+            (width.max(height) > LARGEST, area)
+        };
+        // The first of those that are the same has the fewest columns.
+        let ends: Vec<u32> = ends.collect();
+        // One row less than there can be, see [`Layout::points`].
+        let high = ends.into_iter().rev().chain([LARGEST - 1]);
+        let high = high.min_by_key(size);
+        columns(&self.outputs, high.unwrap_or(0))
     }
 
     /// What is drawn where in the picture of all outputs.
     pub fn windows(&self) -> Vec<Window<'_>> {
         let mut windows = Vec::new();
-        for (top, output) in self.rows() {
+        for (begin, output) in self.places() {
+            let begin = begin.map(|side| side as f32);
             let size = output.size.map(|side| side as f32);
             // As large as it fits, in the middle.
             let scale = (size[0] / self.size[0]).min(size[1] / self.size[1]);
             let edge = [0, 1].map(|side| (size[side] - self.size[side] * scale) / 2.0);
             for panel in &self.panels {
                 let of_it = panel.to.iter().filter(|to| to.output == output.name);
-                let mut places: Vec<_> = of_it.map(|to| (to.at, panel.brightness)).collect();
+                let of_it = of_it.map(|to| (to.at, to.turn, panel.brightness));
+                let mut places: Vec<_> = of_it.collect();
                 if output.overview {
                     let at = Place::from([
                         edge[0] + panel.place.left * scale,
@@ -349,37 +469,40 @@ impl Layout {
                         panel.place.width * scale,
                         panel.place.height * scale,
                     ]);
-                    places.push((at, 1.0));
+                    places.push((at, Turn::NONE, 1.0));
                 }
-                windows.extend(places.into_iter().map(|(at, brightness)| {
-                    let to = at.on_points();
-                    Window {
+                windows.extend(places.into_iter().filter_map(|(at, turn, brightness)| {
+                    let (to, part) = inside(&at.on_points(), size)?;
+                    Some(Window {
                         panel,
-                        from: panel.place,
-                        map: panel.mapped(),
+                        from: panel.place.upright(turn).part(part),
+                        map: panel.mapped().upright(turn).part(part),
                         to: Place {
-                            top: to.top + top as f32,
+                            left: to.left + begin[0],
+                            top: to.top + begin[1],
                             ..to
                         },
+                        turn,
                         brightness,
-                    }
+                    })
                 }));
             }
         }
         windows
     }
 
-    /// The output that shows all of the stage and nothing beside it, and the row in which it begins: an
-    /// overview of the same shape, or one that is the stage point by point.
-    pub fn whole(&self) -> Option<(u32, &Output)> {
-        let is_whole = |(_, output): &(u32, &Output)| {
+    /// The output that shows all of the stage and nothing beside it, and where it begins: an overview of
+    /// the same shape, or one that is the stage point by point.
+    pub fn whole(&self) -> Option<([u32; 2], &Output)> {
+        let is_whole = |(_, output): &([u32; 2], &Output)| {
             let is_there = |panel: &Panel| {
-                let mut to = panel.to.iter();
-                to.any(|to| to.output == output.name && to.at == panel.place)
+                let is_it =
+                    |to: &To| to.output == output.name && to.at == panel.place && to.turn.is_none();
+                panel.to.iter().any(is_it)
             };
             output.size.map(|side| side as f32) == self.size && self.panels.iter().all(is_there)
         };
-        let is_full = |(_, output): &(u32, &Output)| {
+        let is_full = |(_, output): &([u32; 2], &Output)| {
             let [width, height] = output.size.map(|side| side as f32);
             let shape = self.size[0] / self.size[1];
             // To a point: its sides are whole numbers.
@@ -387,8 +510,8 @@ impl Layout {
                 (width / shape - height).abs() < 1.0 || (height * shape - width).abs() < 1.0;
             output.overview && is_near
         };
-        let overview = self.rows().find(is_full);
-        overview.or_else(|| self.rows().find(is_whole))
+        let overview = self.places().find(is_full);
+        overview.or_else(|| self.places().find(is_whole))
     }
 
     /// An output without a name that shows all of the stage and goes nowhere: a picture for the page.
@@ -510,7 +633,10 @@ impl Layout {
     /// How many points of an output one point of this element has at most.
     pub fn grain(&self, laid: &Laid) -> f32 {
         let scales = self.shown_on(laid).flat_map(|(panel, place)| {
-            let scale = move |to: &To| (to.at.width / place.width).max(to.at.height / place.height);
+            let scale = move |to: &To| {
+                let [width, height] = to.turn.sides([place.width, place.height]);
+                (to.at.width / width).max(to.at.height / height)
+            };
             panel.to.iter().map(scale)
         });
         // An overview is for people, and never finer than what the panels show.
@@ -599,6 +725,24 @@ impl Layout {
         wrong
     }
 
+    /// The panels of which a part lies beside an output, each with the name of that output. Nobody sees
+    /// that part.
+    pub fn cut(&self) -> Vec<(&str, &str)> {
+        let size = |to: &To| {
+            let output = self.outputs.iter().find(|one| one.name == to.output);
+            output.map(|output| output.size.map(|side| side as f32))
+        };
+        let is_cut = |to: &&To| {
+            let inside = size(to).and_then(|size| inside(&to.at.on_points(), size));
+            inside.is_some_and(|(_, part)| part != [0.0, 0.0, 1.0, 1.0])
+        };
+        let panels = self.panels.iter().flat_map(|panel| {
+            let cut = panel.to.iter().filter(is_cut);
+            cut.map(|to| (panel.name.as_str(), to.output.as_str()))
+        });
+        panels.collect()
+    }
+
     fn check_panel(&self, panel: &Panel, wrong: &mut Vec<Unfit>) {
         let name = || panel.name.clone();
         let ats = panel.to.iter().map(|to| &to.at);
@@ -611,12 +755,7 @@ impl Layout {
                 wrong.push(Unfit::NoOutput(name(), to.output.clone()));
                 continue;
             };
-            let [width, height] = output.size.map(|side| side as f32 + NEAR);
-            let is_inside = to.at.left >= -NEAR
-                && to.at.top >= -NEAR
-                && to.at.left + to.at.width <= width
-                && to.at.top + to.at.height <= height;
-            if !is_inside {
+            if inside(&to.at.on_points(), output.size.map(|side| side as f32)).is_none() {
                 wrong.push(Unfit::Beside(name(), to.output.clone()));
             }
         }

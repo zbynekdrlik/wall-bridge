@@ -514,9 +514,9 @@ fn a_stage_that_cannot_be_drawn_never_takes_the_place_of_a_good_one() {
     let store = Store::open(dir.path()).unwrap();
     store.stand(smaller(), &Layout::default()).unwrap();
     let mut beside = smaller();
-    beside.panels[0].to[0].at.left = 2000.0;
+    beside.panels[0].to[0].at.left = 2580.0;
     let refused = store.stand(beside.clone(), &smaller());
-    let why = "panel „stred“ sa nezmestí do výstupu „stena“";
+    let why = "panel „stred“ je celý mimo výstupu „stena“";
     assert!(
         matches!(&refused, Err(SaveError::Unfit(is)) if is == why),
         "{refused:?}"

@@ -1182,10 +1182,10 @@ fn every_output_of_a_stage_goes_out_on_its_own_and_the_page_sees_all_of_it() {
     let late = server.ask("stage", json!({"to": two_panels(), "was": hall}));
     assert_eq!((late.0, &late.1["error"]["code"]), (409, &json!("changed")));
     let mut beside = moved.clone();
-    beside["panel"][0]["to"][0]["at"][0] = json!(10);
+    beside["panel"][0]["to"][0]["at"][0] = json!(400);
     let (status, said) = server.ask("stage", json!({"to": beside, "was": moved}));
     assert_eq!((status, &said["error"]["code"]), (422, &json!("unfit")));
-    let why = "panel „vľavo“ sa nezmestí do výstupu „ľavá“";
+    let why = "panel „vľavo“ je celý mimo výstupu „ľavá“";
     assert_eq!(said["error"]["message"], why);
     server.end();
 

@@ -147,6 +147,7 @@ fn Films(spot: Spot, usual: String) -> impl IntoView {
     let name = spot.element.clone();
     let spot = StoredValue::new(spot);
     let media = page.of(|state| Some(state.media.clone()));
+    let wall = page.of(|state| Some(words::wall(state)));
     let usual = StoredValue::new(usual);
     let is_it = move |file: &str| match chosen.get() {
         Some(chosen) => chosen == file,
@@ -155,7 +156,8 @@ fn Films(spot: Spot, usual: String) -> impl IntoView {
     let film = move |file: String| {
         let of = StoredValue::new(file.clone());
         let press = move |_| page.choices.set(spot.get_value(), of.get_value());
-        let address = format!("/api/v1/media/{}", js_sys::encode_uri_component(&file));
+        let name = String::from(js_sys::encode_uri_component(&file));
+        let address = move || format!("/api/v1/media/{name}?v={}", wall.get().unwrap_or_default());
         view! {
             <button
                 type="button"

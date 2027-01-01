@@ -1,6 +1,6 @@
 //! What somebody does to a stage, without the page around it.
 
-use wall_core::{Layout, Output, Panel, Place, Spot, To};
+use wall_core::{Layout, Output, Panel, Place, Spot, To, Turn};
 
 /// Something on a picture of the stage or of an output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -52,6 +52,21 @@ pub fn put(stage: &mut Layout, id: Id, place: Place) {
                 to.at = place;
             }
         }
+    }
+}
+
+/// How the panel hangs, of which these are the points.
+pub fn turn(stage: &Layout, panel: usize, to: usize) -> Turn {
+    let to = stage.panels.get(panel).and_then(|panel| panel.to.get(to));
+    to.map_or(Turn::NONE, |to| to.turn)
+}
+
+/// It hangs turned by so much with the clock.
+pub fn hang(stage: &mut Layout, panel: usize, to: usize, degrees: f32) {
+    let panel = stage.panels.get_mut(panel);
+    let to = panel.and_then(|panel| panel.to.get_mut(to));
+    if let (Some(to), Some(turn)) = (to, Turn::new(degrees)) {
+        to.turn = turn;
     }
 }
 
@@ -175,6 +190,7 @@ pub fn feed(stage: &mut Layout, panel: usize, output: &str, size: [f32; 2]) {
     let to = To {
         output: output.name.clone(),
         at: free.unwrap_or_else(|| Place::from([0.0, 0.0, size[0], size[1]])),
+        turn: Turn::NONE,
     };
     if let Some(panel) = stage.panels.get_mut(panel) {
         panel.to.push(to);
@@ -216,6 +232,10 @@ pub fn beside(stage: &mut Layout, panel: usize) -> Option<Id> {
     let new = stage.panels.len() - 1;
     for to in places {
         feed(stage, new, &to.output, [to.at.width, to.at.height]);
+        // It is the same panel, and hangs beside it as this one does.
+        if let Some(last) = stage.panels[new].to.last_mut() {
+            last.turn = to.turn;
+        }
     }
     Some(Id::Panel(new))
 }
@@ -395,8 +415,17 @@ mod tests {
             ..Layout::default()
         };
         stage.outputs[0].size = [2580, 720];
+        // It hangs with its left side above.
+        hang(&mut stage, 2, 0, -270.0);
+        hang(&mut stage, 2, 0, f32::NAN);
+        hang(&mut stage, 2, 1, 5.0);
         // The row is full, so it goes below it.
         assert_eq!(beside(&mut stage, 2), Some(Id::Panel(3)));
+        assert_eq!(
+            [2, 3, 1].map(|one| turn(&stage, one, 0).degrees()),
+            [90.0, 90.0, 0.0]
+        );
+        assert_eq!(turn(&stage, 2, 1), Turn::NONE);
         assert_eq!(stage.panels[3].name, "vpravo 2");
         assert_eq!(four(stage.panels[3].place), [2580.0, 0.0, 860.0, 360.0]);
         assert_eq!(four(stage.panels[3].to[0].at), [0.0, 360.0, 860.0, 360.0]);

@@ -39,17 +39,20 @@ pub struct Going {
     pub drawn: Drawn,
 }
 
-/// A part of the picture, as wide as it says from the left edge on.
+/// A part of the picture.
 #[derive(Debug, Clone, Copy)]
 pub struct Part {
-    pub top: u32,
+    /// Left and top.
+    pub begin: [u32; 2],
     pub size: [u32; 2],
 }
 
 impl Part {
-    /// Its rows, each with the rest of the picture behind it.
+    /// Its rows, each with what lies beside it in the picture up to where the next one begins.
     fn of<'a>(&self, picture: &'a Picture) -> &'a [u8] {
-        let [from, long] = [self.top, self.size[1]].map(|rows| rows as usize * picture.stride());
+        let [top, long] =
+            [self.begin[1], self.size[1]].map(|rows| rows as usize * picture.stride());
+        let from = top + self.begin[0] as usize * 4;
         &picture.rgba()[from..from + long]
     }
 

@@ -120,12 +120,12 @@ fn work(
     let streams = std::mem::take(&mut tools.streams);
     let card = &tools.card;
     let layout = Arc::new(layout.drawn());
-    let part = |(top, output): (u32, &wall_core::Output)| Part {
-        top,
+    let part = |(begin, output): ([u32; 2], &wall_core::Output)| Part {
+        begin,
         size: output.size,
     };
     // The one that is only for the page comes last, and nobody sends it.
-    let streams: Vec<_> = layout.rows().map(part).zip(streams).collect();
+    let streams: Vec<_> = layout.places().map(part).zip(streams).collect();
     let view = layout.whole().map(part);
     let view = view.expect("what is drawn has a view of all");
     let [width, height] = layout.points();

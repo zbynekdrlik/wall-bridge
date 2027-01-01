@@ -11,7 +11,7 @@ mod scene;
 mod stage;
 
 pub use day::{Day, NoDay};
-pub use layout::{LARGEST, Laid, Layout, Output, Panel, Spot, To, Unfit, Window};
+pub use layout::{LARGEST, Laid, Layout, Output, Panel, Spot, To, Turn, Unfit, Window};
 pub use look::{Across, Colour, Down, Look, Outline, Shadow, Style};
 pub use pattern::shade;
 pub use prepared::{Chosen, Days, Prepared};

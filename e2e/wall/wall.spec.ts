@@ -420,22 +420,42 @@ test("another output, a preset of Arena and what cannot be", async ({ page }) =>
   const points = led.getByRole("group", { name: "Body vo výstupe LED" });
   await drag(page, points, [1920, 1080], [90, 90], [690, 390]);
   const at = panel.getByRole("group", { name: "Výstup LED" });
-  // A point of the mouse is several of the output.
-  await expect(at.getByLabel("Zľava")).toHaveValue(/^(599|600|601)$/);
-  await expect(at.getByLabel("Zhora")).toHaveValue(/^(299|300|301)$/);
+  // A point of the mouse is several of the output, and how many it is depends on the window.
+  const grain = 1920 / (await points.boundingBox())!.width;
+  const beside = async (name: string, to: number) => Math.abs(Number(await at.getByLabel(name).inputValue()) - to);
+  await expect.poll(() => beside("Zľava", 600)).toBeLessThanOrEqual(grain + 1);
+  await expect.poll(() => beside("Zhora", 300)).toBeLessThanOrEqual(grain + 1);
 
-  // What does not fit is told, and cannot be saved.
+  // A part of it may be beside the output, and that is told. All of it cannot, and then it is not saved.
+  const cut = at.getByText("Časť panela je mimo výstupu a nikto ju neuvidí.");
+  await expect(cut).toHaveCount(0);
   await at.getByLabel("Zľava").fill("1900");
   await at.getByLabel("Zľava").press("Tab");
+  await expect(cut).toBeVisible();
   const wrong = page.getByRole("region", { name: "Takto sa to nedá uložiť" });
-  await expect(wrong).toContainText("panel „Panel“ sa nezmestí do výstupu „LED“");
+  await expect(wrong).toHaveCount(0);
   const save = page.getByRole("button", { name: "Uložiť" });
+  await expect(save).toBeEnabled();
+  await at.getByLabel("Zľava").fill("1920");
+  await at.getByLabel("Zľava").press("Tab");
+  await expect(wrong).toContainText("panel „Panel“ je celý mimo výstupu „LED“");
   await expect(save).toBeDisabled();
   await page.getByRole("button", { name: "Späť" }).click();
+  await page.getByRole("button", { name: "Späť" }).click();
   await expect(wrong).toHaveCount(0);
+  await expect(cut).toHaveCount(0);
+  // It hangs on its side, and a little askew.
+  await at.getByRole("button", { name: "Otočiť o 90°" }).click();
+  const turn = at.getByLabel("Visí otočený (stupne)");
+  await expect(turn).toHaveValue("90");
+  await turn.press("ArrowDown");
+  await turn.fill("89,5");
+  await turn.press("Tab");
   await expect(page.getByText("Zmenili sa výstupy, pri uložení stena na chvíľu zhasne.")).toBeVisible();
   await save.click();
   await expect.poll(async () => (await state(page)).stage.output.length).toBe(2);
+  const hung = (await state(page)).stage.panel.find((one: { name: string }) => one.name === "Panel");
+  expect(hung.to.map((to: { turn?: number }) => to.turn)).toEqual([undefined, 89.5]);
   await expect(page.getByText("Neuložené zmeny")).toBeHidden();
 
   // Two halves of a composition, which two outputs show.

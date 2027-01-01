@@ -15,13 +15,13 @@ anyhow = "1"
 axum = "0.8"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
+film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.20.0" }
 fs4 = "1.1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-gpu-card = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
+gpu-card = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.20.0" }
 jpeg-encoder = "0.7"
-ndi-stream = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
-rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
+ndi-stream = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.20.0" }
+rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.20.0" }
 rmcp = { version = "3.17", default-features = false, features = ["base64", "macros", "server", "transport-streamable-http-server"] }
 # The page (crates/wall-ui, built by Trunk) is in the program.
 rust-embed = { version = "8", features = ["include-exclude"] }
@@ -45,11 +45,11 @@ wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.31.0" }
 wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.31.0", features = ["serve"] }
 
 [target.'cfg(windows)'.dependencies]
-spout-in = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
+spout-in = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.20.0" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [dev-dependencies]
-film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0", features = ["write"] }
+film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.20.0", features = ["write"] }
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tempfile = "3"
@@ -60,4 +60,4 @@ wstack-install = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.31.0
 zune-jpeg = "0.5"
 
 [target.'cfg(windows)'.dev-dependencies]
-spout-out = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
+spout-out = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.20.0" }

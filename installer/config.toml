@@ -16,7 +16,8 @@ ffmpeg = "ffmpeg/ffmpeg.exe"
 
 # The NDI source of the wall, the file of the library that sends it, the port where it is found again
 # (5961 to 6060, one that no other source here has), and the networks where it is not to appear. Without
-# it nothing is sent.
+# it nothing is sent. A stage with more outputs has a source for each: the first one is this, the others
+# have the name of their output behind it and the ports that follow.
 # [ndi]
 # name = "wall-bridge"
 # library = "nstack/nstack.dll"

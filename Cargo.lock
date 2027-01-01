@@ -994,8 +994,8 @@ dependencies = [
 
 [[package]]
 name = "film-source"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.20.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
 dependencies = [
  "image",
  "tracing",
@@ -1419,8 +1419,8 @@ dependencies = [
 
 [[package]]
 name = "gpu-card"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.20.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
 dependencies = [
  "png",
  "pollster",
@@ -2039,8 +2039,8 @@ checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
 
 [[package]]
 name = "layers"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.20.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
 dependencies = [
  "bytemuck",
  "thiserror 2.0.21",
@@ -2184,8 +2184,8 @@ dependencies = [
 
 [[package]]
 name = "lettering"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.20.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
 dependencies = [
  "half",
  "harfrust",
@@ -2482,8 +2482,8 @@ dependencies = [
 
 [[package]]
 name = "ndi-stream"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.20.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
 dependencies = [
  "grafton-ndi",
  "libloading 0.9.1",
@@ -3230,8 +3230,8 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rig-service"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.20.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3919,8 +3919,8 @@ dependencies = [
 
 [[package]]
 name = "spout-in"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.20.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
 dependencies = [
  "spout-names",
  "thiserror 2.0.21",
@@ -3931,8 +3931,8 @@ dependencies = [
 
 [[package]]
 name = "spout-names"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.20.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
 dependencies = [
  "thiserror 2.0.21",
  "windows",
@@ -3940,8 +3940,8 @@ dependencies = [
 
 [[package]]
 name = "spout-out"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.20.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
 dependencies = [
  "cc",
  "spout-names",
@@ -5637,39 +5637,3 @@ checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
 dependencies = [
  "zune-core",
 ]
-
-[[patch.unused]]
-name = "film-source"
-version = "2.20.0"
-
-[[patch.unused]]
-name = "gpu-card"
-version = "2.20.0"
-
-[[patch.unused]]
-name = "layers"
-version = "2.20.0"
-
-[[patch.unused]]
-name = "lettering"
-version = "2.20.0"
-
-[[patch.unused]]
-name = "ndi-stream"
-version = "2.20.0"
-
-[[patch.unused]]
-name = "rig-service"
-version = "2.20.0"
-
-[[patch.unused]]
-name = "spout-in"
-version = "2.20.0"
-
-[[patch.unused]]
-name = "spout-names"
-version = "2.20.0"
-
-[[patch.unused]]
-name = "spout-out"
-version = "2.20.0"

@@ -14,7 +14,7 @@ use gloo_net::http::Request;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wall_api::{Code, Command, Preset};
-use wall_core::{Layout, Output, Panel, Place, shade};
+use wall_core::{Layout, Output, Panel, Place, Turn, shade};
 use web_sys::{Event, File, HtmlInputElement};
 use wstack_look::page::Careful;
 use wstack_state::Failed;
@@ -37,6 +37,7 @@ pub fn Stage() -> impl IntoView {
             id: Id::Panel(number),
             name: panel.name.clone(),
             place: panel.place,
+            turn: Turn::NONE,
             colour: Some(shade(number)),
             shape: panel.shape.clone(),
         });
@@ -47,6 +48,7 @@ pub fn Stage() -> impl IntoView {
                 name: spot.name.clone(),
                 // One in the map of films is not on the stage.
                 place: spot.place?,
+                turn: Turn::NONE,
                 colour: None,
                 shape: Vec::new(),
             })
@@ -417,6 +419,13 @@ fn Points(panel: usize, to: usize) -> impl IntoView {
         let to = stage.panels.get(panel).and_then(|panel| panel.to.get(to));
         to.map(|to| to.output.clone()).unwrap_or_default()
     });
+    let turn = edit.of(move |stage| change::turn(stage, panel, to).degrees());
+    let set_turn = move |degrees: f32| edit.change(|stage| change::hang(stage, panel, to, degrees));
+    let is_cut = edit.of(move |stage| {
+        let panel = stage.panels.get(panel);
+        let part = panel.and_then(|panel| Some((panel.name.as_str(), &*panel.to.get(to)?.output)));
+        part.is_some_and(|part| stage.cut().contains(&part))
+    });
     view! {
         <div class="points" role="group" aria-label=move || format!("Výstup {}", output.get())>
             <p>
@@ -430,6 +439,19 @@ fn Points(panel: usize, to: usize) -> impl IntoView {
                 </button>
             </p>
             <Where id />
+            <Show when=move || is_cut.get()>
+                <p class="hint">"Časť panela je mimo výstupu a nikto ju neuvidí."</p>
+            </Show>
+            <div class="numbers turn">
+                <Number name="Visí otočený (stupne)" value=turn set=set_turn />
+                <button
+                    type="button"
+                    class="ws-button"
+                    on:click=move |_| set_turn(turn.get_untracked() + 90.0)
+                >
+                    "Otočiť o 90°"
+                </button>
+            </div>
         </div>
     }
 }
@@ -552,6 +574,7 @@ fn OneOutput(output: usize) -> impl IntoView {
                 id: Id::To(number, to),
                 name: panel.name.clone(),
                 place: one.at,
+                turn: one.turn,
                 colour: Some(shade(number)),
                 shape: panel.shape.clone(),
             })

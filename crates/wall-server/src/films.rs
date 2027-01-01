@@ -12,11 +12,19 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tracing::{info, warn};
 use wall_api::{Arriving, Step};
+use wall_core::LARGEST;
 
-/// A rate above 30 is halved as often as it takes, and nothing is wider than what the wall can show
-/// of a 4K film. The codec needs sides that can be divided by 4.
-const PICTURES: &str = "fps=source_fps/ceil(source_fps/30.01),\
-    scale=trunc(min(3840\\,iw)/4)*4:trunc(ih*min(1\\,3840/iw)/4)*4";
+/// What the wall can show of a 4K film.
+const WIDE: u32 = 3840;
+
+/// A rate above 30 is halved as often as it takes, and nothing is wider than this many points. The codec
+/// needs sides that can be divided by 4.
+fn pictures(wide: u32) -> String {
+    format!(
+        "fps=source_fps/ceil(source_fps/30.01),\
+         scale=trunc(min({wide}\\,iw)/4)*4:trunc(ih*min(1\\,{wide}/iw)/4)*4"
+    )
+}
 
 /// A film may last so many seconds.
 const LONGEST: f64 = 600.0;
@@ -345,7 +353,10 @@ impl Films {
             command.args(["-map", "0:v:0", "-an", "-map_metadata", "-1"]);
             // For one that does not tell how long it is.
             command.args(["-t", &LONGEST.to_string()]);
-            command.args(["-vf", PICTURES, "-c:v", "dxv"]).arg(to);
+            // A film for the map of the stage keeps every point of it.
+            let wide = self.store.now().stage.map_width().clamp(WIDE, LARGEST);
+            command.args(["-vf", &pictures(wide), "-c:v", "dxv"]);
+            command.arg(to);
             command.stdout(Stdio::piped()).stderr(errors);
             let child = work.child.insert(command.spawn().map_err(|_| MISSING)?);
             child.stdout.take()

@@ -103,6 +103,13 @@ pub fn mark(state: &State, day: Day, named: &Named) -> String {
             state.media.contains(file).hash(&mut mark);
         }
     }
+    wall(state).hash(&mut mark);
+    format!("{:x}", mark.finish())
+}
+
+/// Changes with what the wall makes of every film.
+pub fn wall(state: &State) -> String {
+    let mut mark = DefaultHasher::new();
     state.look.seam.to_bits().hash(&mut mark);
     serde_json::to_string(&state.stage).ok().hash(&mut mark);
     format!("{:x}", mark.finish())
@@ -237,5 +244,13 @@ mod tests {
         let mut other = first.clone();
         other.look.seam = 5.0;
         assert_ne!(of(&other, "2027-01-03", 0), was);
+        assert_ne!(wall(&other), wall(&first));
+        let mut other = first.clone();
+        other.stage.size[0] = 4000.0;
+        assert_ne!(of(&other, "2027-01-03", 0), was);
+        assert_ne!(wall(&other), wall(&first));
+        other = first.clone();
+        other.scenes.clear();
+        assert_eq!(wall(&other), wall(&first));
     }
 }
