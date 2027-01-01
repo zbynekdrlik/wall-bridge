@@ -3974,6 +3974,7 @@ dependencies = [
  "wall-draw",
  "wgpu",
  "windows",
+ "wstack-install",
  "wstack-page",
  "wstack-state",
  "zune-jpeg",
@@ -4451,6 +4452,11 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "wstack-install"
+version = "0.29.0"
+source = "git+https://github.com/zbynekdrlik/wstack?rev=0826a26#0826a26eb5526d07bf8435df1a5174f587e0e67b"
 
 [[package]]
 name = "wstack-look"

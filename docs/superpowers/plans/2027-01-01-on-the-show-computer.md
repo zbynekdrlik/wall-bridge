@@ -60,7 +60,7 @@ What is asked of `wstack-install`: https://github.com/zbynekdrlik/wstack/issues/
 
 - [ ] `wstack-install` is pinned and given our names: programs, tasks, port, stop, and the question whether it works.
 - [ ] Scenes, look and sources go into `wall\` only when the file is not there or is still the one that an install wrote; otherwise the new one lies beside it as `<name>.new` and the log says so.
-- [ ] ffmpeg 8 comes from its own address, pinned by version and SHA-256, into `C:\ProgramData\WallBridge\ffmpeg\`.
+- [ ] ffmpeg 8 comes from its own address, pinned by version and SHA-256, into `C:\ProgramData\WallBridge\fetched\`.
 - [ ] CI makes the bundle `wall-bridge-<version>.zip` with both programs, the installer, the scenes and `SHA256SUMS`, installs it for real on the Windows runner, kills the program, sees it come back, installs over it and removes it.
 
 ### Task 6: On songs-snv, when it is free

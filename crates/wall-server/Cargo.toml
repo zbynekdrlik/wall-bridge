@@ -49,6 +49,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 tungstenite = "0.29"
 ureq = { version = "3", default-features = false, features = ["json"] }
+wstack-install = { git = "https://github.com/zbynekdrlik/wstack", rev = "0826a26" }
 zune-jpeg = "0.5"
 
 # The tests have a Spout sender of their own.

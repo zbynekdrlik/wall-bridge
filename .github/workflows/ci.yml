@@ -147,7 +147,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --features spout-in/wgpu -- -D warnings
       - run: cargo test --workspace --features spout-in/wgpu
       - run: cargo build --release --workspace
-      - name: Bundle (the programs, the scenes, VERSION) and its SHA256SUMS
+      - name: Bundle (the programs, the scenes, the installer) and its SHA256SUMS
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -158,12 +158,17 @@ jobs:
           if ($said -ne $v) { throw "the program says '$said', Cargo.toml '$v'" }
           $d = "dist/wall-bridge-$v"
           New-Item -ItemType Directory -Force $d | Out-Null
-          Copy-Item target/release/wall-bridge.exe, target/release/wall-bridge-tray.exe, installer/config.toml $d
+          Copy-Item target/release/wall-bridge.exe, target/release/wall-bridge-tray.exe, installer/config.toml, installer/app.ps1 $d
           Copy-Item installer/wall "$d/wall" -Recurse
-          Set-Content "$d/VERSION" $v -NoNewline
+          # Built by the tests.
+          & target/debug/examples/bundle.exe $d
+          if ($LASTEXITCODE -ne 0) { throw 'the installer is not written' }
           Compress-Archive -Path "$d/*" -DestinationPath "dist/wall-bridge-$v.zip"
           $h = (Get-FileHash "dist/wall-bridge-$v.zip" -Algorithm SHA256).Hash.ToLower()
           Set-Content dist/SHA256SUMS "$h  wall-bridge-$v.zip"
+      - name: A real installation, in the Windows PowerShell that the computers have
+        shell: powershell
+        run: installer/tests/real-install.ps1 -Bundle (Get-Item dist/wall-bridge-*.zip).FullName
       - uses: actions/upload-artifact@v4
         with:
           name: bundle

@@ -1,5 +1,6 @@
 # wall-bridge on this computer. Every key is optional, and as it stands in the remarks it is also
-# without it, if nothing else is said. It is read when the program starts.
+# without it, if nothing else is said. It is read when the program starts. A file without its whole path
+# is looked for in the folder where this one is.
 
 # The port of the page and of the interface.
 # port = 8930
@@ -8,12 +9,14 @@
 # card = "NVIDIA"
 
 # The program that makes new films into DXV, version 8 or later. Without it: the one in PATH.
-# ffmpeg = 'C:\ProgramData\WallBridge\ffmpeg\ffmpeg.exe'
+ffmpeg = "fetched/ffmpeg.exe"
 
-# The NDI source of the wall, and the file of the library that sends it. Without it nothing is sent.
+# The NDI source of the wall, the file of the library that sends it, and the networks where it is not
+# to appear. Without it nothing is sent.
 # [ndi]
 # name = "wall-bridge"
-# library = 'C:\ProgramData\WallBridge\nstack\nstack.dll'
+# library = "nstack/nstack.dll"
+# keep_off = "10.77.7.0/24"
 
 # What the rig calls this computer, and its addresses there. Without it dcontroller does not know
 # that the other programs here run on the same computer.
