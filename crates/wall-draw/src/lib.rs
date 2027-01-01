@@ -80,11 +80,7 @@ impl Wall {
         };
         let mut is_ready = |(element, look): (&Element, &Look)| match &element.source {
             Source::File(file) => {
-                let which = Which {
-                    element: &element.name,
-                    file,
-                    since: None,
-                };
+                let which = Which { file, since: None };
                 let now = self.reels.at(which, &element.place, 0.0);
                 now.frame.is_some() || now.trouble.is_some()
             }
@@ -111,7 +107,6 @@ impl Wall {
             match &one.element.source {
                 Source::File(file) => {
                     let which = Which {
-                        element: &one.element.name,
                         file,
                         since: Some(one.since),
                     };
@@ -230,7 +225,6 @@ impl Wall {
         let (picture, place, cut) = match &element.source {
             Source::File(file) => {
                 let which = Which {
-                    element: &element.name,
                     file,
                     since: Some(one.since),
                 };

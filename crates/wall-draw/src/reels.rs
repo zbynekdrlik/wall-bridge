@@ -10,10 +10,9 @@ use wall_core::Place;
 /// A still that is shown larger than this many points is not read finer.
 const FINEST: f32 = 4096.0;
 
-/// Which film, for which element, and when it began. Before it is on the wall it has no beginning.
+/// Which film, and when it began. Before it is on the wall it has no beginning.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Which<'a> {
-    pub element: &'a str,
     pub file: &'a str,
     pub since: Option<f64>,
 }
@@ -34,9 +33,10 @@ pub struct Frame {
 }
 
 struct Reel {
-    element: String,
     file: String,
     since: Option<f64>,
+    /// As large as this a still was read.
+    size: [u32; 2],
     film: Result<Film, String>,
     /// Somebody asked for it since the last [`Reels::forget`].
     is_used: bool,
@@ -58,22 +58,23 @@ impl Reels {
     }
 
     /// The picture that belongs to this moment. A film that nobody asked for is opened, for a place of
-    /// this size.
+    /// this size. One that is shown twice and began at the same time is read once.
     pub fn at(&mut self, which: Which, place: &Place, now: f64) -> Now {
+        let size = [place.width, place.height].map(|side| side.clamp(1.0, FINEST) as u32);
         let is_it = |reel: &Reel, since: Option<f64>| {
-            reel.element == which.element && reel.file == which.file && reel.since == since
+            let is_fine = reel.size[0] >= size[0] && reel.size[1] >= size[1];
+            reel.file == which.file && reel.since == since && is_fine
         };
         let here = |since| self.reels.iter().position(|reel| is_it(reel, since));
         // The one that waits for this beginning is there as well.
         let index = here(which.since).or_else(|| here(None));
         let index = index.unwrap_or_else(|| {
-            let canvas = [place.width, place.height].map(|side| side.clamp(1.0, FINEST) as u32);
             let path = inside(&self.folder, which.file);
             self.reels.push(Reel {
-                element: which.element.into(),
                 file: which.file.into(),
                 since: which.since,
-                film: path.and_then(|path| Film::open(&path, canvas)),
+                size,
+                film: path.and_then(|path| Film::open(&path, size)),
                 is_used: true,
             });
             self.reels.len() - 1
@@ -201,6 +202,34 @@ fn room(card: &Card, facts: Facts) -> Result<(wgpu::Texture, Facts, Frame), Stri
 mod tests {
     use super::*;
 
+    /// The sermon has its film twice. Two that did not begin together are two.
+    #[test]
+    fn a_film_that_is_shown_twice_is_read_once() {
+        let card = Card::with(wgpu::Features::empty()).expect("a card");
+        let mut reels = Reels::new(&card, Path::new("nowhere"));
+        let mut ask = |since, [width, height]: [f32; 2]| {
+            let place = Place {
+                left: 0.0,
+                top: 0.0,
+                width,
+                height,
+                turn: 0.0,
+            };
+            let file = "a.mov";
+            reels.at(Which { file, since }, &place, 2.0);
+            reels.reels.len()
+        };
+        assert_eq!(ask(None, [100.0, 50.0]), 1);
+        assert_eq!(ask(None, [90.0, 50.0]), 1);
+        // It begins, and the other one with it.
+        assert_eq!(ask(Some(1.0), [100.0, 50.0]), 1);
+        assert_eq!(ask(Some(1.0), [90.0, 50.0]), 1);
+        assert_eq!(ask(Some(2.0), [90.0, 50.0]), 2);
+        // A still that was read for a small place is not fine enough for a large one.
+        assert_eq!(ask(Some(1.0), [101.0, 50.0]), 3);
+        assert_eq!(ask(Some(1.0), [100.0, 51.0]), 4);
+    }
+
     #[test]
     fn films_that_nobody_asks_for_are_given_up() {
         let card = Card::with(wgpu::Features::empty()).expect("a card");
@@ -214,7 +243,6 @@ mod tests {
         };
         let ask = |reels: &mut Reels, file: &str| {
             let which = Which {
-                element: "film",
                 file,
                 since: Some(1.0),
             };
