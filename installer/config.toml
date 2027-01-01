@@ -9,7 +9,7 @@
 # card = "NVIDIA"
 
 # The program that makes new films into DXV, version 8 or later. Without it: the one in PATH.
-ffmpeg = "fetched/ffmpeg.exe"
+ffmpeg = "ffmpeg/ffmpeg.exe"
 
 # The NDI source of the wall, the file of the library that sends it, and the networks where it is not
 # to appear. Without it nothing is sent.

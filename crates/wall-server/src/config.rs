@@ -90,7 +90,7 @@ mod tests {
         let root = Path::new(if cfg!(windows) { r"C:\root" } else { "/root" });
         for (file, wanted) in [
             ("ffmpeg", PathBuf::from("ffmpeg")),
-            ("fetched/ffmpeg", root.join("fetched/ffmpeg")),
+            ("ffmpeg/ffmpeg", root.join("ffmpeg/ffmpeg")),
             (root.to_str().unwrap(), root.into()),
         ] {
             assert_eq!(within(root, file.into()), wanted);
@@ -138,8 +138,8 @@ addresses = ["10.77.9.26"]
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../installer/config.toml");
         let text = std::fs::read_to_string(&file).unwrap();
         let config = read(&text).unwrap();
-        // That one the installer has fetched.
-        assert!(config.ffmpeg.ends_with("fetched/ffmpeg.exe"));
+        // That one the installer has brought.
+        assert!(config.ffmpeg.ends_with("ffmpeg/ffmpeg.exe"));
         let ffmpeg = config.ffmpeg.clone();
         let usual = Config::default();
         assert_eq!(config, Config { ffmpeg, ..usual });

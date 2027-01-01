@@ -27,7 +27,7 @@ font = "Roboto-Black.ttf"
 size = 72
 
 [style.titulky]
-font = "AdventPro-ExpandedExtraBold.ttf"
+font = "AdventPro_Expanded-ExtraBold.ttf"
 size = 86
 down = "bottom"
 

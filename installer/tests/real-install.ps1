@@ -36,7 +36,8 @@ function Invoke-Script([string]$File, [string[]]$Arguments) {
     $LASTEXITCODE
 }
 function Get-Status { try { Invoke-RestMethod "$address/api/status" -TimeoutSec 3 } catch { $null } }
-function Get-Ours([string]$Name) { @(Get-Process $Name -ErrorAction SilentlyContinue | Where-Object { "$($_.Path)" -like "$root\*" }) }
+# Always an array: the comma keeps PowerShell from making one thing of it.
+function Get-Ours([string]$Name) { , @(Get-Process $Name -ErrorAction SilentlyContinue | Where-Object { "$($_.Path)" -like "$root\*" }) }
 function Send-Command([string]$Name, [hashtable]$Given) {
     $body = @{ name = $Name; args = $Given } | ConvertTo-Json
     Invoke-RestMethod "$address/api/v1/command" -Method Post -ContentType 'application/json' -Body $body | Out-Null
@@ -62,7 +63,7 @@ try {
 
     Write-Host '=== A new film'
     $film = Join-Path $env:TEMP 'new.mp4'
-    & "$root\fetched\ffmpeg.exe" -v error -y -f lavfi -i 'testsrc=s=320x180:r=25:d=0.4' -pix_fmt yuv420p $film
+    & "$root\ffmpeg\ffmpeg.exe" -v error -y -f lavfi -i 'testsrc=s=320x180:r=25:d=0.4' -pix_fmt yuv420p $film
     Assert ($LASTEXITCODE -eq 0) 'the ffmpeg that was fetched runs'
     $size = (Get-Item $film).Length
     Invoke-RestMethod "$address/api/v1/media/new.mp4/0/$size" -Method Put -ContentType 'application/octet-stream' -InFile $film | Out-Null

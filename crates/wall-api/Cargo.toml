@@ -12,7 +12,7 @@ schema = ["dep:schemars", "wall-core/schema", "wstack-state/serve"]
 schemars = { version = "0.9", optional = true }
 serde = { version = "1", features = ["derive"] }
 wall-core = { path = "../wall-core" }
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.28.1" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.29.0" }
 
 [dev-dependencies]
 serde_json = "1"

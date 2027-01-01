@@ -4456,12 +4456,12 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 [[package]]
 name = "wstack-install"
 version = "0.29.0"
-source = "git+https://github.com/zbynekdrlik/wstack?rev=0826a26#0826a26eb5526d07bf8435df1a5174f587e0e67b"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.29.0#d1a77033e19a9a5371df107c51c8d589feefcd3e"
 
 [[package]]
 name = "wstack-look"
-version = "0.28.1"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.1#72974db963b4164ca4f84b70b72350869b602053"
+version = "0.29.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.29.0#d1a77033e19a9a5371df107c51c8d589feefcd3e"
 dependencies = [
  "js-sys",
  "leptos",
@@ -4471,16 +4471,16 @@ dependencies = [
 
 [[package]]
 name = "wstack-page"
-version = "0.28.1"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.1#72974db963b4164ca4f84b70b72350869b602053"
+version = "0.29.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.29.0#d1a77033e19a9a5371df107c51c8d589feefcd3e"
 dependencies = [
  "axum",
 ]
 
 [[package]]
 name = "wstack-state"
-version = "0.28.1"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.1#72974db963b4164ca4f84b70b72350869b602053"
+version = "0.29.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.29.0#d1a77033e19a9a5371df107c51c8d589feefcd3e"
 dependencies = [
  "aide",
  "axum",
@@ -4501,8 +4501,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-tray"
-version = "0.28.1"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.1#72974db963b4164ca4f84b70b72350869b602053"
+version = "0.29.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.29.0#d1a77033e19a9a5371df107c51c8d589feefcd3e"
 dependencies = [
  "arboard",
  "gtk",

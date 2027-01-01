@@ -18,16 +18,17 @@
     })
     Update = @{ Release = 'https://api.github.com/repos/zbynekdrlik/wall-bridge/releases/latest'; File = 'wall-bridge-{version}.zip' }
     BeforeStop = { param($App) Invoke-RestMethod (Get-Address $App '/api/v1/stop') -Method Post -TimeoutSec 3 }
-    # The one file of it that is used.
+    # The one file of it that is used. In `fetched` the installer keeps only what it has fetched itself.
     Prepare = {
         param($App)
-        $fetched = Join-Path $App.Root 'fetched'
+        $folder = Join-Path $App.Root 'ffmpeg'
+        Protect-Folder $folder "*S-1-5-32-545:(OI)(CI)RX"
         Add-Type -AssemblyName System.IO.Compression.FileSystem
-        $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $fetched $App.Fetch[0].File))
+        $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $App.Root "fetched\$($App.Fetch[0].File)"))
         try {
             $ffmpeg = @($zip.Entries | Where-Object { $_.Name -like 'ffmpeg-*.exe' })
             if ($ffmpeg.Count -ne 1) { throw "there are $($ffmpeg.Count) of ffmpeg in $($App.Fetch[0].File)" }
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($ffmpeg[0], (Join-Path $fetched 'ffmpeg.exe'), $true)
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($ffmpeg[0], (Join-Path $folder 'ffmpeg.exe'), $true)
         } finally {
             $zip.Dispose()
         }
