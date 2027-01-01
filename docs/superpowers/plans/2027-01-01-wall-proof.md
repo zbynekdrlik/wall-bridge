@@ -75,7 +75,7 @@ How: four textures of `D3D11_RESOURCE_MISC_SHARED | SHARED_NTHANDLE`, opened in 
   - `a_picture_that_cannot_be_opened_is_told_and_tried_again_later`
   - `thousands_of_pictures_in_a_row_are_whole`: every picture is one colour; none that is read back has two.
 - [x] See them fail, write `live.rs`, see them pass in CI (`windows-build`). Commit test and code apart.
-- [ ] Say on vstack#223 that `spout-in` is ready to be taken over.
+- [x] Say on vstack#223 that `spout-in` is ready to be taken over.
 
 ### Task 3: `layers`
 
