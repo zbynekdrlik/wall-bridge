@@ -28,8 +28,8 @@ fn wait(drawn: Duration) -> Duration {
 
 /// A picture on its way.
 pub struct Going {
-    /// The moment that it shows.
-    pub due: Instant,
+    /// So long after the moment that it shows the drawing began.
+    pub late: Duration,
     pub began: Instant,
     /// The card had the work after so long.
     pub wrote: Duration,
@@ -52,7 +52,7 @@ pub fn run(
         let picture = going.drawn.wait()?;
         counter.drawn(going.wrote, going.began.elapsed(), going.missed);
         if let Some(stream) = stream {
-            thread::sleep(wait(going.due.elapsed()));
+            thread::sleep(wait(going.late + going.began.elapsed()));
             let [width, height] = SIZE;
             stream.send(Frame {
                 width,

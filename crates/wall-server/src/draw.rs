@@ -160,6 +160,7 @@ fn draw(
         wall.look_ahead(&stage.at(now), now);
         thread::sleep(due.saturating_sub(start.elapsed()));
         let began = Instant::now();
+        let late = start.elapsed().saturating_sub(due);
         loop {
             match orders.try_recv() {
                 Ok(Order::Scene(next, is_old)) => {
@@ -211,7 +212,7 @@ fn draw(
         }
         let drawn = ring.send(encoder, room).context("the card")?;
         let going = Going {
-            due: start + due,
+            late,
             began,
             wrote: began.elapsed(),
             missed: beat.missed(),
