@@ -1,0 +1,435 @@
+//! The whole program over the network, on the software card, with films of its own.
+
+use film_source::Kind;
+use film_source::write::{Loop, alike, plain};
+use serde_json::{Value, json};
+use std::fs;
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::{JoinHandle, sleep};
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use wall_server::{Settings, run};
+use zune_jpeg::JpegDecoder;
+use zune_jpeg::zune_core::bytestream::ZCursor;
+
+const SOON: Duration = Duration::from_secs(20);
+const RED: [u8; 3] = [255, 0, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+const BLACK: [u8; 3] = [0; 3];
+
+const SCENE: &str = r##"
+name = "Kázeň"
+order = 20
+fade = 0.1
+
+[[element]]
+name = "film"
+file = "red.mov"
+place = [0, 0, 2580, 360]
+prepared = true
+
+[[element]]
+name = "nazov"
+text = ""
+style = "nadpis"
+place = [860, 0, 860, 360]
+prepared = true
+"##;
+
+const OTHER: &str = r##"
+name = "Modrá"
+order = 10
+fade = 0.1
+
+[[element]]
+name = "film"
+colour = "#0000ff"
+place = [0, 0, 2580, 360]
+"##;
+
+const LOOK: &str = r##"
+[style.nadpis]
+font = "Anton-Regular.ttf"
+size = 200
+"##;
+
+fn folder() -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for folder in ["scenes", "media", "fonts"] {
+        fs::create_dir(dir.path().join(folder)).unwrap();
+    }
+    for (name, colour) in [("red.mov", 0b11111 << 11), ("green.mov", 0b111111 << 5)] {
+        let size = [64, 32];
+        let film = Loop {
+            size,
+            rate: 30,
+            pictures: vec![plain(Kind::Bc1, &alike(size, colour)); 2],
+        };
+        film.save(&dir.path().join("media").join(name)).unwrap();
+    }
+    let font =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../wall-draw/tests/fonts/Anton-Regular.ttf");
+    fs::copy(font, dir.path().join("fonts/Anton-Regular.ttf")).unwrap();
+    fs::write(dir.path().join("scenes/kazen.toml"), SCENE).unwrap();
+    fs::write(dir.path().join("scenes/modra.toml"), OTHER).unwrap();
+    fs::write(dir.path().join("look.toml"), LOOK).unwrap();
+    dir
+}
+
+/// One program at a time: software cards fall over when several are at work.
+struct Server {
+    address: SocketAddr,
+    stop: oneshot::Sender<()>,
+    thread: JoinHandle<anyhow::Result<()>>,
+    _one: MutexGuard<'static, ()>,
+}
+
+impl Server {
+    fn start(folder: &Path) -> Server {
+        static ONE: Mutex<()> = Mutex::new(());
+        let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let settings = Settings {
+            data: folder.into(),
+            ndi: None,
+            card: None,
+            today: || "2027-01-02".parse().unwrap(),
+        };
+        let (stop, stopped) = oneshot::channel();
+        let (tell, told) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                tell.send(listener.local_addr().unwrap()).unwrap();
+                let stopped = async {
+                    let _ = stopped.await;
+                };
+                run(settings, listener, stopped).await
+            })
+        });
+        Server {
+            address: told.recv().unwrap(),
+            stop,
+            thread,
+            _one: one,
+        }
+    }
+
+    fn end(self) {
+        self.stop.send(()).unwrap();
+        self.thread.join().unwrap().unwrap();
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://{}/api/v1{path}", self.address)
+    }
+
+    fn state(&self) -> Value {
+        let mut answer = ureq::get(self.url("/state")).call().unwrap();
+        answer.body_mut().read_json().unwrap()
+    }
+
+    /// The state as soon as it is like this.
+    fn until(&self, is: impl Fn(&Value) -> bool) -> Value {
+        let end = Instant::now() + SOON;
+        loop {
+            let state = self.state();
+            if is(&state) {
+                return state;
+            }
+            assert!(Instant::now() < end, "it never came: {state}");
+            sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn ask(&self, name: &str, args: Value) -> (u16, Value) {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let asked = agent.post(self.url("/command"));
+        let mut answer = asked
+            .send_json(json!({"name": name, "args": args}))
+            .unwrap();
+        let said = answer.body_mut().read_json().unwrap();
+        (answer.status().as_u16(), said)
+    }
+
+    fn done(&self, name: &str, args: Value) {
+        let (status, said) = self.ask(name, args);
+        assert_eq!(status, 200, "{said}");
+    }
+
+    fn choose(&self, day: &str, element: &str, value: &str, was: Option<&str>) {
+        let args = json!({
+            "day": day, "scene": "kazen", "element": element, "value": value, "was": was,
+        });
+        self.done("choose", args);
+    }
+
+    fn picture(&self, path: &str) -> Picture {
+        let mut answer = ureq::get(self.url(path)).call().unwrap();
+        assert_eq!(answer.headers()["content-type"], "image/jpeg");
+        let packed = answer.body_mut().read_to_vec().unwrap();
+        let mut decoder = JpegDecoder::new(ZCursor::new(packed));
+        let rgb = decoder.decode().unwrap();
+        let size = decoder.dimensions().unwrap();
+        assert_eq!(size, (1290, 180));
+        Picture(rgb)
+    }
+
+    /// The wall, as soon as it has this colour at its left edge.
+    fn wall(&self, colour: [u8; 3]) -> Picture {
+        let end = Instant::now() + SOON;
+        loop {
+            let picture = self.picture("/wall.jpg");
+            if picture.is(10, 10, colour) {
+                return picture;
+            }
+            let found = picture.at(10, 10);
+            assert!(Instant::now() < end, "{found:?} and not {colour:?}");
+            sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+struct Picture(Vec<u8>);
+
+impl Picture {
+    fn at(&self, x: usize, y: usize) -> [u8; 3] {
+        let at = (y * 1290 + x) * 3;
+        [0, 1, 2].map(|channel| self.0[at + channel])
+    }
+
+    fn is(&self, x: usize, y: usize, colour: [u8; 3]) -> bool {
+        let found = self.at(x, y);
+        found.iter().zip(colour).all(|(a, b)| a.abs_diff(b) < 12)
+    }
+
+    /// So many points of the middle screen are nearly white.
+    fn letters(&self) -> usize {
+        let points = (0..180).flat_map(|y| (430..860).map(move |x| (x, y)));
+        points.filter(|(x, y)| self.is(*x, *y, [255; 3])).count()
+    }
+}
+
+#[test]
+fn what_is_prepared_is_in_the_still_and_on_the_wall_only_when_it_is_asked_for() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let state = server.state();
+    let keys = state["scenes"].as_array().unwrap().iter();
+    let keys: Vec<_> = keys.map(|scene| scene["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, ["modra", "kazen"]);
+    assert_eq!(state["media"], json!(["green.mov", "red.mov"]));
+    assert_eq!(
+        (&state["on"], &state["troubles"]),
+        (&Value::Null, &json!([]))
+    );
+    assert_eq!(state["version"], env!("CARGO_PKG_VERSION"));
+    assert!(server.picture("/wall.jpg").is(600, 90, BLACK));
+
+    // The nearest day that was prepared is the one that counts.
+    server.choose("2027-01-03", "nazov", "POKOJ", None);
+    server.done("start", json!({"scene": "kazen"}));
+    let state = server.until(|state| state["on"]["scene"] == "kazen");
+    assert_eq!(
+        state["on"],
+        json!({"scene": "kazen", "day": "2027-01-03", "isBehind": false})
+    );
+    assert_eq!(state["coming"], Value::Null);
+    sleep(Duration::from_millis(300));
+    let wall = server.wall(RED);
+    assert!(wall.letters() > 1000, "{}", wall.letters());
+
+    server.choose("2027-01-03", "film", "green.mov", None);
+    server.choose("2027-01-03", "nazov", "", Some("POKOJ"));
+    let still = server.picture("/still/2027-01-03/kazen");
+    assert!(still.is(10, 10, GREEN) && still.letters() == 0);
+    // Another day has its own.
+    assert!(server.picture("/still/2027-01-02/kazen").is(10, 10, RED));
+    sleep(Duration::from_millis(500));
+    let wall = server.picture("/wall.jpg");
+    assert!(wall.is(10, 10, RED) && wall.letters() > 1000);
+    assert_eq!(server.state()["on"]["isBehind"], true);
+
+    server.done("again", json!({}));
+    let wall = server.wall(GREEN);
+    sleep(Duration::from_millis(500));
+    assert!(wall.is(1280, 170, GREEN) && server.picture("/wall.jpg").letters() == 0);
+    assert_eq!(server.state()["on"]["isBehind"], false);
+    server.end();
+}
+
+#[test]
+fn after_a_restart_the_same_scene_is_there_at_once() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    server.choose("2027-01-10", "film", "green.mov", None);
+    server.done("start", json!({"scene": "modra", "day": "2027-01-02"}));
+    server.wall(BLUE);
+    server.done("start", json!({"scene": "kazen", "day": "2027-01-10"}));
+    server.wall(GREEN);
+    server.end();
+    // It would take a minute if it came as it is written.
+    let slow = SCENE.replace("fade = 0.1", "fade = 9.0");
+    fs::write(dir.path().join("scenes/kazen.toml"), slow).unwrap();
+    let began = Instant::now();
+    let server = Server::start(dir.path());
+    let state = server.until(|state| state["on"] != Value::Null);
+    assert_eq!(state["on"]["scene"], "kazen");
+    assert_eq!(state["on"]["day"], "2027-01-10");
+    server.wall(GREEN);
+    assert!(
+        began.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        began.elapsed()
+    );
+    server.end();
+
+    // A scene that is gone leaves the wall dark, and everything else works.
+    fs::remove_file(dir.path().join("scenes/kazen.toml")).unwrap();
+    let server = Server::start(dir.path());
+    assert_eq!(server.state()["on"], Value::Null);
+    server.done("start", json!({"scene": "modra"}));
+    server.wall(BLUE);
+    server.end();
+}
+
+#[test]
+fn what_cannot_be_done_says_why() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let code = |(status, said): (u16, Value)| {
+        assert_eq!(said["ok"], false);
+        let error = &said["error"];
+        let text = |field: &str| error[field].as_str().unwrap().to_owned();
+        (status, text("code"), text("message"))
+    };
+    let (status, why, text) = code(server.ask("start", json!({"scene": "nic"})));
+    assert_eq!((status, &*why), (404, "not_found"));
+    assert!(text.contains("nic"), "{text}");
+    let (status, why, _) = code(server.ask("again", json!({})));
+    assert_eq!((status, &*why), (404, "not_found"));
+
+    server.choose("2027-01-03", "nazov", "PRVÝ", None);
+    let late = json!({
+        "day": "2027-01-03", "scene": "kazen", "element": "nazov", "value": "DRUHÝ", "was": null,
+    });
+    let (status, why, text) = code(server.ask("choose", late));
+    assert_eq!((status, &*why), (409, "changed"));
+    assert!(text.contains("PRVÝ"), "{text}");
+    let strange = json!({
+        "day": "2027-01-03", "scene": "modra", "element": "film", "value": "red.mov", "was": null,
+    });
+    let (status, why, _) = code(server.ask("choose", strange));
+    assert_eq!((status, &*why), (404, "not_found"));
+    let (status, why, _) = code(server.ask("explode", json!({})));
+    assert_eq!((status, &*why), (400, "bad_request"));
+    let still = ureq::get(server.url("/still/2027-01-03/nic")).call();
+    assert!(
+        matches!(still, Err(ureq::Error::StatusCode(404))),
+        "{still:?}"
+    );
+    server.end();
+}
+
+#[test]
+fn a_style_is_changed_for_every_scene_and_waits_for_the_wall() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    server.choose("2027-01-02", "nazov", "AMEN", None);
+    server.done("start", json!({"scene": "kazen"}));
+    server.until(|state| state["on"]["isBehind"] == false);
+    server.wall(RED);
+    sleep(Duration::from_millis(300));
+    let large = server.picture("/wall.jpg").letters();
+    let was = server.state()["look"]["style"]["nadpis"].clone();
+    let mut to = was.clone();
+    to["size"] = json!(60.0);
+    server.done("style", json!({"style": "nadpis", "to": to, "was": was}));
+    let state = server.state();
+    assert_eq!(state["look"]["style"]["nadpis"]["size"], 60.0);
+    assert_eq!(state["on"]["isBehind"], true);
+    let still = server.picture("/still/2027-01-02/kazen").letters();
+    assert!(still * 4 < large, "{still} {large}");
+    assert!(server.picture("/wall.jpg").letters() * 10 > large * 9);
+    server.done("again", json!({}));
+    server.until(|state| state["on"]["isBehind"] == false);
+    sleep(Duration::from_millis(500));
+    assert!(server.picture("/wall.jpg").letters() * 4 < large);
+    server.end();
+}
+
+#[test]
+fn a_change_is_told_to_who_listens_and_nothing_else_is() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let url = format!("ws://{}/api/v1/ws", server.address);
+    let (mut socket, _) = tungstenite::connect(url).unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    // Who does not read is hung up on, so this happens all the time.
+    std::thread::spawn(move || {
+        while let Ok(message) = socket.read() {
+            if message.is_text() {
+                let text = message.to_text().unwrap();
+                let message: Value = serde_json::from_str(text).unwrap();
+                // The numbers of the last ten seconds come by themselves.
+                if message["type"] != "alive" && message["set"]["output"].is_null() {
+                    let _ = tell.send(message);
+                }
+            }
+        }
+    });
+    let next = || told.recv_timeout(SOON).unwrap();
+    let first = next();
+    let rev = first["state"]["rev"].as_u64().unwrap();
+    // The folder is looked at all the time. Only a change is told, here one by hand.
+    sleep(Duration::from_secs(3));
+    assert!(told.try_recv().is_err());
+    fs::write(dir.path().join("scenes/nova.toml"), "name = \"Nová\"\n").unwrap();
+    let change = next();
+    assert_eq!(change["type"], "change");
+    let set = change["set"].as_object().unwrap();
+    assert_eq!(set.keys().collect::<Vec<_>>(), ["scenes"]);
+    assert_eq!(set["scenes"][2]["key"], "nova");
+    // At most the numbers came between them.
+    assert!(change["rev"].as_u64().unwrap() <= rev + 2);
+    // A film that is not there is told with its element.
+    server.choose("2027-01-02", "film", "nie.mov", None);
+    assert_eq!(
+        next()["set"]["days"]["2027-01-02"]["kazen"]["film"],
+        "nie.mov"
+    );
+    server.done("start", json!({"scene": "kazen"}));
+    let state = server.until(|state| state["troubles"] != json!([]));
+    assert_eq!(state["troubles"][0]["place"], "film");
+    server.end();
+}
+
+#[test]
+fn the_numbers_of_ten_seconds_are_told() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let output = server.until(|state| state["output"]["pictures"] != 0)["output"].clone();
+    let number = |field: &str| output[field].as_f64().unwrap();
+    let all = number("pictures") + number("missed");
+    assert!((590.0..=630.0).contains(&all), "{output}");
+    assert!(
+        number("p99Ms") > 0.0 && number("memoryMb") > 10.0,
+        "{output}"
+    );
+    server.end();
+}
+
+#[test]
+fn it_ends_when_the_same_computer_asks_for_it() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    ureq::post(server.url("/stop")).send_empty().unwrap();
+    server.thread.join().unwrap().unwrap();
+}

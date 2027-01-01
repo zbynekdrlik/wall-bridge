@@ -4,13 +4,36 @@ description = "Keeps the scenes of the wall, draws them and sends them, and has 
 version.workspace = true
 edition = "2024"
 
+# Shared parts come from their stacks by a pinned commit, until the releases are out.
 [dependencies]
+aide = { version = "0.15.1", features = ["axum"] }
+anyhow = "1"
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+gpu-card = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "4a9c788" }
+jpeg-encoder = "0.7"
+libloading = "0.8"
+schemars = "0.9"
 serde = "1"
+serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.8"
 tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+wall-api = { path = "../wall-api", features = ["schema"] }
 wall-core = { path = "../wall-core" }
+wall-draw = { path = "../wall-draw" }
+wgpu = { version = "31", default-features = false, features = ["std"] }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.28.0", features = ["serve"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [dev-dependencies]
+film-source = { git = "https://github.com/zbynekdrlik/vstack", rev = "4c781b7", features = ["write"] }
 tempfile = "3"
+tungstenite = "0.29"
+ureq = { version = "3", default-features = false, features = ["json"] }
+zune-jpeg = "0.5"

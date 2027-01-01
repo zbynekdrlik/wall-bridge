@@ -13,7 +13,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # Pure crates build and test on Linux; Windows-only crates are checked in the windows job.
-  PURE_CRATES: -p layers -p spout-in -p wall-core -p wall-draw -p wall-proof -p wall-server -p wb-core -p wb-service -p wb-tray -p wb-topology -p wb-ui
+  PURE_CRATES: -p layers -p spout-in -p wall-api -p wall-core -p wall-draw -p wall-proof -p wall-server -p wb-core -p wb-service -p wb-tray -p wb-topology -p wb-ui
   # Coverage floor applies to the pure logic crate; wb-service is mostly Windows glue.
   COVERAGE_CRATES: -p layers -p spout-in -p wall-core -p wall-draw -p wall-server -p wb-core
 
@@ -113,7 +113,8 @@ jobs:
           git diff origin/main...HEAD -- crates/layers crates/spout-in crates/wall-core crates/wall-draw crates/wall-server crates/wb-core > pr.diff
           if [ ! -s pr.diff ]; then echo "no changes of the pure crates vs main"; exit 0; fi
           # The tests of a crate take 11 s at most; a change that hangs them costs 300 s without a limit.
-          cargo mutants $COVERAGE_CRATES --in-diff pr.diff --baseline=skip --timeout 60 --test-tool=nextest --jobs 2 --shard ${{ matrix.shard }}/4 -- --all-targets
+          # ndi.rs needs the library of nstack, and goes when vstack sends NDI on Windows (vstack#223).
+          cargo mutants $COVERAGE_CRATES --exclude crates/wall-server/src/ndi.rs --in-diff pr.diff --baseline=skip --timeout 60 --test-tool=nextest --jobs 2 --shard ${{ matrix.shard }}/4 -- --all-targets
 
   version:
     runs-on: ubuntu-latest
