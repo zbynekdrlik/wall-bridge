@@ -235,7 +235,7 @@ test("what was written is not lost when the program is away", async ({ page, com
 test("a new film comes from the computer of who prepares", async ({ page, complaints }, info) => {
   const [film, none] = [info.outputPath("Veľká zelená.avi"), info.outputPath("zlé.mp4")];
   // Large enough for three parts.
-  const green = ["-f", "lavfi", "-i", "color=lime:s=640x360:r=25:d=1", "-c:v", "rawvideo", "-pix_fmt", "bgr24"];
+  const green = ["-f", "lavfi", "-i", "color=lime:s=640x360:r=25:d=0.28", "-c:v", "rawvideo", "-pix_fmt", "bgr24"];
   execFileSync(process.env.WALL_FFMPEG ?? "ffmpeg", ["-v", "error", "-y", ...green, film]);
   writeFileSync(none, "no film at all");
   const parts: string[] = [];
@@ -252,7 +252,7 @@ test("a new film comes from the computer of who prepares", async ({ page, compla
     "V tomto súbore nie je video ani obrázok",
     { timeout: 20_000 },
   );
-  const part = 8 * 1024 * 1024;
+  const part = 2 * 1024 * 1024;
   expect(parts).toEqual([0, part, part, 2 * part, 0].map(String));
   const films = page.getByRole("region", { name: "film", exact: true });
   await films.getByRole("button", { name: "Veľká zelená" }).click();

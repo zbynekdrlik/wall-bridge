@@ -132,9 +132,11 @@ fn a_large_film_gets_as_wide_as_is_needed() {
 fn what_the_card_reads_already_stays_as_it_is() {
     let kit = kit();
     let red = fs::read(kit.dir.path().join("media/red.mov")).unwrap();
-    // There is one of this name.
+    let green = fs::read(kit.dir.path().join("media/green.mov")).unwrap();
+    // There is one of this name. Another film of it is brought, and not the same once more: that was
+    // how this test did it, and it cannot be told from a part whose answer was lost.
     kit.bring("red.mov", &red);
-    kit.bring("red.mov", &red);
+    kit.bring("red.mov", &[&green[..], &[0; 8]].concat());
     let found = ["green.mov", "red (2).mov", "red (3).mov", "red.mov"];
     assert_eq!(kit.store.now().media, found);
     assert_eq!(

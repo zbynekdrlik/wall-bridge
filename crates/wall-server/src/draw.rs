@@ -4,6 +4,7 @@ use crate::beat::Beat;
 use crate::ndi::Sender;
 use crate::patience::Waiting;
 use crate::pictures;
+use crate::pulse::Pulse;
 use crate::send::{self, Going};
 use anyhow::{Context, anyhow};
 use gpu_card::{Card, Ring, Still};
@@ -33,7 +34,7 @@ pub struct Started {
 }
 
 pub enum Order {
-    /// This scene comes, at once or in its time.
+    /// This scene comes, as if it had been there long ago or in its time.
     Scene(Arc<Started>, bool),
     /// Opens the card and the sender, and draws.
     On,
@@ -81,6 +82,7 @@ pub fn run(
     mut asked: mpsc::Receiver<oneshot::Sender<Still>>,
     news: &mpsc::UnboundedSender<News>,
     is_on: &watch::Sender<bool>,
+    pulse: &Pulse,
 ) -> anyhow::Result<()> {
     while let Ok(order) = orders.recv() {
         if !matches!(order, Order::On) {
@@ -88,8 +90,9 @@ pub fn run(
         }
         let tools = open()?;
         info!(card = tools.card.name, "the wall is on");
+        pulse.beat();
         is_on.send_replace(true);
-        let end = work(tools, orders, said.clone(), &mut asked, news)?;
+        let end = work(tools, orders, said.clone(), &mut asked, news, pulse)?;
         if matches!(end, End::Over) {
             break;
         }
@@ -105,6 +108,7 @@ fn work(
     said: watch::Receiver<Said>,
     asked: &mut mpsc::Receiver<oneshot::Sender<Still>>,
     news: &mpsc::UnboundedSender<News>,
+    pulse: &Pulse,
 ) -> anyhow::Result<End> {
     let sender = tools.sender.take();
     let card = &tools.card;
@@ -117,7 +121,7 @@ fn work(
         let sending = thread::Builder::new()
             .name("send".into())
             .spawn_scoped(scope, move || {
-                send::run(&take, sender.as_ref(), asked, news)
+                send::run(&take, sender.as_ref(), asked, news, pulse)
             })?;
         let drawn = draw(card, &ring, wall, orders, said, news, |going| {
             give.send(going).is_ok()
@@ -144,7 +148,7 @@ fn draw(
     let mut beat = Beat::new(RATE);
     let mut stage = Stage::default();
     // Waits until all of it can be drawn.
-    let mut coming: Waiting<Arc<Started>> = Waiting::none();
+    let mut coming: Waiting<(Arc<Started>, bool)> = Waiting::none();
     // The newest of it waits for its letters.
     let mut words = Said::default();
     let mut new_words = Waiting::none();
@@ -158,14 +162,10 @@ fn draw(
         let began = Instant::now();
         loop {
             match orders.try_recv() {
-                Ok(Order::Scene(next, true)) => {
-                    // As if it had come long ago.
-                    let fades = next.scene.elements.iter().filter_map(|one| one.fade);
-                    let longest = fades.fold(next.scene.fade, f32::max);
-                    stage.go(next.scene.clone(), &next.look, now - f64::from(longest));
-                    let _ = news.send(News::On(next));
+                Ok(Order::Scene(next, is_old)) => {
+                    wall.try_again();
+                    coming.instead((next, is_old), now);
                 }
-                Ok(Order::Scene(next, false)) => coming.instead(next, now),
                 Ok(Order::On) => {}
                 Ok(Order::Off) => return Ok(End::Off),
                 Err(TryRecvError::Empty) => break,
@@ -181,15 +181,23 @@ fn draw(
         if ready.is_some() {
             stage.hear(&words, now);
         }
-        let ready = coming.take(now, |next| {
+        let ready = coming.take(now, |(next, _)| {
             let lacks = stage.lacks(&next.scene, &next.look).into_iter();
             let lacks = lacks.map(|element| (element, &*next.look));
             wall.get_ready(lacks, &words)
         });
-        if let Some((next, is_ready)) = ready {
+        if let Some(((next, is_old), is_ready)) = ready {
             info!(scene = next.key, day = %next.day, is_ready, "on the wall");
-            stage.go(next.scene.clone(), &next.look, now);
+            let fades = next.scene.elements.iter().filter_map(|one| one.fade);
+            let longest = fades.fold(next.scene.fade, f32::max);
+            let ago = if is_old { longest } else { 0.0 };
+            stage.go(next.scene.clone(), &next.look, now - f64::from(ago));
             let _ = news.send(News::On(next));
+        }
+        // After a restart those who show the wall have its last picture. They keep it until the scene
+        // is there, and get no dark one.
+        if coming.what().is_some_and(|(_, is_old)| *is_old) {
+            continue;
         }
         let Some(room) = ring.room()? else {
             beat.leave_out();

@@ -26,6 +26,9 @@ const LONGEST: f64 = 600.0;
 const MADE: &str = ".made.mov";
 const SAID: &str = ".said.txt";
 
+/// The last part of a finished film can still come again for so long: only the answer was lost.
+const REPEAT: Duration = Duration::from_secs(60);
+
 /// Why a part was not taken.
 #[derive(Debug, thiserror::Error)]
 pub enum NoPart {
@@ -60,6 +63,8 @@ pub struct Films {
     /// What is not finished lies here.
     new: PathBuf,
     all: watch::Sender<Vec<One>>,
+    /// Files that are films now: the name, the size, and since when.
+    finished: Mutex<Vec<(String, u64, Instant)>>,
     /// Parts are written one after the other.
     writing: Mutex<()>,
     /// One film is converted after the other.
@@ -86,6 +91,7 @@ impl Films {
             ffmpeg,
             new,
             all: watch::Sender::default(),
+            finished: Mutex::default(),
             writing: Mutex::default(),
             converting: Mutex::default(),
             work: Mutex::default(),
@@ -111,13 +117,21 @@ impl Films {
             .find(|one| one.told.file == file)
             .cloned();
         let coming = now.filter(|one| one.told.trouble.is_none());
+        let to = from + part.len() as u64;
+        let is_all = to == of;
+        let is_known = match &coming {
+            Some(one) => one.told.step == Step::Converting && one.of == of,
+            None => self.is_finished(file, of),
+        };
+        if is_all && is_known {
+            return Ok(false);
+        }
         let have = match &coming {
             Some(one) if one.told.step == Step::Converting => return Err(NoPart::Order),
             Some(one) if one.of != of && from > 0 => return Err(NoPart::Order),
             Some(one) => one.have,
             None => 0,
         };
-        let to = from + part.len() as u64;
         if to > of || part.is_empty() {
             return Err(NoPart::Order);
         }
@@ -133,7 +147,6 @@ impl Films {
         } else if to != have {
             return Err(NoPart::Order);
         }
-        let is_all = to == of;
         self.all.send_modify(|all| {
             // Who sends something new has seen what went wrong before.
             all.retain(|one| one.told.file != file && (from > 0 || one.told.trouble.is_none()));
@@ -154,6 +167,15 @@ impl Films {
             });
         });
         Ok(is_all)
+    }
+
+    /// A file of this name and size has become a film a moment ago.
+    fn is_finished(&self, file: &str, of: u64) -> bool {
+        let mut finished = lock(&self.finished);
+        finished.retain(|(.., since)| REPEAT.checked_sub(since.elapsed()).is_some());
+        finished
+            .iter()
+            .any(|(name, size, _)| name == file && *size == of)
     }
 
     /// Gives up what has not gone on for so long.
@@ -187,8 +209,12 @@ impl Films {
                 let _ = fs::remove_file(self.new.join(file));
                 // First it is in the menu, and then it is not on its way any more.
                 self.store.look_again();
-                self.all
-                    .send_modify(|all| all.retain(|one| one.told.file != file));
+                let _writing = lock(&self.writing);
+                self.all.send_modify(|all| {
+                    for one in all.extract_if(.., |one| one.told.file == file) {
+                        lock(&self.finished).push((one.told.file, one.of, Instant::now()));
+                    }
+                });
             }
             Err(why) => self.fail(file, why),
         }

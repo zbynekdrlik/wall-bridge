@@ -2,6 +2,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use anyhow::{Context, bail};
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -21,6 +23,9 @@ same computer ends it.";
 
 /// Days of the log that are kept.
 const LOGS: usize = 14;
+
+/// Beside the log: why the program broke down.
+const BROKEN: &str = "broken.log";
 
 #[derive(Debug, PartialEq)]
 enum Asked {
@@ -56,7 +61,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let done = log(&root.join("logs")).and_then(|_log| {
+    let logs = root.join("logs");
+    let done = log(&logs).and_then(|_log| {
+        tell_what_breaks(logs.join(BROKEN));
         let done = serve(&root);
         if let Err(why) = &done {
             error!("{why:#}");
@@ -115,9 +122,46 @@ fn log(folder: &Path) -> anyhow::Result<tracing_appender::non_blocking::WorkerGu
     Ok(guard)
 }
 
+/// The program ends at once when something in it breaks. The thread that writes the log ends with it, so
+/// the reason goes into a file of its own, and there before anything else.
+fn tell_what_breaks(file: PathBuf) {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |what| {
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        let (thread, version) = (std::thread::current(), env!("CARGO_PKG_VERSION"));
+        let thread = thread.name().unwrap_or("?");
+        let line = format!("{now} {version} {thread}: {what}\n");
+        let to = OpenOptions::new().create(true).append(true).open(&file);
+        // Nobody is left who could be told that this failed.
+        let _ = to.and_then(|mut to| to.write_all(line.as_bytes()));
+        before(what);
+    }));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn why_it_broke_down_is_in_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(BROKEN);
+        tell_what_breaks(file.clone());
+        for why in ["first", "second"] {
+            let thread = std::thread::Builder::new().name("wall".into());
+            let broke = thread.spawn(move || panic!("the {why} reason")).unwrap();
+            assert!(broke.join().is_err());
+        }
+        let said = std::fs::read_to_string(file).unwrap();
+        for what in [
+            "the first reason",
+            "the second reason",
+            "main.rs",
+            " wall: ",
+        ] {
+            assert!(said.contains(what), "{what}: {said}");
+        }
+    }
 
     #[test]
     fn what_is_asked_for_is_understood() {

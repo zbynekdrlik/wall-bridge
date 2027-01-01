@@ -3,12 +3,16 @@
 
 use crate::config::Config;
 use crate::lines::Program;
+use crate::pulse::Pulse;
 use rig_service::{CONTRACT, Machine, PowerState};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use wall_api::State;
+
+/// For people: no picture goes out any more.
+const STOPPED: &str = "obraz sa zastavil";
 
 #[derive(Clone)]
 pub struct Rig {
@@ -20,6 +24,7 @@ pub struct Rig {
     programs: Vec<(Program, String)>,
     silent: watch::Receiver<BTreeSet<Program>>,
     pub is_on: watch::Receiver<bool>,
+    pulse: Pulse,
 }
 
 #[derive(Debug, Serialize)]
@@ -59,6 +64,7 @@ impl Rig {
         programs: Vec<(Program, String)>,
         silent: watch::Receiver<BTreeSet<Program>>,
         is_on: watch::Receiver<bool>,
+        pulse: Pulse,
     ) -> Rig {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
@@ -70,6 +76,7 @@ impl Rig {
             programs,
             silent,
             is_on,
+            pulse,
         }
     }
 
@@ -83,10 +90,14 @@ impl Rig {
             .collect();
         // The card and the sender are not open yet, or do not open.
         let is_late = !state.is_off && !*self.is_on.borrow();
+        let is_still = *self.is_on.borrow() && self.pulse.is_still();
         if !is_there {
             problems.push("program neodpovedá".into());
         } else if is_late {
             problems.push("obraz sa ešte nekreslí".into());
+        }
+        if is_still {
+            problems.push(STOPPED.into());
         }
         let power = if state.is_off {
             PowerState::Off
@@ -115,8 +126,8 @@ impl Rig {
             kind: "ndi",
             direction: "down",
             state: power,
-            health: "ok",
-            problems: Vec::new(),
+            health: if is_still { "bad" } else { "ok" },
+            problems: is_still.then(|| STOPPED.into()).into_iter().collect(),
             detail: "obraz steny",
         });
         Status {
@@ -127,7 +138,7 @@ impl Rig {
             machine: self.machine.clone(),
             state: power,
             switchable: true,
-            health: match (is_there && !is_late, problems.is_empty()) {
+            health: match (is_there && !is_late && !is_still, problems.is_empty()) {
                 (true, true) => "ok",
                 (true, false) => "warn",
                 (false, _) => "bad",
@@ -152,6 +163,7 @@ mod tests {
     use super::*;
     use crate::config::Ndi;
     use serde_json::json;
+    use std::time::Duration;
     use wall_api::{On, Output, Trouble};
 
     fn rig() -> (Rig, watch::Sender<BTreeSet<Program>>, watch::Sender<bool>) {
@@ -170,7 +182,8 @@ mod tests {
         let silent = watch::Sender::new(BTreeSet::new());
         let programs = vec![(Program::Presenter, "ws://presenter.lan:81/live?x=1".into())];
         let is_on = watch::Sender::new(true);
-        let rig = Rig::new(&config, programs, silent.subscribe(), is_on.subscribe());
+        let silences = silent.subscribe();
+        let rig = Rig::new(&config, programs, silences, is_on.subscribe(), Pulse::new());
         (rig, silent, is_on)
     }
 
@@ -229,11 +242,20 @@ mod tests {
         assert_eq!(now["links"][1]["health"], "bad");
         assert_eq!(now["links"][1]["problems"], json!(["Presenter neodpovedá"]));
 
+        // The sending hangs.
+        silent.send_replace(BTreeSet::new());
+        rig.pulse.back(Duration::from_secs(3));
+        let now = told(Some(&State::default()));
+        assert_eq!(now["health"], "bad");
+        assert_eq!(now["problems"], json!(["obraz sa zastavil"]));
+        assert_eq!(now["links"][0]["health"], "bad");
+        assert_eq!(now["links"][0]["problems"], json!(["obraz sa zastavil"]));
+        assert_eq!(now["links"][1]["health"], "ok");
+
         let off = State {
             is_off: true,
             ..State::default()
         };
-        silent.send_replace(BTreeSet::new());
         is_on.send_replace(false);
         let now = told(Some(&State::default()));
         assert_eq!(

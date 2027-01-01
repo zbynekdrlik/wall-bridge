@@ -18,6 +18,14 @@ pub struct Which<'a> {
     pub since: Option<f64>,
 }
 
+/// What there is of a film now. Something can be wrong with it although it is seen.
+#[derive(Debug, Default)]
+pub struct Now {
+    /// `None` until the first picture is read.
+    pub frame: Option<Frame>,
+    pub trouble: Option<String>,
+}
+
 /// A picture of a film, and its size.
 #[derive(Debug, Clone)]
 pub struct Frame {
@@ -49,9 +57,9 @@ impl Reels {
         }
     }
 
-    /// The picture that belongs to this moment; `None` until the first one is read. A film that
-    /// nobody asked for is opened, for a place of this size.
-    pub fn at(&mut self, which: Which, place: &Place, now: f64) -> Result<Option<Frame>, String> {
+    /// The picture that belongs to this moment. A film that nobody asked for is opened, for a place of
+    /// this size.
+    pub fn at(&mut self, which: Which, place: &Place, now: f64) -> Now {
         let is_it = |reel: &Reel, since: Option<f64>| {
             reel.element == which.element && reel.file == which.file && reel.since == since
         };
@@ -75,8 +83,19 @@ impl Reels {
         reel.is_used = true;
         match &mut reel.film {
             Ok(film) => film.at(&self.card, which.since.map_or(0.0, |since| now - since)),
-            Err(why) => Err(why.clone()),
+            Err(why) => Now {
+                frame: None,
+                trouble: Some(why.clone()),
+            },
         }
+    }
+
+    /// Gives up the films of which nothing was ever seen: their files may be there now.
+    pub fn try_again(&mut self) {
+        self.reels.retain(|reel| {
+            let film = reel.film.as_ref();
+            film.is_ok_and(|film| film.shown.is_some() || film.player.trouble().is_none())
+        });
     }
 
     /// Gives up the films that nobody asked for since the last time.
@@ -108,16 +127,22 @@ impl Film {
         })
     }
 
-    fn at(&mut self, card: &Card, seconds: f64) -> Result<Option<Frame>, String> {
+    fn at(&mut self, card: &Card, seconds: f64) -> Now {
         let is_new = self.player.go(seconds);
+        let trouble = self.player.trouble().map(String::from);
+        match self.frame(card, is_new) {
+            Ok(frame) => Now { frame, trouble },
+            Err(why) => Now {
+                frame: None,
+                trouble: Some(why),
+            },
+        }
+    }
+
+    fn frame(&mut self, card: &Card, is_new: bool) -> Result<Option<Frame>, String> {
         let (facts, words) = match (self.player.facts(), self.player.picture()) {
             (Some(facts), Some(picture)) => (facts, &picture.words),
-            _ => {
-                return self
-                    .player
-                    .trouble()
-                    .map_or(Ok(None), |why| Err(why.into()));
-            }
+            _ => return Ok(None),
         };
         let is_first = self.shown.is_none();
         if is_first {
@@ -194,7 +219,7 @@ mod tests {
                 since: Some(1.0),
             };
             // It is not there, which is told when it was looked for.
-            let _ = reels.at(which, &place, 2.0);
+            reels.at(which, &place, 2.0);
             reels.reels.len()
         };
         assert_eq!(ask(&mut reels, "a.mov"), 1);

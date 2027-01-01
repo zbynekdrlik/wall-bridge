@@ -14,7 +14,7 @@ use layers::{Blend, Composer, Cut, Form, Ground, Layer, LayerError, Picture, Sha
 use letters::Letters;
 use live::Sources;
 pub use live::{Live, Newest};
-use reels::{Frame, Reels, Which};
+use reels::{Frame, Now, Reels, Which};
 use std::path::Path;
 pub use still::Stills;
 use wall_core::{
@@ -85,8 +85,8 @@ impl Wall {
                     file,
                     since: None,
                 };
-                let frame = self.reels.at(which, &element.place, 0.0);
-                !matches!(frame, Ok(None))
+                let now = self.reels.at(which, &element.place, 0.0);
+                now.frame.is_some() || now.trouble.is_some()
             }
             Source::Text(text) => is_written(element, look, text),
             Source::Words(which) => is_written(element, look, said.get(*which)),
@@ -94,6 +94,13 @@ impl Wall {
         };
         // All of them have to begin, so this does not stop at the first one.
         elements.into_iter().filter(|one| !is_ready(*one)).count() == 0
+    }
+
+    /// Looks again for the films and fonts that could not be had. To be called when somebody asks for a
+    /// scene: what was missing may have been brought since.
+    pub fn try_again(&mut self) {
+        self.reels.try_again();
+        self.letters.try_again();
     }
 
     /// Brings the pictures of films and of other programs for this moment to the card. To be called as
@@ -109,7 +116,7 @@ impl Wall {
                         since: Some(one.since),
                     };
                     // What is wrong with it is told when it is drawn.
-                    let _ = self.reels.at(which, &one.element.place, now);
+                    self.reels.at(which, &one.element.place, now);
                 }
                 Source::Live(name) => names.push(name),
                 _ => {}
@@ -226,8 +233,11 @@ impl Wall {
                     file,
                     since: Some(one.since),
                 };
-                let frame = self.reels.at(which, &element.place, now);
-                let Some(Frame { picture, size }) = frame? else {
+                let Now { frame, trouble } = self.reels.at(which, &element.place, now);
+                if let Some(what) = trouble {
+                    tell(what);
+                }
+                let Some(Frame { picture, size }) = frame else {
                     return Ok(None);
                 };
                 let (place, cut) = fit(element.fit, &element.place, size);

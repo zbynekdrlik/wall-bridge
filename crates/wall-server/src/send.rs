@@ -4,6 +4,7 @@ use crate::count::Counter;
 use crate::draw::{News, RATE, SIZE};
 use crate::memory;
 use crate::ndi::Sender;
+use crate::pulse::Pulse;
 use gpu_card::{Drawn, Picture, Still};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -28,6 +29,7 @@ pub fn run(
     sender: Option<&Sender>,
     asked: &mut mpsc::Receiver<oneshot::Sender<Still>>,
     news: &mpsc::UnboundedSender<News>,
+    pulse: &Pulse,
 ) -> anyhow::Result<()> {
     let mut counter = Counter::default();
     let mut round = Instant::now();
@@ -37,6 +39,7 @@ pub fn run(
         if let Some(sender) = sender {
             sender.send(&picture, SIZE, RATE);
         }
+        pulse.beat();
         while let Ok(who) = asked.try_recv() {
             let _ = who.send(copy(&picture));
         }

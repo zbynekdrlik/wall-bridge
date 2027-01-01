@@ -31,10 +31,12 @@ impl FromIterator<(Day, Prepared)> for Days {
 }
 
 impl Days {
-    /// The day that a scene is started for when nobody says which: the nearest from today on that
-    /// something is prepared for. So a rehearsal on Saturday has what was prepared for Sunday.
+    /// The day that a scene is started for when nobody says which: the nearest from today to Sunday
+    /// that something is prepared for. So a rehearsal on Saturday has what was prepared for Sunday,
+    /// and what is prepared for a later one does not come before its time.
     pub fn next(&self, today: Day) -> Day {
-        self.0.range(today..).next().map_or(today, |(day, _)| *day)
+        let mut days = self.0.range(today..=today.sunday());
+        days.next().map_or(today, |(day, _)| *day)
     }
 
     /// What was chosen for this day, or else for the last one before it.

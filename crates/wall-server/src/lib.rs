@@ -18,6 +18,7 @@ mod ndi;
 mod owner;
 mod patience;
 mod pictures;
+mod pulse;
 mod rig;
 mod send;
 pub mod sources;
@@ -32,6 +33,7 @@ use draw::Tools;
 use films::Films;
 use gpu_card::{Card, Wanted};
 use lines::{Lines, Pace, Program};
+use pulse::Pulse;
 use rig::Rig;
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -45,7 +47,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tracing::{error, info};
-use wall_core::Day;
+use wall_core::{Day, Said};
 use wstack_state::Link;
 
 /// The folder is looked at so often for what was changed by hand.
@@ -94,6 +96,7 @@ pub async fn run(
     let lines = Arc::new(Lines::default());
     let sources = store.now().sources.clone();
     let (turned, is_on) = watch::channel(false);
+    let pulse = Pulse::new();
     let wall = {
         let (media, fonts) = (media.clone(), fonts.clone());
         let (part, ndi, pictures) = (config.card.clone(), config.ndi.clone(), sources.pictures);
@@ -109,10 +112,10 @@ pub async fn run(
                 sender: sender.transpose()?,
             })
         };
-        let said = lines.said.subscribe();
+        let (said, beats) = (lines.said.subscribe(), pulse.clone());
         // Both threads end with the last sender of orders.
         let work = move || {
-            let done = draw::run(open, &to_draw, &said, asked, &news, &turned);
+            let done = draw::run(open, &to_draw, &said, asked, &news, &turned, &beats);
             let _ = broke.send(done);
         };
         thread::Builder::new().name("wall".into()).spawn(work)?
@@ -158,7 +161,7 @@ pub async fn run(
     info!(address = %listener.local_addr()?, "listens");
     let (end, ended) = oneshot::channel();
     let pictures = http::Pictures::new(pictures, stills);
-    let rig = Rig::new(&config, programs, lines.silent.subscribe(), is_on);
+    let rig = Rig::new(&config, programs, lines.silent.subscribe(), is_on, pulse);
     let router = http::router(link, store, films.clone(), pictures, rig, end);
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     let done = tokio::select! {
@@ -198,7 +201,9 @@ async fn listen(
             return;
         }
         listening.shutdown().await;
-        // Nobody asks them, so nobody misses them.
+        // Nobody asks them, so nobody misses them. What they said is of another time when it is on again,
+        // and then they tell all that is so.
         lines.silent.send_replace(BTreeSet::new());
+        lines.said.send_replace(Said::default());
     }
 }

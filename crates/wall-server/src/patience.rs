@@ -23,6 +23,10 @@ impl<T> Waiting<T> {
         self.0.get_or_insert((what, now + PATIENCE));
     }
 
+    pub fn what(&self) -> Option<&T> {
+        self.0.as_ref().map(|(what, _)| what)
+    }
+
     /// Gives it when it is ready or when it waited long enough, and says whether it is ready.
     pub fn take(&mut self, now: f64, is_ready: impl FnOnce(&T) -> bool) -> Option<(T, bool)> {
         let (what, until) = self.0.as_ref()?;
@@ -44,11 +48,13 @@ mod tests {
     fn it_comes_when_it_is_ready_or_after_a_second() {
         let mut waiting = Waiting::none();
         assert_eq!(waiting.take(0.0, |_: &&str| true), None);
+        assert_eq!(waiting.what(), None);
         waiting.instead("a", 5.0);
         assert_eq!(waiting.take(5.0, |_| true), Some(("a", true)));
         assert_eq!(waiting.take(5.0, |_| true), None);
         waiting.instead("a", 5.0);
         assert_eq!(waiting.take(5.9, |_| false), None);
+        assert_eq!(waiting.what(), Some(&"a"));
         assert_eq!(waiting.take(6.0, |_| false), Some(("a", false)));
         assert_eq!(waiting.take(9.0, |_| false), None);
     }

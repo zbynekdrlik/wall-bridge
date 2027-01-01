@@ -146,12 +146,15 @@ impl Store {
         if !can_be {
             return Err(SaveError::Nothing(format!("{scene} / {element}")));
         }
+        let mut prepared = book.days.0.get(&day).cloned().unwrap_or_default();
+        let of_scene = prepared.0.entry(scene.into()).or_default();
+        if of_scene.get(element).is_some_and(|now| now == value) {
+            return Ok(());
+        }
         let now = book.days.chosen(day, scene, element).map(|now| now.value);
         if now != was {
             return Err(SaveError::Changed(now.unwrap_or_default().into()));
         }
-        let mut prepared = book.days.0.get(&day).cloned().unwrap_or_default();
-        let of_scene = prepared.0.entry(scene.into()).or_default();
         of_scene.insert(element.into(), value.into());
         info!(%day, scene, element, value, "chosen");
         self.write(&format!("days/{day}.toml"), &prepared)
@@ -164,6 +167,9 @@ impl Store {
         let Some(now) = look.styles.get_mut(name) else {
             return Err(SaveError::Nothing(name.into()));
         };
+        if *now == style {
+            return Ok(());
+        }
         if now != was {
             return Err(SaveError::Changed(format!("{now:?}")));
         }
@@ -225,19 +231,40 @@ impl Store {
     fn write_over(&self, file: &str, text: &str) -> io::Result<()> {
         let path = self.dir.join(file);
         if path.exists() {
-            let name = old_name(file);
-            let now = SystemTime::now().duration_since(UNIX_EPOCH);
-            let now = now.map_or(0, |since| since.as_millis());
-            // Two may be saved at the same moment.
-            let names = (now..).map(|at| self.dir.join(format!("old/{name}{at:013}.toml")));
-            let free = names.take(TRIES).find(|kept| !kept.exists());
-            fs::copy(&path, free.ok_or(io::ErrorKind::AlreadyExists)?)?;
-            let old = self.old(file)?;
-            for too_old in &old[..old.len().saturating_sub(KEPT)] {
-                fs::remove_file(too_old)?;
-            }
+            self.put_by(file, &fs::read(&path)?)?;
         }
         self.write_new(file, text)
+    }
+
+    /// Puts a version of a file to the old ones.
+    fn put_by(&self, file: &str, version: &[u8]) -> io::Result<()> {
+        let name = old_name(file);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |since| since.as_millis());
+        // Two may be saved at the same moment.
+        let names = (now..).map(|at| self.dir.join(format!("old/{name}{at:013}.toml")));
+        let free = names.take(TRIES).find(|kept| !kept.exists());
+        fs::write(free.ok_or(io::ErrorKind::AlreadyExists)?, version)?;
+        let old = self.old(file)?;
+        for too_old in &old[..old.len().saturating_sub(KEPT)] {
+            fs::remove_file(too_old)?;
+        }
+        Ok(())
+    }
+
+    /// Somebody has broken a file by hand: after a restart only the old ones know how it was. This is
+    /// asked as long as it is broken, and the version is put by once.
+    fn rescue(&self, file: &str, good: &impl serde::Serialize) -> io::Result<()> {
+        let good = toml::to_string(good).map_err(io::Error::other)?;
+        let old = self.old(file)?;
+        let is_there = old
+            .last()
+            .is_some_and(|last| fs::read_to_string(last).is_ok_and(|last| last == good));
+        if is_there {
+            return Ok(());
+        }
+        info!(file, "it is broken, and its last good version is put by");
+        self.put_by(file, good.as_bytes())
     }
 
     /// The old versions of a file, the oldest first.
@@ -329,7 +356,7 @@ impl Store {
     }
 
     /// One file; when it is broken the last good one, and at the start the newest good one of the old.
-    fn part<T: serde::de::DeserializeOwned + Clone>(
+    fn part<T: serde::de::DeserializeOwned + serde::Serialize + Clone>(
         &self,
         file: &str,
         last: Option<&T>,
@@ -344,6 +371,9 @@ impl Store {
             Err(why) => why.to_string(),
         };
         trouble(file, why);
+        if let Some(Err(why)) = last.map(|last| self.rescue(file, last)) {
+            warn!(file, %why, "its last good version is only in memory");
+        }
         last.cloned().or_else(|| {
             let old = self.old(file).unwrap_or_default();
             let read = |path: &PathBuf| toml::from_str(&fs::read_to_string(path).ok()?).ok();

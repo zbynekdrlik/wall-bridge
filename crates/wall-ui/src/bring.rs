@@ -7,8 +7,9 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use web_sys::{Event, File, HtmlInputElement};
 
-/// In bytes. The server takes twice as much at once.
-const PART: f64 = 8.0 * 1024.0 * 1024.0;
+/// In bytes. A part that takes longer than the minute after which the server gives a film up would never
+/// come, also not again: so this is for a phone with 0.3 Mb/s.
+const PART: f64 = 2.0 * 1024.0 * 1024.0;
 
 /// What this page has not sent yet: the name of each file, and why it will not come.
 #[derive(Clone, Copy)]

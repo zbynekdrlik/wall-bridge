@@ -133,6 +133,17 @@ impl Letters {
         }
     }
 
+    /// Paints the texts anew that were not as they should be: their font may be there now. Until then
+    /// they stay as they are.
+    pub fn try_again(&mut self) {
+        for text in &self.texts {
+            if matches!(text.state, State::Is(_, Some(_))) {
+                // Without a painter they stay so.
+                let _ = self.jobs.send((text.number, text.job.clone()));
+            }
+        }
+    }
+
     /// Gives up the texts that nobody asked for since the last time.
     pub fn forget(&mut self) {
         self.texts

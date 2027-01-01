@@ -1,7 +1,33 @@
 //! The look of the wall: how letters are written. It is in one place and counts for every scene.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::collections::BTreeMap;
+
+/// No number of a look is larger: the wall has 2580 points.
+const LARGEST: f32 = 10_000.0;
+
+/// Nobody can draw with a number that has no end, and such a one would come back with every start.
+fn number<'de, D: Deserializer<'de>>(from: D) -> Result<f32, D::Error> {
+    let number = f32::deserialize(from)?;
+    if (-LARGEST..=LARGEST).contains(&number) {
+        Ok(number)
+    } else {
+        Err(D::Error::custom(format!(
+            "{number} nie je číslo od -{LARGEST} do {LARGEST}"
+        )))
+    }
+}
+
+/// Of letters that can be seen.
+fn size<'de, D: Deserializer<'de>>(from: D) -> Result<f32, D::Error> {
+    let size = number(from)?;
+    if size < 1.0 {
+        return Err(D::Error::custom(format!(
+            "veľkosť písma {size} je menšia ako 1"
+        )));
+    }
+    Ok(size)
+}
 
 /// Written as `#rrggbb`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,7 +62,7 @@ impl From<Colour> for String {
 pub struct Look {
     /// Words keep so far from the edge between two screens, unless they would get much smaller or far
     /// from each other.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "number")]
     pub seam: f32,
     #[serde(default, rename = "style")]
     pub styles: BTreeMap<String, Style>,
@@ -50,6 +76,7 @@ pub struct Style {
     /// A file in the folder of the fonts.
     pub font: String,
     /// As large as the letters may get. A text that does not fit into its box gets smaller ones.
+    #[serde(deserialize_with = "size")]
     pub size: f32,
     #[serde(default = "white")]
     pub colour: Colour,
@@ -62,7 +89,7 @@ pub struct Style {
     #[serde(default)]
     pub down: Down,
     /// From one line to the next, in sizes of the letters.
-    #[serde(default = "line")]
+    #[serde(default = "line", deserialize_with = "number")]
     pub line: f32,
     #[serde(default)]
     pub capitals: bool,
@@ -80,6 +107,7 @@ fn line() -> f32 {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Outline {
+    #[serde(deserialize_with = "number")]
     pub width: f32,
     pub colour: Colour,
 }
@@ -88,11 +116,15 @@ pub struct Outline {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Shadow {
+    #[serde(deserialize_with = "number")]
     pub right: f32,
+    #[serde(deserialize_with = "number")]
     pub down: f32,
+    #[serde(deserialize_with = "number")]
     pub blur: f32,
     pub colour: Colour,
     /// 0 is nothing, 1 is all of it.
+    #[serde(deserialize_with = "number")]
     pub share: f32,
 }
 
