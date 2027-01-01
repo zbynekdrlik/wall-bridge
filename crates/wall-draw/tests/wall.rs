@@ -299,7 +299,7 @@ impl Live {
 
     fn go(&mut self, scene: Scene, at: f64) {
         let end = Instant::now() + Duration::from_secs(20);
-        while !self.is_ready(&scene) {
+        while !self.is_ready(&scene, at) {
             assert!(Instant::now() < end, "it was never ready");
             self.draw(at);
             std::thread::sleep(Duration::from_millis(5));
@@ -307,8 +307,8 @@ impl Live {
         self.stage.go(scene, &self.look, at);
     }
 
-    fn is_ready(&mut self, scene: &Scene) -> bool {
-        let lacks = self.stage.lacks(scene, &self.look).into_iter();
+    fn is_ready(&mut self, scene: &Scene, at: f64) -> bool {
+        let lacks = self.stage.lacks(scene, &self.look, at).into_iter();
         let lacks = lacks.map(|element| (element, &*self.look));
         self.wall.get_ready(lacks, &self.said)
     }
@@ -692,4 +692,62 @@ fn what_swells_is_larger_while_it_comes() {
         (from + to).abs_diff(left + right) <= 4,
         "{from} {to}, {left} {right}"
     );
+}
+
+/// While it waits the wall is drawn many times without it.
+#[test]
+fn what_waits_to_come_is_ready_when_it_is_seen() {
+    let (_one, card) = card();
+    let media = media();
+    let mut wall = Live::new(&card, media.path());
+    let mut square = film("film", "red.mov", [0.0, 0.0, 400.0, 200.0]);
+    let mut word = text("text", "MIER", [1720.0, 0.0, 860.0, 360.0]);
+    for one in [&mut square, &mut word] {
+        (one.fade, one.swells) = (Some(3.0), true);
+    }
+    wall.go(scene(&[square, word]), 0.0);
+    for at in [0.5, 1.0] {
+        let waits = wall.draw(at);
+        assert!(waits.rgba.chunks_exact(4).all(|point| point == BLACK));
+    }
+    let half = wall.draw(2.25);
+    near(half.pixel(200, 100), [128, 0, 0, 255], 2);
+    assert!(count(&half, [1720, 0, 860, 360], BLACK) < 860 * 360 - 500);
+}
+
+#[test]
+fn a_scene_that_comes_back_later_waits_for_its_film() {
+    let (_one, card) = card();
+    let media = media();
+    let mut wall = Live::new(&card, media.path());
+    let red = scene(&[film("film", "red.mov", ALL)]);
+    wall.go(red.clone(), 0.0);
+    wall.draw(2.0);
+    wall.go(scene(&[]), 10.0);
+    for at in [10.5, 11.5, 12.0] {
+        wall.draw(at);
+    }
+    wall.go(red, 20.0);
+    near(wall.draw(20.5).pixel(100, 100), [128, 0, 0, 255], 2);
+}
+
+/// As when somebody brings a film and a font while the page is open.
+#[test]
+fn a_still_has_what_was_brought_since_the_last_one() {
+    let (_one, card) = card();
+    let (media, letters) = (media(), tempfile::tempdir().unwrap());
+    let mut stills = Stills::new(&card, media.path(), letters.path()).unwrap();
+    let both = scene(&[film("film", "late.mov", ALL), text("názov", "MIER", ALL)]);
+    let (still, troubles) = stills.take(&both, &look()).unwrap();
+    assert_eq!(troubles.len(), 2, "{troubles:?}");
+    near(still.pixel(10, 10), BLACK, 0);
+
+    let [red, late] = ["red.mov", "late.mov"].map(|name| media.path().join(name));
+    std::fs::copy(red, late).unwrap();
+    let font = "Anton-Regular.ttf";
+    std::fs::copy(fonts().join(font), letters.path().join(font)).unwrap();
+    let (still, troubles) = stills.take(&both, &look()).unwrap();
+    assert!(troubles.is_empty(), "{troubles:?}");
+    near(still.pixel(10, 10), RED, 0);
+    assert!(count(&still, [860, 0, 860, 360], WHITE) > 500);
 }

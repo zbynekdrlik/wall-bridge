@@ -182,7 +182,7 @@ fn draw(
             stage.hear(&words, now);
         }
         let ready = coming.take(now, |(next, _)| {
-            let lacks = stage.lacks(&next.scene, &next.look).into_iter();
+            let lacks = stage.lacks(&next.scene, &next.look, now).into_iter();
             let lacks = lacks.map(|element| (element, &*next.look));
             wall.get_ready(lacks, &words)
         });

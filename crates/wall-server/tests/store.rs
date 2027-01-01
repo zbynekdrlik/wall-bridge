@@ -129,7 +129,7 @@ fn two_people_who_write_the_same_field_are_told() {
     );
     assert!(refused.to_string().contains("PRVÝ"));
     // Another element is another matter.
-    choose(&store, "film", "b.mov", None).unwrap();
+    choose(&store, "film", "a.mov", None).unwrap();
     choose(&store, "nadpis", "DRUHÝ", Some("PRVÝ")).unwrap();
     assert_eq!(title(dir.path()).as_deref(), Some("DRUHÝ"));
     // What was seen can also be from the Sunday before.
@@ -152,6 +152,8 @@ fn only_what_a_scene_lets_people_prepare_can_be_chosen() {
         ("uvitanie", "logo"),
         ("iná", "nadpis"),
         ("../look", "nadpis"),
+        // A film that is not there.
+        ("uvitanie", "film"),
     ] {
         let refused = store.choose(on, scene, element, "x", None).unwrap_err();
         assert!(

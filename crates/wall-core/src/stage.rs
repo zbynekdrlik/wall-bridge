@@ -250,8 +250,8 @@ impl Stage {
         }
     }
 
-    /// What of this scene is not on the wall yet. Its films have to be open before the scene can come.
-    pub fn lacks<'a>(&self, scene: &'a Scene, look: &Look) -> Vec<&'a Element> {
+    /// What of this scene is not on the wall now. Its films have to be open before the scene can come.
+    pub fn lacks<'a>(&self, scene: &'a Scene, look: &Look, _at: f64) -> Vec<&'a Element> {
         let is_there = |element: &&Element| {
             let mut ones = self.ones.iter();
             ones.any(|one| {

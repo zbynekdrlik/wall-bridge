@@ -67,9 +67,14 @@ fn seen(stage: &Stage, at: f64) -> Vec<(String, f32, bool)> {
         Source::Words(_) => format!("{}:{}", shown.element.name, shown.text),
         _ => shown.element.name.clone(),
     };
-    (stage.at(at).iter())
+    (stage.at(at).iter().filter(is_seen))
         .map(|shown| (name(shown), shown.share, shown.adds))
         .collect()
+}
+
+/// Of what is there. The rest waits to come, or for the end of a verse.
+fn is_seen(shown: &&Shown) -> bool {
+    shown.share > 0.0
 }
 
 fn is(stage: &Stage, at: f64, wanted: &[(&str, f32, bool)]) {
@@ -343,7 +348,7 @@ fn a_scene_lacks_what_is_not_there_just_like_it() {
     moved.place.top = 1.0;
     let next = scene(1.0, &[file("film", "a"), file("other", "a"), moved]);
     let lacks: Vec<_> = stage
-        .lacks(&next, &Look::default())
+        .lacks(&next, &Look::default(), 0.5)
         .iter()
         .map(|one| &*one.name)
         .collect();
@@ -387,14 +392,14 @@ fn a_changed_look_waits_for_the_next_scene_and_then_fades_in() {
     stage.go(both.clone(), &look(0.0, 90.0, 50.0), 0.0);
     // A change of a style that is not here is none, and a colour has no letters.
     let same = look(0.0, 90.0, 60.0);
-    assert!(stage.lacks(&both, &same).is_empty());
+    assert!(stage.lacks(&both, &same, 5.0).is_empty());
     stage.go(both.clone(), &same, 5.0);
     is(&stage, 5.5, &[("under", 1.0, false), ("title", 1.0, false)]);
     for (at, new) in [
         (10.0, look(0.0, 80.0, 60.0)),
         (20.0, look(12.0, 80.0, 60.0)),
     ] {
-        let names: Vec<_> = (stage.lacks(&both, &new).iter())
+        let names: Vec<_> = (stage.lacks(&both, &new, at).iter())
             .map(|one| one.name.clone())
             .collect();
         assert_eq!(names, ["title"]);
@@ -501,7 +506,7 @@ fn swelling(mut element: Element, fade: f32) -> Element {
 fn sizes(stage: &Stage, at: f64) -> Vec<(String, f32, f32)> {
     let round = |number: f32| (number * 1000.0).round() / 1000.0;
     let shown = stage.at(at);
-    let shown = shown.iter().zip(seen(stage, at));
+    let shown = shown.iter().filter(is_seen).zip(seen(stage, at));
     shown
         .map(|(one, (name, share, _))| (name, round(share), round(one.size)))
         .collect()
@@ -563,4 +568,86 @@ fn who_gives_way_stays_as_large_as_it_is() {
     go(&mut stage, scene(1.0, &[title]), 0.0);
     hear(&mut stage, Words::Verse, "Ján", 10.0);
     assert_eq!(sizes(&stage, 10.5), [("title".into(), 0.5, 1.0)]);
+}
+
+/// A key that is pressed again in the middle of the change does not make the wall brighter.
+#[test]
+fn a_scene_that_is_asked_for_again_while_it_comes_goes_on_coming() {
+    let plain = |file_name| scene(1.0, &[file("film", file_name)]);
+    let mut stage = Stage::default();
+    go(&mut stage, plain("a"), 0.0);
+    go(&mut stage, plain("b"), 10.0);
+    go(&mut stage, plain("b"), 10.25);
+    let half = [("film:a", 0.5, false), ("film:b", 0.5, true)];
+    is(&stage, 10.5, &half);
+    is(&stage, 11.0, &[("film:b", 1.0, false)]);
+    // A third one in the middle: both that are there make room for it evenly.
+    go(&mut stage, plain("c"), 20.0);
+    go(&mut stage, plain("d"), 20.5);
+    let three = [
+        ("film:b", 0.25, false),
+        ("film:c", 0.25, true),
+        ("film:d", 0.5, true),
+    ];
+    is(&stage, 21.0, &three);
+
+    let swells = |file_name| scene(1.0, &[swelling(file("text", file_name), 10.0)]);
+    let mut stage = Stage::default();
+    go(&mut stage, swells("a"), 0.0);
+    go(&mut stage, swells("b"), 20.0);
+    go(&mut stage, swells("b"), 22.0);
+    assert_eq!(sizes(&stage, 23.0), [("text:a".into(), 0.25, 1.113)]);
+    assert_eq!(sizes(&stage, 24.5), []);
+    assert_eq!(sizes(&stage, 27.5), [("text:b".into(), 0.5, 1.05)]);
+}
+
+/// Half a text through half of another one cannot be read, so it is enough that one of them swells.
+#[test]
+fn one_that_swells_and_one_that_does_not_are_never_mixed() {
+    let plain = || scene(1.0, &[file("text", "plain")]);
+    let swells = || scene(1.0, &[swelling(file("text", "swells"), 1.0)]);
+    let mut stage = Stage::default();
+    go(&mut stage, plain(), 0.0);
+    go(&mut stage, swells(), 10.0);
+    assert_eq!(sizes(&stage, 10.2), [("text:plain".into(), 0.5, 1.0)]);
+    assert_eq!(sizes(&stage, 10.45), []);
+    assert_eq!(sizes(&stage, 10.75), [("text:swells".into(), 0.5, 1.05)]);
+    go(&mut stage, plain(), 20.0);
+    assert_eq!(sizes(&stage, 20.2), [("text:swells".into(), 0.5, 1.05)]);
+    assert_eq!(sizes(&stage, 20.45), []);
+    assert_eq!(sizes(&stage, 20.75), [("text:plain".into(), 0.5, 1.0)]);
+}
+
+/// Who draws has to keep its film and its letters, or they are not there when it comes.
+#[test]
+fn what_waits_is_there_with_no_share() {
+    let shares = |stage: &Stage, at| -> Vec<_> {
+        let shown = stage.at(at);
+        let shares = shown
+            .iter()
+            .map(|one| (one.element.name.clone(), one.share));
+        shares.collect()
+    };
+    let mut title = swelling(colour("title"), 1.0);
+    title.gives_way = true;
+    let mut stage = Stage::default();
+    go(&mut stage, scene(1.0, &[title]), 0.0);
+    assert_eq!(shares(&stage, 0.25), [("title".into(), 0.0)]);
+    assert_eq!(shares(&stage, 2.0), [("title".into(), 1.0)]);
+    hear(&mut stage, Words::Verse, "Ján", 10.0);
+    assert_eq!(shares(&stage, 15.0), [("title".into(), 0.0)]);
+    // What goes waits for nothing.
+    go(&mut stage, scene(1.0, &[]), 20.0);
+    assert_eq!(shares(&stage, 25.0), []);
+}
+
+/// Nobody has kept its film.
+#[test]
+fn a_scene_lacks_what_has_gone() {
+    let first = scene(1.0, &[file("film", "a")]);
+    let mut stage = Stage::default();
+    go(&mut stage, first.clone(), 0.0);
+    go(&mut stage, scene(1.0, &[]), 10.0);
+    let lacks = |at| stage.lacks(&first, &Look::default(), at).len();
+    assert_eq!((lacks(10.5), lacks(11.0)), (0, 1));
 }
