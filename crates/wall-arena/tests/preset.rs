@@ -196,6 +196,38 @@ fn without_a_view_they_hang_as_in_the_composition() {
     }
 }
 
+/// A picture of the stage need not be smaller both ways.
+#[test]
+fn a_view_shows_each_panel_narrower_or_lower() {
+    let (wide, high) = ([0.0, 0.0, 800.0, 100.0], [0.0, 100.0, 100.0, 800.0]);
+    let all = [
+        slice(("pás", wide, [0.0, 0.0, 800.0, 100.0])),
+        slice(("stĺp", high, [0.0, 200.0, 100.0, 800.0])),
+    ];
+    let view = [
+        slice(("pás", wide, [0.0, 0.0, 500.0, 100.0])),
+        slice(("stĺp", high, [600.0, 0.0, 100.0, 500.0])),
+    ];
+    let read = stage(&preset(&[
+        screen("LED", NDI, &all),
+        screen("pohľad", NDI, &view),
+    ]));
+    let layout = read.unwrap().layout;
+    assert_eq!(
+        layout.outputs,
+        [
+            output("LED", [1280, 720], false),
+            output("pohľad", [1280, 720], true),
+        ]
+    );
+    for (name, place) in [
+        ("pás", [0.0, 0.0, 500.0, 100.0]),
+        ("stĺp", [600.0, 0.0, 100.0, 500.0]),
+    ] {
+        assert_eq!(named(&layout, name).place, Place::from(place));
+    }
+}
+
 /// Panels that show the same hang beside each other as the view has them, and the last place is for what
 /// it has no more of.
 #[test]
@@ -277,6 +309,29 @@ fn a_mask_is_the_shape_of_a_panel() {
 }
 
 #[test]
+fn an_outline_is_in_parts_of_the_box_of_its_mask() {
+    let shape = |[left, top, width, height]: [f32; 4]| {
+        let outline = [[100, 50], [300, 50], [200, 150]]
+            .map(|[x, y]| format!(r#"<v x="{x}" y="{y}" />"#))
+            .concat();
+        let rect = corners([left, top, width, height]);
+        let mask = format!(
+            "<SliceMask><ShapeObject><Rect>{rect}</Rect><Shape><Contour><points>{outline}</points>\
+             </Contour></Shape></ShapeObject></SliceMask>"
+        );
+        let whole = [0.0, 0.0, 400.0, 400.0];
+        let one = slice_with(("LED", whole, whole), "", &mask);
+        let read = stage(&preset(&[screen("A", NDI, &[one])])).unwrap();
+        read.layout.panels[0].shape.clone()
+    };
+    let triangle = [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]];
+    assert_eq!(shape([100.0, 50.0, 200.0, 100.0]), [triangle]);
+    // Of a box without a side nothing has parts.
+    assert!(shape([100.0, 50.0, 0.0, 100.0]).is_empty());
+    assert!(shape([100.0, 50.0, 200.0, 0.0]).is_empty());
+}
+
+#[test]
 fn what_cannot_be_taken_over_is_told() {
     let whole = [0.0, 0.0, 200.0, 100.0];
     let good = slice(("LED", whole, whole));
@@ -336,6 +391,39 @@ fn what_cannot_be_taken_over_is_told() {
     );
     let told = stage(&dark).unwrap().notes;
     assert!(told.len() == 1 && told[0].contains("Opacity"), "{told:?}");
+}
+
+/// Arena keeps what was set back to nothing with a little beside it.
+#[test]
+fn a_setting_is_told_only_when_it_changes_something() {
+    let read = |value: &str| {
+        let set = |name: &str| format!(r#"<ParamRange name="{name}" value="{value}" />"#);
+        let all = ["Brightness", "Contrast", "Red", "Green", "Blue"]
+            .map(set)
+            .concat();
+        let whole = [0.0, 0.0, 200.0, 100.0];
+        let file = preset(&[screen(
+            "A",
+            NDI,
+            &[slice_with(("LED", whole, whole), &all, "")],
+        )]);
+        let usual = r#"<ParamRange name="Opacity" value="1" />"#;
+        let read = stage(&file.replacen(usual, &format!("{usual}{all}"), 1)).unwrap();
+        assert_eq!(named(&read.layout, "LED").brightness, 1.0);
+        read.notes
+    };
+    assert_eq!(read("0.001"), [""; 0]);
+    let notes = read("0.2");
+    assert_eq!(notes.len(), 10, "{notes:?}");
+    for (whose, what) in [
+        ("výstup „A“", "väčší jas"),
+        ("výstup „A“", "Green"),
+        ("„LED“", "väčší jas"),
+        ("„LED“", "Green"),
+    ] {
+        let is_it = |note: &&String| note.starts_with(whose) && note.contains(what);
+        assert_eq!(notes.iter().filter(is_it).count(), 1, "{whose} {what}");
+    }
 }
 
 #[test]

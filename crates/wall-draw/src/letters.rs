@@ -537,6 +537,45 @@ mod tests {
         Room::of(layout, &laid, 12.0).unwrap()
     }
 
+    #[test]
+    fn a_text_is_as_fine_as_its_finest_panel_if_the_card_can_have_so_large_a_picture() {
+        let mut layout = Layout::default();
+        for (times, grain) in [(1.0, 1.0), (3.0, 3.0), (4.0, 8192.0 / 2580.0)] {
+            layout.panels[1].to[0].at = Place::from([0.0, 0.0, 860.0 * times, 360.0]);
+            assert_eq!(room(&layout, [0.0; 4]).grain, grain, "{times}");
+        }
+    }
+
+    #[test]
+    fn the_frame_of_a_text_is_in_painted_points_from_the_corner_of_its_panels() {
+        let mut job = job("A", [140.0, 80.0, 400.0, 300.0]);
+        job.style.outline = Some(Outline {
+            width: 3.0,
+            colour: Colour([0; 3]),
+        });
+        job.room = Room {
+            bounds: Place::from([100.0, 50.0, 1000.0, 200.0]),
+            gaps: vec![[300.0, 340.0]],
+            seam: 10.0,
+            grain: 2.0,
+            ..job.room
+        };
+        let wanted = Frame {
+            left: 80.0,
+            top: 60.0,
+            right: 880.0,
+            // The panels end before the place does.
+            bottom: 400.0,
+            gaps: vec![[380.0, 500.0]],
+            size: 180.0,
+            line: 1.2,
+            outline: 6.0,
+            across: Across::Middle,
+            down: Down::Middle,
+        };
+        assert_eq!(frame(&job), Some(wanted));
+    }
+
     /// The columns and rows of the wall on which something is seen.
     fn seen(painted: &Painted) -> Vec<[f32; 2]> {
         let width = painted.size[0] as usize;

@@ -153,6 +153,15 @@ fn count(still: &Still, [left, top, width, height]: [u32; 4], colour: [u8; 4]) -
         .count()
 }
 
+/// Each point of a part of the wall that is not black, and its colour.
+fn lit(still: &Still, [left, top, width, height]: [u32; 4]) -> Vec<([u32; 2], [u8; 4])> {
+    let points = (top..top + height).flat_map(|y| (left..left + width).map(move |x| [x, y]));
+    points
+        .map(|[x, y]| ([x, y], still.pixel(x, y)))
+        .filter(|(_, colour)| *colour != BLACK)
+        .collect()
+}
+
 #[test]
 fn elements_lie_over_each_other_where_they_say() {
     let mut half = element(
@@ -171,7 +180,14 @@ fn elements_lie_over_each_other_where_they_say() {
     near(still.pixel(125, 125), [0, 128, 128, 255], 1);
     near(still.pixel(210, 50), BLACK, 0);
     assert!(count(&still, [900, 0, 400, 360], WHITE) > 1000);
-    assert_eq!(count(&still, [200, 0, 700, 360], BLACK), 700 * 360);
+    // Between them nothing is seen. The card draws the column beside the film too, with as much as the film
+    // covers of it. That is nothing, but a card that is off by a hair when it works that out could make a
+    // single step of it. On the software card of Windows one point was not black, and we think it is this.
+    let beside = lit(&still, [200, 0, 700, 360]);
+    let is_step = |([x, _], colour): &([u32; 2], [u8; 4])| {
+        *x == 200 && colour.iter().zip(BLACK).all(|(a, b)| a.abs_diff(b) <= 1)
+    };
+    assert!(beside.iter().all(is_step), "{beside:?}");
 }
 
 #[test]
@@ -1094,4 +1110,18 @@ fn a_panel_that_hangs_turned_shows_the_same_as_one_that_does_not() {
         let others = others(part(begins[4]), part([left + 30, top + 20]));
         assert!(others < 20, "{others} points of the part are others");
     }
+}
+
+/// Its output shows a part of it, and no picture of the card has as many points as all of it.
+#[test]
+fn a_panel_with_a_shape_can_be_much_larger_than_its_output() {
+    let mut layout = apart();
+    let panel = &mut layout.panels[0];
+    panel.to[0].at = Place::from([-7900.0, 0.0, 16000.0, 100.0]);
+    // Without its right half, which begins at the 100th point of the output.
+    panel.shape = vec![vec![[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]]];
+    layout.panels.truncate(1);
+    let still = still_on(layout, &[colour("farba", WHITE, [0.0, 0.0, 1000.0, 400.0])]);
+    near(still.pixel(90, 50), WHITE, 0);
+    near(still.pixel(110, 50), BLACK, 0);
 }

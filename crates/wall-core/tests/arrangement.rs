@@ -131,8 +131,8 @@ fn what_is_written_is_read_again() {
         let why = toml::from_str::<Scene>(&text).unwrap_err().to_string();
         assert!(why.contains(what), "{more}: {why}");
     }
-    let turned = format!("size = [1, 1]\n[[arrangement]]\nname = \"o\"\npart = [{{ turn = 5 }}]");
-    let why = toml::from_str::<Layout>(&turned).unwrap_err().to_string();
+    let turned = "size = [1, 1]\n[[arrangement]]\nname = \"o\"\npart = [{ turn = 5 }]";
+    let why = toml::from_str::<Layout>(turned).unwrap_err().to_string();
     assert!(why.contains("turn"), "{why}");
 }
 
