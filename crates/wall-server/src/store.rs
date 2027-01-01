@@ -19,6 +19,7 @@ const LOOK: &str = "look.toml";
 const NOW: &str = "now.toml";
 const FOLDERS: [&str; 5] = ["scenes", "days", "media", "fonts", "old"];
 const MEDIA: [&str; 4] = ["mov", "png", "jpg", "jpeg"];
+const FONTS: [&str; 2] = ["ttf", "otf"];
 
 /// All that lies in the folder.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -29,6 +30,8 @@ pub struct Book {
     pub days: Days,
     /// The films and stills that can be shown.
     pub media: Vec<String>,
+    /// The files of letters.
+    pub fonts: Vec<String>,
     /// What is wrong with the files now.
     pub troubles: Vec<Trouble>,
 }
@@ -257,11 +260,8 @@ impl Store {
             let prepared = self.part::<Prepared>(&file, last.days.0.get(&day), &mut trouble);
             book.days.0.extend(prepared.map(|prepared| (day, prepared)));
         }
-        match names(&self.dir.join("media")) {
-            Ok(names) => book.media = names.into_iter().filter(|name| is_medium(name)).collect(),
-            Err(why) => trouble("media", why.to_string()),
-        }
-        book.media.sort();
+        book.media = self.with_end("media", &MEDIA, &mut trouble);
+        book.fonts = self.with_end("fonts", &FONTS, &mut trouble);
         book.troubles = troubles;
         if book == *last {
             return;
@@ -276,14 +276,29 @@ impl Store {
         self.book.send_replace(Arc::new(book));
     }
 
-    /// The files of a folder, each with its name without the end.
-    fn files(&self, folder: &str, trouble: &mut impl FnMut(&str, String)) -> Vec<(String, String)> {
+    /// The files of a folder that end with one of these, in order.
+    fn with_end(
+        &self,
+        folder: &str,
+        ends: &[&str],
+        trouble: &mut impl FnMut(&str, String),
+    ) -> Vec<String> {
         let found = names(&self.dir.join(folder));
         let mut names = found.unwrap_or_else(|why| {
             trouble(folder, why.to_string());
             Vec::new()
         });
+        names.retain(|name| {
+            let end = Path::new(name).extension().unwrap_or_default();
+            !name.starts_with('.') && ends.iter().any(|one| end.eq_ignore_ascii_case(one))
+        });
         names.sort();
+        names
+    }
+
+    /// The files of a folder, each with its name without the end.
+    fn files(&self, folder: &str, trouble: &mut impl FnMut(&str, String)) -> Vec<(String, String)> {
+        let names = self.with_end(folder, &["toml"], trouble);
         let keys = names.iter().filter_map(|name| name.strip_suffix(".toml"));
         keys.map(|key| (format!("{folder}/{key}.toml"), key.into()))
             .collect()
@@ -323,9 +338,4 @@ fn names(folder: &Path) -> io::Result<Vec<String>> {
     fs::read_dir(folder)?
         .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
         .collect()
-}
-
-fn is_medium(name: &str) -> bool {
-    let end = Path::new(name).extension().unwrap_or_default();
-    !name.starts_with('.') && MEDIA.iter().any(|one| end.eq_ignore_ascii_case(one))
 }

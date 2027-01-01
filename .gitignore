@@ -9,3 +9,4 @@ e2e/playwright-report/
 mutants.out/
 mutants.out.old/
 crates/wb-ui/dist/
+crates/wall-ui/dist/

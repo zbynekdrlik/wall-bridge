@@ -3,20 +3,23 @@
 
 use crate::draw::SIZE;
 use crate::owner;
-use crate::stills;
+use crate::stills::Asked;
 use crate::store::Store;
 use aide::axum::ApiRouter;
 use aide::axum::routing::{get_with, post_with};
 use aide::openapi::Info;
-use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, State as Shared};
+use axum::extract::{ConnectInfo, Request, State as Shared};
+use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
 use gpu_card::Still;
 use jpeg_encoder::{ColorType, Encoder};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -24,7 +27,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 use tracing::info;
 use wall_api::{Code, Command, Wall};
-use wall_core::Day;
+use wall_core::{CANVAS, Day, Element, Fit, Look, Paint, Scene, Source};
 use wstack_state::{Body, Door, Failed, Link, Outcome, Place, Refused, Who};
 
 /// A picture on the page is this large: half of the wall.
@@ -39,7 +42,7 @@ const PATIENCE: Duration = Duration::from_secs(60);
 #[derive(Clone)]
 pub struct Pictures {
     wall: mpsc::Sender<oneshot::Sender<Still>>,
-    stills: mpsc::Sender<stills::Asked>,
+    stills: mpsc::Sender<Asked>,
     /// The last one of the wall.
     last: Arc<tokio::sync::Mutex<Option<(Instant, Bytes)>>>,
 }
@@ -47,7 +50,7 @@ pub struct Pictures {
 impl Pictures {
     pub fn new(
         wall: mpsc::Sender<oneshot::Sender<Still>>,
-        stills: mpsc::Sender<stills::Asked>,
+        stills: mpsc::Sender<Asked>,
     ) -> Pictures {
         Pictures {
             wall,
@@ -106,6 +109,11 @@ struct Which {
     scene: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct Name {
+    file: String,
+}
+
 type Answer = Result<Response, Failed<Code>>;
 
 fn unavailable(what: &str) -> Failed<Code> {
@@ -126,14 +134,58 @@ async fn wall(Shared(own): Shared<Own>) -> Answer {
     Ok(picture(packed, "no-store"))
 }
 
-async fn still(Shared(own): Shared<Own>, Place(which): Place<Which>) -> Answer {
+/// How a scene will be.
+async fn scene(Shared(own): Shared<Own>, Place(which): Place<Which>) -> Answer {
     let started = owner::prepared(&own.store.now(), &which.scene, which.day);
     let started = started.ok_or_else(|| {
         let what = format!("there is no scene {:?}", which.scene);
         Failed::new(Code::NotFound, what)
     })?;
+    let what = format!("{} {}", which.day, which.scene);
+    still(&own, what, started.scene, started.look).await
+}
+
+/// A film or a still alone on the wall, for who chooses one.
+async fn medium(Shared(own): Shared<Own>, Place(Name { file }): Place<Name>) -> Answer {
+    if !own.store.now().media.contains(&file) {
+        let what = format!("there is no film {file:?}");
+        return Err(Failed::new(Code::NotFound, what));
+    }
+    let alone = Element {
+        name: file.clone(),
+        source: Source::File(file.clone()),
+        place: wall_core::Place {
+            left: 0.0,
+            top: 0.0,
+            width: CANVAS[0],
+            height: CANVAS[1],
+            turn: 0.0,
+        },
+        fit: Fit::Cover,
+        style: None,
+        paint: Paint::default(),
+        prepared: false,
+        gives_way: false,
+        fade: None,
+    };
+    let alone = Scene {
+        name: String::new(),
+        fade: 0.0,
+        order: 0,
+        elements: vec![alone],
+    };
+    still(&own, file, alone, Arc::default()).await
+}
+
+async fn still(own: &Own, what: String, scene: Scene, look: Arc<Look>) -> Answer {
     let (who, still) = oneshot::channel();
-    let asked = own.pictures.stills.send((started, who)).await;
+    let asked = Asked {
+        what,
+        scene,
+        look,
+        who,
+    };
+    let asked = own.pictures.stills.send(asked).await;
     asked.map_err(|_| unavailable("nobody draws stills"))?;
     let still = timeout(PATIENCE, still).await.ok().and_then(Result::ok);
     let still = still.ok_or_else(|| unavailable("no still could be drawn"))?;
@@ -141,6 +193,37 @@ async fn still(Shared(own): Shared<Own>, Place(which): Place<Which>) -> Answer {
     let packed = packed.ok_or_else(|| unavailable("the still could not be packed"))?;
     // The page puts a mark of what is in the scene into the address.
     Ok(picture(packed, "private, max-age=86400, immutable"))
+}
+
+/// How the program is, for the icon beside the clock and for who watches over it.
+async fn status(Shared(link): Shared<Link<Wall>>) -> Json<Value> {
+    let problems: Vec<String> = match link.watch().await {
+        Ok(watch) => {
+            let troubles = watch.state.troubles.into_iter();
+            troubles
+                .map(|trouble| format!("{}: {}", trouble.place, trouble.what))
+                .collect()
+        }
+        Err(why) => vec![why.error.message],
+    };
+    Json(json!({
+        "app": "wall-bridge",
+        "version": env!("CARGO_PKG_VERSION"),
+        "health": if problems.is_empty() { "ok" } else { "warn" },
+        "problems": problems,
+    }))
+}
+
+/// The page, which Trunk built and the program carries.
+#[derive(rust_embed::Embed)]
+#[folder = "../wall-ui/dist"]
+#[exclude = ".*"]
+struct Page;
+
+async fn page(request: Request) -> Response {
+    let file = |name: &str| Page::get(name).map(|file| file.data);
+    let answer = wstack_page::answer(file, &request);
+    answer.unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
 /// Only for the installer, which runs on the same computer.
@@ -167,7 +250,7 @@ pub fn router(
     pictures: Pictures,
     end: oneshot::Sender<()>,
 ) -> Router {
-    let door = Door::new(link).domains(&["newlevel.media"]);
+    let door = Door::new(link.clone()).domains(&["newlevel.media"]);
     let own = Own {
         door: door.clone(),
         store,
@@ -185,8 +268,14 @@ pub fn router(
         )
         .api_route(
             "/still/{day}/{scene}",
-            get_with(still, |op| {
+            get_with(scene, |op| {
                 op.summary("How a scene will be, as it is prepared for this day")
+            }),
+        )
+        .api_route(
+            "/media/{file}",
+            get_with(medium, |op| {
+                op.summary("A film alone, as the wall shows it")
             }),
         )
         .route("/stop", axum::routing::post(stop))
@@ -197,5 +286,9 @@ pub fn router(
         description: Some("The scenes of the LED wall.".into()),
         ..Info::default()
     };
-    door.router(about, own, Router::new())
+    let beside = Router::new()
+        .route("/api/status", get(status))
+        .with_state(link)
+        .fallback(page);
+    door.router(about, own, beside)
 }

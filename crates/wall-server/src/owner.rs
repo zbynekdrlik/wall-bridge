@@ -177,6 +177,7 @@ impl Owner {
         self.state.days = book.days.clone();
         self.state.look = book.look.clone();
         self.state.media.clone_from(&book.media);
+        self.state.fonts.clone_from(&book.fonts);
         let files = book.troubles.iter().map(|trouble| Trouble {
             place: trouble.file.clone(),
             what: trouble.what.clone(),

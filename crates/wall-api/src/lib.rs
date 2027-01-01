@@ -39,6 +39,8 @@ pub struct State {
     pub look: Look,
     /// The films and stills that can be chosen.
     pub media: Vec<String>,
+    /// The files of letters that a style can have.
+    pub fonts: Vec<String>,
     /// What is not as it should be. Empty when all is well.
     pub troubles: Vec<Trouble>,
     pub output: Output,

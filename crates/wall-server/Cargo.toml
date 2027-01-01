@@ -13,6 +13,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 gpu-card = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "4a9c788" }
 jpeg-encoder = "0.7"
 libloading = "0.8"
+# The page (crates/wall-ui, built by Trunk) is in the program.
+rust-embed = { version = "8", features = ["include-exclude"] }
 schemars = "0.9"
 serde = "1"
 serde_json = "1"
@@ -26,6 +28,7 @@ wall-api = { path = "../wall-api", features = ["schema"] }
 wall-core = { path = "../wall-core" }
 wall-draw = { path = "../wall-draw" }
 wgpu = { version = "31", default-features = false, features = ["std"] }
+wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.28.0" }
 wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.28.0", features = ["serve"] }
 
 [target.'cfg(windows)'.dependencies]

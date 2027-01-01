@@ -374,3 +374,25 @@ fn a_scene_is_started_for_the_next_day_that_was_prepared() {
     // Nothing is prepared after that.
     assert_eq!(days.next(day("2099-01-01")), day("2099-01-01"));
 }
+
+#[test]
+fn the_next_sunday_is_found() {
+    for (at, of_week, sunday) in [
+        ("2027-01-01", 5, "2027-01-03"),
+        ("2027-01-03", 0, "2027-01-03"),
+        ("2027-01-04", 1, "2027-01-10"),
+        ("2024-02-26", 1, "2024-03-03"),
+        ("2024-02-29", 4, "2024-03-03"),
+        ("2000-02-29", 2, "2000-03-05"),
+        ("2100-02-28", 0, "2100-02-28"),
+        ("2100-03-01", 1, "2100-03-07"),
+        ("2026-12-31", 4, "2027-01-03"),
+        ("2027-04-30", 5, "2027-05-02"),
+    ] {
+        let day = day(at);
+        assert_eq!(day.of_week(), of_week, "{at}");
+        assert_eq!(day.sunday().to_string(), sunday, "{at}");
+    }
+    let day = day("2027-12-05");
+    assert_eq!((day.year(), day.month(), day.day()), (2027, 12, 5));
+}

@@ -33,6 +33,61 @@ impl FromStr for Day {
     }
 }
 
+impl Day {
+    pub fn year(self) -> u16 {
+        self.year
+    }
+
+    pub fn month(self) -> u8 {
+        self.month
+    }
+
+    /// Of its month.
+    pub fn day(self) -> u8 {
+        self.day
+    }
+
+    /// 0 is Sunday.
+    pub fn of_week(self) -> u8 {
+        // By Sakamoto: January and February belong to the year before.
+        const SHIFT: [u32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+        let year = u32::from(self.year) + 400 - u32::from(self.month < 3);
+        let shift = SHIFT[usize::from(self.month) - 1];
+        ((year + year / 4 - year / 100 + year / 400 + shift + u32::from(self.day)) % 7) as u8
+    }
+
+    /// This day when it is a Sunday, or else the next one.
+    pub fn sunday(self) -> Day {
+        let mut day = self;
+        while day.of_week() != 0 {
+            day = day.after();
+        }
+        day
+    }
+
+    fn after(self) -> Day {
+        let (Day { year, month, day }, last) = (self, days_of(self.year, self.month));
+        let (year, month, day) = match (month, Some(day) == last) {
+            (_, false) => (year, month, day + 1),
+            (12, true) => (year + 1, 1, 1),
+            (_, true) => (year, month + 1, 1),
+        };
+        Day { year, month, day }
+    }
+}
+
+/// How many days a month has. None when there is no such month.
+fn days_of(year: u16, month: u8) -> Option<u8> {
+    let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    match month {
+        2 if is_leap => Some(29),
+        2 => Some(28),
+        4 | 6 | 9 | 11 => Some(30),
+        1..=12 => Some(31),
+        _ => None,
+    }
+}
+
 impl TryFrom<String> for Day {
     type Error = NoDay;
 
@@ -54,21 +109,9 @@ fn read(text: &str) -> Option<Day> {
         let is_number = part.len() == digits && part.bytes().all(|b| b.is_ascii_digit());
         is_number.then(|| part.parse::<u16>().ok()).flatten()
     };
-    let (year, month, day) = (part(4)?, part(2)?, part(2)?);
-    let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days = match month {
-        2 if is_leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        1..=12 => 31,
-        _ => return None,
-    };
-    let is_day = (1..=days).contains(&day) && parts.next().is_none();
-    is_day.then_some(Day {
-        year,
-        month: month as u8,
-        day: day as u8,
-    })
+    let (year, month, day) = (part(4)?, part(2)? as u8, part(2)? as u8);
+    let is_day = (1..=days_of(year, month)?).contains(&day) && parts.next().is_none();
+    is_day.then_some(Day { year, month, day })
 }
 
 impl fmt::Display for Day {

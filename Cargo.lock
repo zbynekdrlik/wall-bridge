@@ -1226,6 +1226,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gloo-timers"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbb143cf96099802033e0d4f4963b19fd2e0b728bcf076cd9cf7f6634f092994"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "gloo-utils"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4015,6 +4027,7 @@ dependencies = [
  "gpu-card",
  "jpeg-encoder",
  "libloading 0.8.9",
+ "rust-embed",
  "schemars",
  "serde",
  "serde_json",
@@ -4032,8 +4045,25 @@ dependencies = [
  "wall-draw",
  "wgpu",
  "windows",
+ "wstack-page 0.28.0",
  "wstack-state",
  "zune-jpeg",
+]
+
+[[package]]
+name = "wall-ui"
+version = "1.0.7"
+dependencies = [
+ "console_error_panic_hook",
+ "js-sys",
+ "leptos",
+ "serde_json",
+ "wall-api",
+ "wall-core",
+ "wasm-bindgen",
+ "web-sys",
+ "wstack-look",
+ "wstack-state",
 ]
 
 [[package]]
@@ -4221,7 +4251,7 @@ dependencies = [
  "wb-scanout",
  "wb-topology",
  "windows",
- "wstack-page",
+ "wstack-page 0.23.0",
 ]
 
 [[package]]
@@ -4600,9 +4630,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
+name = "wstack-look"
+version = "0.28.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.0#65c8f64749ac02bca8707898e3e923130d68f4c0"
+dependencies = [
+ "js-sys",
+ "leptos",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "wstack-page"
 version = "0.23.0"
 source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+dependencies = [
+ "axum",
+]
+
+[[package]]
+name = "wstack-page"
+version = "0.28.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.0#65c8f64749ac02bca8707898e3e923130d68f4c0"
 dependencies = [
  "axum",
 ]
@@ -4614,11 +4663,19 @@ source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.0#65c8f64749ac02bc
 dependencies = [
  "aide",
  "axum",
+ "futures-channel",
+ "futures-util",
+ "gloo-net",
+ "gloo-timers",
+ "js-sys",
+ "leptos",
  "schemars",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

@@ -1,7 +1,8 @@
 //! The whole program over the network, on the software card, with films of its own.
 
-use film_source::Kind;
-use film_source::write::{Loop, alike, plain};
+mod folder;
+
+use folder::{SCENE, folder};
 use serde_json::{Value, json};
 use std::fs;
 use std::net::SocketAddr;
@@ -9,7 +10,6 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
-use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use wall_server::{Settings, run};
@@ -21,65 +21,6 @@ const RED: [u8; 3] = [255, 0, 0];
 const GREEN: [u8; 3] = [0, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 const BLACK: [u8; 3] = [0; 3];
-
-const SCENE: &str = r##"
-name = "Kázeň"
-order = 20
-fade = 0.1
-
-[[element]]
-name = "film"
-file = "red.mov"
-place = [0, 0, 2580, 360]
-prepared = true
-
-[[element]]
-name = "nazov"
-text = ""
-style = "nadpis"
-place = [860, 0, 860, 360]
-prepared = true
-"##;
-
-const OTHER: &str = r##"
-name = "Modrá"
-order = 10
-fade = 0.1
-
-[[element]]
-name = "film"
-colour = "#0000ff"
-place = [0, 0, 2580, 360]
-"##;
-
-const LOOK: &str = r##"
-[style.nadpis]
-font = "Anton-Regular.ttf"
-size = 200
-"##;
-
-fn folder() -> TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    for folder in ["scenes", "media", "fonts"] {
-        fs::create_dir(dir.path().join(folder)).unwrap();
-    }
-    for (name, colour) in [("red.mov", 0b11111 << 11), ("green.mov", 0b111111 << 5)] {
-        let size = [64, 32];
-        let film = Loop {
-            size,
-            rate: 30,
-            pictures: vec![plain(Kind::Bc1, &alike(size, colour)); 2],
-        };
-        film.save(&dir.path().join("media").join(name)).unwrap();
-    }
-    let font =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../wall-draw/tests/fonts/Anton-Regular.ttf");
-    fs::copy(font, dir.path().join("fonts/Anton-Regular.ttf")).unwrap();
-    fs::write(dir.path().join("scenes/kazen.toml"), SCENE).unwrap();
-    fs::write(dir.path().join("scenes/modra.toml"), OTHER).unwrap();
-    fs::write(dir.path().join("look.toml"), LOOK).unwrap();
-    dir
-}
 
 /// One program at a time: software cards fall over when several are at work.
 struct Server {
@@ -126,6 +67,13 @@ impl Server {
 
     fn url(&self, path: &str) -> String {
         format!("http://{}/api/v1{path}", self.address)
+    }
+
+    /// What the icon beside the clock asks for.
+    fn status(&self) -> Value {
+        let url = format!("http://{}/api/status", self.address);
+        let mut answer = ureq::get(url).call().unwrap();
+        answer.body_mut().read_json().unwrap()
     }
 
     fn state(&self) -> Value {
@@ -231,6 +179,13 @@ fn what_is_prepared_is_in_the_still_and_on_the_wall_only_when_it_is_asked_for() 
         (&Value::Null, &json!([]))
     );
     assert_eq!(state["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(state["fonts"], json!(["Anton-Regular.ttf"]));
+    let status = server.status();
+    assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        (&status["health"], &status["problems"]),
+        (&json!("ok"), &json!([]))
+    );
     assert!(server.picture("/wall.jpg").is(600, 90, BLACK));
 
     // The nearest day that was prepared is the one that counts.
@@ -250,6 +205,7 @@ fn what_is_prepared_is_in_the_still_and_on_the_wall_only_when_it_is_asked_for() 
     server.choose("2027-01-03", "nazov", "", Some("POKOJ"));
     let still = server.picture("/still/2027-01-03/kazen");
     assert!(still.is(10, 10, GREEN) && still.letters() == 0);
+    assert!(server.picture("/media/green.mov").is(1280, 170, GREEN));
     // Another day has its own.
     assert!(server.picture("/still/2027-01-02/kazen").is(10, 10, RED));
     sleep(Duration::from_millis(500));
@@ -408,6 +364,14 @@ fn a_change_is_told_to_who_listens_and_nothing_else_is() {
     server.done("start", json!({"scene": "kazen"}));
     let state = server.until(|state| state["troubles"] != json!([]));
     assert_eq!(state["troubles"][0]["place"], "film");
+    let status = server.status();
+    assert_eq!(status["health"], "warn");
+    assert!(
+        status["problems"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("film: ")
+    );
     server.end();
 }
 

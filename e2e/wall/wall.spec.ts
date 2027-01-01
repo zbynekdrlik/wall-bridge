@@ -1,0 +1,229 @@
+import { test as base, expect, Page } from "@playwright/test";
+import { readFileSync } from "fs";
+
+// The workspace version, as the page must show it (v<semver>).
+const version = /\[workspace\.package\][^[]*?version\s*=\s*"([^"]+)"/s.exec(
+  readFileSync(`${__dirname}/../../Cargo.toml`, "utf8"),
+)![1];
+
+/** Whatever the browser complains of fails the test. What a test expects it takes away. */
+const test = base.extend<{ complaints: string[] }>({
+  complaints: [
+    async ({ page }, use) => {
+      const complaints: string[] = [];
+      page.on("console", (m) => {
+        if (m.type() === "error" || m.type() === "warning") complaints.push(`${m.type()}: ${m.text()}`);
+      });
+      page.on("pageerror", (e) => complaints.push(`pageerror: ${e.message}`));
+      await use(complaints);
+      expect(complaints).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+type Colour = [number, number, number];
+const RED: Colour = [255, 0, 0];
+const GREEN: Colour = [0, 255, 0];
+const BLUE: Colour = [0, 0, 255];
+
+/** The colour of a picture at its left edge. */
+async function colour(page: Page, address: string): Promise<Colour> {
+  return page.evaluate(async (address) => {
+    const picture = await createImageBitmap(await (await fetch(address)).blob());
+    const canvas = new OffscreenCanvas(picture.width, picture.height);
+    const context = canvas.getContext("2d")!;
+    context.drawImage(picture, 0, 0);
+    const at = context.getImageData(10, 10, 1, 1).data;
+    return [at[0], at[1], at[2]] as [number, number, number];
+  }, address);
+}
+
+async function expectColour(page: Page, address: () => Promise<string>, wanted: Colour) {
+  const isIt = async () => {
+    const found = await colour(page, await address());
+    return found.every((channel, n) => Math.abs(channel - wanted[n]) < 12);
+  };
+  await expect.poll(isIt, { timeout: 15_000 }).toBe(true);
+}
+
+const onTheWall = async () => "/api/v1/wall.jpg";
+const preview = (page: Page) => async () =>
+  (await page.getByAltText("Náhľad steny").getAttribute("src"))!;
+
+const state = (page: Page) =>
+  page.evaluate(async () => (await fetch("/api/v1/state")).json());
+
+const card = (page: Page, name: string) => page.locator(".scene", { hasText: name });
+
+/** Every test prepares for days of its own, far away from each other. */
+async function prepareFor(page: Page, day: string) {
+  await page.goto("/");
+  await page.getByLabel("Deň").fill(day);
+}
+
+test("the page shows its version and the next Sunday, and nothing is on the wall", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#version")).toHaveText(`v${version}`);
+  await expect(page.locator('link[rel="icon"]')).toHaveCount(1);
+  const day = await page.getByLabel("Deň").inputValue();
+  expect(new Date(`${day}T12:00:00`).getDay()).toBe(0);
+  const ahead = (new Date(`${day}T12:00:00`).getTime() - Date.now()) / 86_400_000;
+  expect(ahead).toBeGreaterThan(-1);
+  expect(ahead).toBeLessThan(7.5);
+  await expect(page.getByText(/^nedeľa \d+\. \d+\.$/)).toBeVisible();
+
+  await expect(card(page, "Modrá")).toContainText("bez prípravy");
+  await expect(card(page, "Oznamy")).toContainText("nepripravená");
+  // The first scene with something to prepare.
+  await expect(card(page, "Kázeň")).toHaveAttribute("aria-current", "true");
+
+  await page.getByRole("button", { name: "Naživo" }).click();
+  await expect(page.getByText("zatiaľ nič, scénu spustíš tu alebo na Stream Decku")).toBeVisible();
+  await expect(page.locator(".scene.live")).toHaveCount(0);
+});
+
+test("what is prepared changes the preview, and the wall only when somebody asks for it", async ({ page }) => {
+  await prepareFor(page, "2031-03-02");
+  await expectColour(page, preview(page), RED);
+  const before = await preview(page)();
+  await page.getByRole("region", { name: "film" }).getByRole("button", { name: "green" }).click();
+  await expectColour(page, preview(page), GREEN);
+  await page.getByLabel("nazov").fill("POKOJ\nA RADOSŤ");
+  await expect
+    .poll(async () => (await state(page)).days["2031-03-02"])
+    .toEqual({ kazen: { film: "green.mov", nazov: "POKOJ\nA RADOSŤ" } });
+  expect(await preview(page)()).not.toBe(before);
+  await expect(card(page, "Kázeň")).toContainText("pripravená");
+  await expect(card(page, "Kázeň")).not.toContainText("nepripravená");
+  expect((await state(page)).on).toBeNull();
+
+  // Somebody starts it for that day, as a button of the Stream Deck can.
+  const started = await page.request.post("/api/v1/command", {
+    data: { name: "start", args: { scene: "kazen", day: "2031-03-02" } },
+  });
+  expect(started.ok()).toBe(true);
+  await page.getByRole("button", { name: "Naživo" }).click();
+  await expect(card(page, "Kázeň")).toHaveClass(/live/);
+  await expect(card(page, "Kázeň")).toContainText("na stene");
+  await expect(page.locator(".caption")).toContainText("príprava: nedeľa 2. 3.");
+  await expectColour(page, onTheWall, GREEN);
+
+  // A change waits for a person.
+  await page.getByRole("button", { name: "Príprava" }).click();
+  await page.getByRole("region", { name: "film" }).getByRole("button", { name: "red" }).click();
+  await expectColour(page, preview(page), RED);
+  await page.getByRole("button", { name: "Naživo" }).click();
+  const show = page.getByRole("button", { name: "Ukázať zmeny na stene" });
+  await expect(show).toBeVisible();
+  await expectColour(page, onTheWall, GREEN);
+  await show.click();
+  await expect(show).toBeHidden();
+  await expectColour(page, onTheWall, RED);
+
+  // And a press on a scene is enough for it to be on the wall.
+  await card(page, "Modrá").click();
+  await expect(card(page, "Modrá")).toHaveClass(/live/);
+  await expect(card(page, "Kázeň")).not.toHaveClass(/live/);
+  await expectColour(page, onTheWall, BLUE);
+  // What the page shows is the wall itself, again and again.
+  const wall = page.getByAltText("Stena");
+  const address = await wall.getAttribute("src");
+  await expect(wall).not.toHaveAttribute("src", address!);
+});
+
+test("the content of an earlier day is shown and can be kept", async ({ page }) => {
+  await prepareFor(page, "2032-05-02");
+  await page.getByLabel("nazov").fill("AMEN");
+  await expect(card(page, "Kázeň")).toContainText("pripravená");
+  await page.getByLabel("Deň").fill("2032-05-09");
+  await expect(card(page, "Kázeň")).toContainText("z minula");
+  await expect(page.getByLabel("nazov")).toHaveValue("AMEN");
+  await page.getByRole("button", { name: "Nechať ako minule" }).click();
+  await expect(card(page, "Kázeň")).toContainText("pripravená");
+  await expect(page.getByRole("button", { name: "Nechať ako minule" })).toBeHidden();
+  const days = (await state(page)).days;
+  expect(days["2032-05-09"].kazen.nazov).toBe("AMEN");
+});
+
+/** What another page would ask for. */
+async function elsewhere(page: Page, day: string, value: string, was: string | null) {
+  const args = { day, scene: "kazen", element: "nazov", value, was };
+  const other = await page.request.post("/api/v1/command", { data: { name: "choose", args } });
+  expect(other.ok()).toBe(true);
+}
+
+test("nobody overwrites anybody else unseen", async ({ page }) => {
+  await prepareFor(page, "2033-01-02");
+  const field = page.getByLabel("nazov");
+  const saved = async () => (await state(page)).days["2033-01-02"]?.kazen?.nazov;
+  await field.fill("PRVÝ");
+  await expect.poll(saved).toBe("PRVÝ");
+  // Somebody else changes it while it is written here.
+  await field.fill("MÔJ");
+  await elsewhere(page, "2033-01-02", "CUDZÍ", "PRVÝ");
+  await expect(page.getByText("„nazov“ medzitým zmenil niekto iný")).toBeVisible();
+  await expect(field).toHaveValue("CUDZÍ");
+  await page.getByRole("button", { name: "Nechať moje" }).click();
+  await expect(field).toHaveValue("MÔJ");
+  await expect.poll(saved).toBe("MÔJ");
+  // What somebody else changes is seen without anything being done here.
+  await elsewhere(page, "2033-01-02", "INÝ", "MÔJ");
+  await expect(field).toHaveValue("INÝ");
+});
+
+test("what was written is not lost when the program is away", async ({ page, complaints }) => {
+  let isAway = false;
+  const sockets: { close: () => Promise<void> }[] = [];
+  await page.routeWebSocket("**/api/v1/ws", async (socket) => {
+    if (isAway) return socket.close();
+    socket.connectToServer();
+    sockets.push(socket);
+  });
+  await prepareFor(page, "2035-01-07");
+  isAway = true;
+  await Promise.all(sockets.map((socket) => socket.close()));
+  await expect(page.getByText("Program steny neodpovedá, čo je tu, môže byť staré.")).toBeVisible();
+  const field = page.getByLabel("nazov");
+  await field.fill("NEZABUDNI");
+  await expect(page.getByText("nazov · neuložené")).toBeVisible();
+  // Another scene and back.
+  await card(page, "Oznamy").click();
+  await expect(field).toHaveValue("");
+  await card(page, "Kázeň").click();
+  await expect(field).toHaveValue("NEZABUDNI");
+  isAway = false;
+  await expect.poll(async () => (await state(page)).days["2035-01-07"]?.kazen?.nazov, { timeout: 15_000 }).toBe("NEZABUDNI");
+  await expect(page.getByText("neuložené")).toBeHidden();
+  // The browser itself writes of connections that failed.
+  complaints.splice(0);
+});
+
+test("the look is changed for all scenes at once", async ({ page }) => {
+  await prepareFor(page, "2034-01-01");
+  await page.getByLabel("nazov").fill("SLOVO");
+  const style = page.getByRole("group", { name: "nadpis" });
+  const before = await preview(page)();
+  // As fast as somebody presses.
+  for (let n = 0; n < 4; n++) await style.getByRole("button", { name: "Veľkosť: menšie" }).click();
+  await expect(style.getByRole("textbox", { name: "Veľkosť" })).toHaveValue("180");
+  await style.getByLabel("Farba").fill("#ffcc00");
+  await style.getByLabel("Písmo").selectOption({ label: "Druhe" });
+  const now = async () => {
+    const { size, colour, font } = (await state(page)).look.style.nadpis;
+    return { size, colour, font };
+  };
+  await expect.poll(now).toEqual({ size: 180, colour: "#ffcc00", font: "Druhe.ttf" });
+  expect(await preview(page)()).not.toBe(before);
+});
+
+test("it fits a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto("/");
+  await expect(card(page, "Kázeň")).toBeVisible();
+  const wide = () => page.evaluate(() => document.documentElement.scrollWidth);
+  expect(await wide()).toBe(375);
+  await page.getByRole("button", { name: "Naživo" }).click();
+  await expect(page.getByText("Obrazov za sekundu")).toBeVisible();
+  expect(await wide()).toBe(375);
+});

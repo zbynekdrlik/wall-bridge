@@ -1,16 +1,23 @@
 //! Draws for the page how a scene will be. It has a card of its own, so nothing here can hold up the
 //! wall, and one thread, so the page gets one still after another.
 
-use crate::draw::Started;
 use gpu_card::Still;
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::thread;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
+use wall_core::{Look, Scene};
 use wall_draw::Stills;
 
-pub type Asked = (Started, oneshot::Sender<Still>);
+pub struct Asked {
+    /// For the log.
+    pub what: String,
+    pub scene: Scene,
+    pub look: Arc<Look>,
+    pub who: oneshot::Sender<Still>,
+}
 
 /// It ends when nobody can ask any more.
 pub fn start(
@@ -25,7 +32,13 @@ pub fn start(
     };
     let work = move || {
         let mut stills: Option<Stills> = None;
-        while let Some((what, who)) = asked.blocking_recv() {
+        while let Some(asked) = asked.blocking_recv() {
+            let Asked {
+                what,
+                scene,
+                look,
+                who,
+            } = asked;
             // The page that asked is somewhere else by now.
             if who.is_closed() {
                 continue;
@@ -40,13 +53,13 @@ pub fn start(
                 }
             }
             let Some(by) = &mut stills else { continue };
-            match by.take(&what.scene, &what.look) {
+            match by.take(&scene, &look) {
                 Ok((still, troubles)) => {
-                    info!(scene = what.key, day = %what.day, ?troubles, "a still");
+                    info!(what, ?troubles, "a still");
                     let _ = who.send(still);
                 }
                 Err(why) => {
-                    warn!(%why, scene = what.key, "no still");
+                    warn!(%why, what, "no still");
                     // The next one gets a new card.
                     stills = None;
                 }

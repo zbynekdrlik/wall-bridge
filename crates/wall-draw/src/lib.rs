@@ -113,7 +113,8 @@ impl Wall {
         let mut layers = Vec::with_capacity(groups.len());
         let mut changes = 0;
         for mut group in groups {
-            if group.len() > 1 {
+            // One alone is drawn at once, without a picture of its own.
+            if let [_, _, ..] = group[..] {
                 group.iter_mut().for_each(|layer| layer.blend = Blend::Add);
                 match self.change(encoder, changes, &group) {
                     Ok(layer) => {
@@ -305,5 +306,70 @@ fn turned(letters: &Place, place: &Place) -> Place {
         top: letters.top - down + right * sin + down * cos,
         turn: place.turn,
         ..*letters
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place([left, top, width, height]: [f32; 4], turn: f32) -> Place {
+        Place {
+            left,
+            top,
+            width,
+            height,
+            turn,
+        }
+    }
+
+    fn near<const N: usize>(found: [f32; N], wanted: [f32; N]) {
+        let same = found.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.001);
+        assert!(same, "{found:?} and not {wanted:?}");
+    }
+
+    #[test]
+    fn a_picture_loses_as_much_on_both_sides() {
+        let at = place([100.0, 50.0, 300.0, 200.0], 5.0);
+        for (size, wanted) in [
+            ([200.0, 100.0], [0.125, 0.0, 0.875, 1.0]),
+            ([100.0, 100.0], [0.0, 1.0 / 6.0, 1.0, 5.0 / 6.0]),
+        ] {
+            let (to, cut) = fit(Fit::Cover, &at, size);
+            near([cut.left, cut.top, cut.right, cut.bottom], wanted);
+            near(
+                [to.left, to.top, to.width, to.height],
+                [100.0, 50.0, 300.0, 200.0],
+            );
+        }
+    }
+
+    #[test]
+    fn a_whole_picture_is_in_the_middle_of_its_place() {
+        let at = place([100.0, 50.0, 300.0, 200.0], 5.0);
+        for (size, wanted) in [
+            ([200.0, 100.0], [100.0, 75.0, 300.0, 150.0]),
+            ([100.0, 100.0], [150.0, 50.0, 200.0, 200.0]),
+        ] {
+            let (to, cut) = fit(Fit::Whole, &at, size);
+            near([to.left, to.top, to.width, to.height], wanted);
+            near(
+                [cut.left, cut.top, cut.right, cut.bottom],
+                [0.0, 0.0, 1.0, 1.0],
+            );
+            assert_eq!(to.turn, 5.0);
+        }
+    }
+
+    #[test]
+    fn letters_go_around_the_middle_of_the_box() {
+        let letters = place([10.0, 20.0, 40.0, 10.0], 0.0);
+        // Their middle is 70 to the left of its middle and 105 above it.
+        let to = turned(&letters, &place([0.0, 100.0, 200.0, 60.0], 30.0));
+        near(
+            [to.left, to.top, to.width, to.height],
+            [71.878, -0.933, 40.0, 10.0],
+        );
+        assert_eq!(to.turn, 30.0);
     }
 }
