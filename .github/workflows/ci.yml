@@ -106,11 +106,13 @@ jobs:
     needs: [test-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # A large diff has hundreds of mutants (393 in 0.2.31); each part tests its share.
+    # A large diff has hundreds of mutants (1150 in 2.0.0); each part tests its share. Those of
+    # wall-server take ten times as long as the others, so the parts take turns (round-robin).
     strategy:
       fail-fast: false
+      max-parallel: 10
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -124,13 +126,14 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -qy mesa-vulkan-drivers
       - uses: ./.github/actions/ffmpeg
       - name: Diff-scoped mutation gate (pure crates)
+        env: { NEXTEST_PROFILE: mutants }
         run: |
           git diff origin/main...HEAD -- crates/layers crates/spout-in crates/wall-core crates/wall-draw crates/wall-server crates/wb-core > pr.diff
           if [ ! -s pr.diff ]; then echo "no changes of the pure crates vs main"; exit 0; fi
           # The tests of a crate take 11 s at most; a change that hangs them costs 300 s without a limit.
           # The built page is not in git, and the copy for the mutants needs it.
           # ndi.rs needs the library of nstack, and goes when vstack sends NDI on Windows (vstack#223).
-          cargo mutants $COVERAGE_CRATES --exclude crates/wall-server/src/ndi.rs --gitignore=false --in-diff pr.diff --baseline=skip --timeout 60 --test-tool=nextest --jobs 2 --shard ${{ matrix.shard }}/8 -- --all-targets
+          cargo mutants $COVERAGE_CRATES --exclude crates/wall-server/src/ndi.rs --gitignore=false --in-diff pr.diff --baseline=skip --timeout 60 --test-tool=nextest --jobs 2 --sharding round-robin --shard ${{ matrix.shard }}/16 -- --all-targets
 
   version:
     runs-on: ubuntu-latest

@@ -5,4 +5,6 @@ exclude_globs = [
     "crates/spout-in/src/look.rs",
     "crates/spout-in/src/reader.rs",
     "crates/spout-in/src/shader.rs",
+    "crates/wall-server/src/memory_windows.rs",
+    "crates/wall-server/src/spout.rs",
 ]
