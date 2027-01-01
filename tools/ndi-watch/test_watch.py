@@ -23,21 +23,24 @@ def is_running(pid: int) -> bool:
 
 
 class WatchTest(unittest.TestCase):
-    def setUp(self):
+    def test_who_ends_it_ends_its_receivers_too(self):
+        # The library waits like this when nothing comes.
+        self.ends_with_its_receivers("usleep(20000); return 0;")
+
+    def test_a_library_that_does_not_come_back_does_not_keep_it(self):
+        self.ends_with_its_receivers("for (;;) usleep(1000000);")
+
+    def ends_with_its_receivers(self, after_one_picture: str):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.dir = tmp.name
-        src, self.library = (os.path.join(tmp.name, name) for name in ("lib.c", "lib.so"))
-        # One picture, and then it waits as the library does when nothing comes.
+        src, library = (os.path.join(tmp.name, name) for name in ("lib.c", "lib.so"))
         code = STAND_IN.replace('"watcher"', f'"{ndi_watch.RECV_NAME}"')
-        code = code.replace("if (step++) return 100;", "if (step++) { usleep(20000); return 0; }")
+        code = code.replace("if (step++) return 100;", f"if (step++) {{ {after_one_picture} }}")
         with open(src, "w") as f:
             f.write("#include <unistd.h>\n" + code)
-        subprocess.run(["cc", "-shared", "-fPIC", "-o", self.library, src], check=True)
-
-    def test_who_ends_it_ends_its_receivers_too(self):
-        command = [sys.executable, "ndi_watch.py", "--library", self.library,
-                   "--log-dir", self.dir, "PC (OUT)", "PC (OUT)"]
+        subprocess.run(["cc", "-shared", "-fPIC", "-o", library, src], check=True)
+        command = [sys.executable, "ndi_watch.py", "--library", library,
+                   "--log-dir", tmp.name, "PC (OUT)", "PC (OUT)"]
         with subprocess.Popen(command, cwd=HERE, stdout=subprocess.PIPE, text=True) as program:
             self.addCleanup(program.kill)
             seen = 0
@@ -48,14 +51,14 @@ class WatchTest(unittest.TestCase):
             with open(f"/proc/{program.pid}/task/{program.pid}/children") as f:
                 receivers = [int(pid) for pid in f.read().split()]
             self.assertEqual(len(receivers), 2)
-            for pid in receivers:
-                self.addCleanup(lambda pid=pid: is_running(pid) and os.kill(pid, signal.SIGKILL))
             program.terminate()
-            program.wait(10)
             end = time.monotonic() + 5
-            while any(map(is_running, receivers)) and time.monotonic() < end:
+            while any(map(is_running, [program.pid, *receivers])) and time.monotonic() < end:
                 time.sleep(0.05)
-            self.assertFalse([pid for pid in receivers if is_running(pid)])
+            left = [pid for pid in [program.pid, *receivers] if is_running(pid)]
+            for pid in left:
+                os.kill(pid, signal.SIGKILL)
+            self.assertFalse(left)
 
 
 if __name__ == "__main__":
