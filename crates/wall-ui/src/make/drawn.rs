@@ -32,6 +32,8 @@ pub struct Drawn {
     all: RwSignal<HashMap<String, String>>,
     is_busy: StoredValue<bool>,
     last: StoredValue<Option<Wanted>>,
+    /// What is to be drawn now. It may be another one than when the picture before it was begun.
+    wanted: StoredValue<Option<Memo<Option<Wanted>>>>,
 }
 
 enum Answer {
@@ -47,6 +49,7 @@ impl Drawn {
             all: RwSignal::new(HashMap::new()),
             is_busy: StoredValue::new(false),
             last: StoredValue::new(None),
+            wanted: StoredValue::new(None),
         }
     }
 
@@ -59,17 +62,19 @@ impl Drawn {
     /// drags something sees as many as the program can draw.
     pub fn follow(self, wanted: Memo<Option<Wanted>>) {
         let remote = expect_context::<Page>().remote;
+        self.wanted.set_value(Some(wanted));
         Effect::new(move || {
             // Only one that is read knows when it changes.
             wanted.with(|_| ());
             if !remote.is_away.get() {
-                self.draw(wanted);
+                self.draw();
             }
         });
     }
 
-    fn draw(self, wanted: Memo<Option<Wanted>>) {
-        let Some(now) = wanted.try_get_untracked().flatten() else {
+    fn draw(self) {
+        let wanted = self.wanted.get_value();
+        let Some(now) = wanted.and_then(|wanted| wanted.try_get_untracked().flatten()) else {
             return;
         };
         if self.is_busy.get_value() || self.last.with_value(|last| last.as_ref() == Some(&now)) {
@@ -89,7 +94,7 @@ impl Drawn {
                 Answer::Away => TimeoutFuture::new(LATER).await,
             }
             self.is_busy.set_value(false);
-            self.draw(wanted);
+            self.draw();
         });
     }
 }
@@ -110,7 +115,11 @@ async fn ask(draft: &Draft) -> Answer {
         return Answer::Away;
     };
     if !answer.ok() {
-        return Answer::Refused;
+        // With a new card, or after a moment, it can be drawn.
+        return match answer.status() {
+            500.. => Answer::Away,
+            _ => Answer::Refused,
+        };
     }
     let Ok(bytes) = answer.binary().await else {
         return Answer::Away;

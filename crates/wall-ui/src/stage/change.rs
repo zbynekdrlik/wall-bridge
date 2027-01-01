@@ -1,6 +1,7 @@
 //! What somebody does to a stage, without the page around it.
 
 use crate::edit::Work;
+use crate::make::same_place;
 use crate::words::free;
 use wall_api::{Command, State};
 use wall_core::{Layout, Output, Panel, Place, Spot, To, Turn};
@@ -30,6 +31,31 @@ impl Work for Layout {
         state.is_test
     }
 
+    fn at_once(&self, _: &Layout, _: &State) -> Layout {
+        self.clone()
+    }
+
+    fn still(&self, id: &Id, before: &Layout) -> Option<Id> {
+        let panels = |of: &Layout| names(of.panels.iter().map(|one| &one.name));
+        let panel = |at| same_place(at, &panels(self), &panels(before));
+        match *id {
+            Id::Panel(at) => panel(at).map(Id::Panel),
+            Id::Spot(at) => {
+                let spots = |of: &Layout| names(of.spots.iter().map(|one| &one.name));
+                same_place(at, &spots(self), &spots(before)).map(Id::Spot)
+            }
+            Id::To(at, to) => {
+                let at = panel(at)?;
+                let is_there = to < self.panels[at].to.len();
+                Some(if is_there {
+                    Id::To(at, to)
+                } else {
+                    Id::Panel(at)
+                })
+            }
+        }
+    }
+
     fn take(&mut self, from: &Layout, one: &Layout, other: &Layout) {
         if one == other {
             self.clone_from(from);
@@ -37,6 +63,10 @@ impl Work for Layout {
     }
 
     fn go_on(&mut self, _: &Layout) {}
+}
+
+fn names<'a>(all: impl Iterator<Item = &'a String>) -> Vec<String> {
+    all.cloned().collect()
 }
 
 /// Something on a picture of the stage or of an output.
@@ -348,6 +378,27 @@ mod tests {
         assert!(stage.groups.is_empty());
         join(&mut stage, "stred", "vpravo");
         assert!(stage.groups.is_empty(), "a panel has this name");
+    }
+
+    #[test]
+    fn what_is_chosen_stays_the_same_panel() {
+        let before = Layout::default();
+        let mut now = before.clone();
+        remove(&mut now, Id::Panel(0));
+        for (was, is) in [
+            (Id::Panel(0), None),
+            (Id::Panel(2), Some(Id::Panel(1))),
+            (Id::To(1, 0), Some(Id::To(0, 0))),
+            (Id::To(0, 0), None),
+        ] {
+            assert_eq!(now.still(&was, &before), is, "{was:?}");
+        }
+        assert_eq!(before.still(&Id::Panel(0), &now), Some(Id::Panel(1)));
+        remove(&mut now, Id::To(0, 0));
+        assert_eq!(now.still(&Id::To(1, 0), &before), Some(Id::Panel(0)));
+        let spot = add_spot(&mut now);
+        assert_eq!(now.still(&spot, &before), Some(spot));
+        assert_eq!(before.still(&spot, &now), None);
     }
 
     #[test]

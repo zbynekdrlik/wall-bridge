@@ -13,7 +13,7 @@ const STEPS: usize = 100;
 /// What is changed here as a whole. It may have parts, which others change meanwhile.
 pub trait Work: Clone + PartialEq + Default + Send + Sync + 'static {
     /// Something in it that somebody can take.
-    type Id: Copy + PartialEq + Send + Sync + 'static;
+    type Id: Clone + PartialEq + Send + Sync + 'static;
     /// What they are told when somebody else was faster.
     const CHANGED: &'static str;
 
@@ -28,6 +28,12 @@ pub trait Work: Clone + PartialEq + Default + Send + Sync + 'static {
 
     /// Every change goes to the server as soon as it is made.
     fn is_at_once(state: &State) -> bool;
+
+    /// What the server has with that of it which goes there at once.
+    fn at_once(&self, was: &Self, state: &State) -> Self;
+
+    /// What was `id` in `before`, also when it has another place or another name now.
+    fn still(&self, id: &Self::Id, before: &Self) -> Option<Self::Id>;
 
     /// Takes over the parts of `from` in which `one` and `other` are the same.
     fn take(&mut self, from: &Self, one: &Self, other: &Self);
@@ -45,8 +51,17 @@ struct Ours<T> {
 }
 
 impl<T: Work> Ours<T> {
+    fn all(&mut self) -> impl Iterator<Item = &mut T> {
+        (self.past.iter_mut()).chain([&mut self.now, &mut self.was])
+    }
+
     /// What nobody has changed here is as the server has it now, also after steps back.
     fn follow(&mut self, told: &T) {
+        // What is the same here and there was saved, also when its answer was lost.
+        let mut saved = told.clone();
+        saved.take(&self.now, &self.now, told);
+        self.all().for_each(|one| one.go_on(&saved));
+        self.was.take(told, &self.now, told);
         for one in self.past.iter_mut().chain([&mut self.now]) {
             let is = one.clone();
             one.take(told, &is, &self.was);
@@ -57,8 +72,18 @@ impl<T: Work> Ours<T> {
 
     fn saved(&mut self, sent: &T) {
         self.was = sent.clone();
-        let all = self.past.iter_mut().chain([&mut self.now, &mut self.was]);
-        all.for_each(|one| one.go_on(sent));
+        self.all().for_each(|one| one.go_on(sent));
+    }
+
+    /// What was made here (`mine`) when the server had `told` counts again. What others have made of the
+    /// rest since then stays, and when it is the same part once more, the server tells it once more.
+    fn insist(&mut self, mine: &T, told: &T) {
+        let (mut now, mut was) = (mine.clone(), told.clone());
+        now.take(&self.now, mine, told);
+        was.take(&self.was, mine, told);
+        let before = std::mem::replace(&mut self.now, now);
+        self.step(before);
+        self.was = was;
     }
 
     fn step(&mut self, was: T) {
@@ -78,6 +103,8 @@ pub struct Edit<T: Work> {
     is_saving: StoredValue<bool>,
     /// Somebody wants every change to be saved as soon as it is made.
     pub at_once: RwSignal<bool>,
+    /// So often something of this was saved.
+    pub saves: RwSignal<u32>,
     /// What of a file from Arena is not as it was there.
     pub notes: RwSignal<Vec<String>>,
     pub chosen: RwSignal<Option<T::Id>>,
@@ -100,6 +127,7 @@ impl<T: Work> Edit<T> {
             is_open: StoredValue::new(false),
             is_saving: StoredValue::new(false),
             at_once: RwSignal::new(false),
+            saves: RwSignal::new(0),
             notes: RwSignal::new(Vec::new()),
             chosen: RwSignal::new(None),
         };
@@ -153,6 +181,21 @@ impl<T: Work> Edit<T> {
         })
     }
 
+    /// Everything that is done to it goes through here, so what is chosen stays what it was.
+    fn set(self, how: impl FnOnce(&mut Ours<T>)) {
+        let before = self.now();
+        self.ours.update(how);
+        let Some(id) = self.chosen.get_untracked() else {
+            return;
+        };
+        let still = self
+            .ours
+            .with_untracked(|ours| ours.now.still(&id, &before));
+        if still.as_ref() != Some(&id) {
+            self.chosen.set(still);
+        }
+    }
+
     fn follow(self) {
         // What is being saved is told here before its answer, and is nothing that others have done.
         if self.is_saving.get_value() {
@@ -160,7 +203,7 @@ impl<T: Work> Edit<T> {
         }
         let told = (self.remote.state).with_untracked(|state| state.as_deref().map(T::told));
         if let Some(told) = told.filter(|told| self.ours.with_untracked(|ours| ours.was != *told)) {
-            self.ours.update(|ours| ours.follow(&told));
+            self.set(|ours| ours.follow(&told));
         }
     }
 
@@ -180,7 +223,7 @@ impl<T: Work> Edit<T> {
         }
         let is_new = !self.is_open.get_value();
         self.is_open.set_value(true);
-        self.ours.update(|ours| {
+        self.set(|ours| {
             if is_new {
                 ours.step(was);
             }
@@ -190,9 +233,7 @@ impl<T: Work> Edit<T> {
 
     pub fn end(self) {
         self.is_open.set_value(false);
-        if self.is_at_once() {
-            self.save();
-        }
+        self.save_at_once();
     }
 
     pub fn change(self, how: impl FnOnce(&mut T)) {
@@ -201,7 +242,7 @@ impl<T: Work> Edit<T> {
     }
 
     pub fn back(self) {
-        self.ours.update(|ours| {
+        self.set(|ours| {
             if let Some(was) = ours.past.pop() {
                 ours.now = was;
             }
@@ -210,7 +251,7 @@ impl<T: Work> Edit<T> {
     }
 
     pub fn drop(self) {
-        self.ours.update(|ours| {
+        self.set(|ours| {
             ours.now = ours.was.clone();
             ours.past.clear();
         });
@@ -218,10 +259,31 @@ impl<T: Work> Edit<T> {
         self.notes.update(Vec::clear);
     }
 
-    /// The server gets it, one after another.
+    /// The server gets all of it.
     pub fn save(self) {
-        let Ours { now, was, .. } = self.ours.get_untracked();
-        if now == was || self.is_saving.get_value() || !untrack(|| self.wrong()).is_empty() {
+        self.send(self.now());
+    }
+
+    /// The server gets what goes there as soon as it is made, if anything does.
+    pub fn save_at_once(self) {
+        if !self.is_at_once() {
+            return;
+        }
+        let now = self.remote.state.with_untracked(|state| {
+            let ours = self.ours.read_untracked();
+            Some(ours.now.at_once(&ours.was, state.as_deref()?))
+        });
+        now.into_iter().for_each(|now| self.send(now));
+    }
+
+    /// One after another.
+    fn send(self, now: T) {
+        let was = self.ours.with_untracked(|ours| ours.was.clone());
+        let is_wrong = self.remote.state.with_untracked(|state| {
+            let wrong = |state| !now.wrong(&was, state).is_empty();
+            state.as_deref().is_some_and(wrong)
+        });
+        if now == was || self.is_saving.get_value() || is_wrong {
             return;
         }
         self.is_saving.set_value(true);
@@ -239,30 +301,34 @@ impl<T: Work> Edit<T> {
     }
 
     fn saved(self, sent: &T) {
-        self.ours.update(|ours| ours.saved(sent));
+        self.set(|ours| ours.saved(sent));
+        self.saves.update(|saves| *saves += 1);
         self.follow();
         if !self.ours.with_untracked(|ours| ours.now != ours.was) {
             self.notes.update(Vec::clear);
-        } else if self.is_at_once() && !self.is_open.get_value() {
-            self.save();
+        } else if !self.is_open.get_value() {
+            self.save_at_once();
         }
     }
 
     /// Somebody else was faster. What they made is seen now, and what was made here is a key away.
     fn tell_changed(self) {
         self.follow();
-        let ours = self.now();
-        // What was seen is not there any more, so there is nothing else to go back to.
+        let mine = self.now();
         let told = (self.remote.state).with_untracked(|state| state.as_deref().map(T::told));
-        if let Some(told) = told {
-            self.ours.set(Ours {
+        let Some(told) = told else {
+            return;
+        };
+        // What was seen is not there any more, so there is nothing else to go back to.
+        self.set(|ours| {
+            *ours = Ours {
                 now: told.clone(),
-                was: told,
-                past: vec![ours.clone()],
-            });
-        }
+                was: told.clone(),
+                past: vec![mine.clone()],
+            };
+        });
         let again = move || {
-            self.touch(|now| *now = ours.clone());
+            self.set(|ours| ours.insist(&mine, &told));
             self.is_open.set_value(false);
             self.save();
         };
@@ -297,6 +363,14 @@ mod tests {
 
         fn is_at_once(_: &State) -> bool {
             false
+        }
+
+        fn at_once(&self, _: &Two, _: &State) -> Two {
+            *self
+        }
+
+        fn still(&self, (): &(), _: &Two) -> Option<()> {
+            Some(())
         }
 
         fn take(&mut self, from: &Two, one: &Two, other: &Two) {
@@ -335,6 +409,20 @@ mod tests {
         one.saved(&[2, 1]);
         one.follow(&[2, 5]);
         assert_eq!(one, ours(&[[1, 5]], [2, 5], [2, 5]));
+    }
+
+    #[test]
+    fn who_insists_takes_back_only_what_they_made() {
+        // The first part was made here, and somebody else was faster.
+        let (mine, told) = ([3, 1], [7, 1]);
+        // Since then the second one is another, by others or by who insists.
+        let mut one = ours(&[mine], [7, 9], [7, 9]);
+        one.insist(&mine, &told);
+        assert_eq!(one, ours(&[mine, [7, 9]], [3, 9], [7, 9]));
+        // The same part has changed once more: the server is asked with what was seen, and refuses it.
+        let mut one = ours(&[], [8, 1], [8, 1]);
+        one.insist(&mine, &told);
+        assert_eq!(one, ours(&[[8, 1]], [3, 1], [7, 1]));
     }
 
     /// The server has done it, and nobody heard that it has.

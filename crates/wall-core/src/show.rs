@@ -280,8 +280,9 @@ impl Days {
                 continue;
             };
             let was = chosen.clone();
-            // Two of them may have changed their names with each other.
-            for name in names.keys().chain(names.values()) {
+            // Two of them may have changed their names with each other. And what is there by the new name
+            // stays when nothing is by the old one: then this was done before.
+            for name in names.values() {
                 chosen.remove(name);
             }
             let moved = names

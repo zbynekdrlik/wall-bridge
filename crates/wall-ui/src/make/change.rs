@@ -25,6 +25,13 @@ pub struct Making {
     renamed: BTreeMap<String, Names>,
 }
 
+/// An element, at its place in its scene.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct At {
+    pub scene: String,
+    pub index: usize,
+}
+
 /// The names that things had are nothing that could be saved by itself.
 impl PartialEq for Making {
     fn eq(&self, other: &Making) -> bool {
@@ -92,8 +99,7 @@ fn same<T: PartialEq>(
 }
 
 impl Work for Making {
-    /// The element at this place of the scene that is shown.
-    type Id = usize;
+    type Id = At;
     const CHANGED: &'static str = "Scénu alebo štýl medzitým zmenil niekto iný";
 
     fn told(state: &State) -> Making {
@@ -128,6 +134,34 @@ impl Work for Making {
         false
     }
 
+    /// The scene that is on the wall, and the styles of its letters.
+    fn at_once(&self, was: &Making, state: &State) -> Making {
+        let mut sent = was.clone();
+        let on = state.on.as_ref().map(|on| &on.scene);
+        let Some((key, scene)) = on.and_then(|key| Some((key, self.scene(key)?))) else {
+            return sent;
+        };
+        take(&mut sent.show.scenes, &self.show.scenes, key);
+        take(&mut sent.renamed, &self.renamed, key);
+        let styles = scene.elements.iter().filter_map(|one| one.style.as_ref());
+        for style in styles {
+            take(&mut sent.show.look.styles, &self.show.look.styles, style);
+        }
+        sent
+    }
+
+    fn still(&self, id: &At, before: &Making) -> Option<At> {
+        let names = |of: &Making| -> Option<Vec<String>> {
+            let elements = of.scene(&id.scene)?.elements.iter();
+            Some(elements.map(|one| one.name.clone()).collect())
+        };
+        let index = same_place(id.index, &names(self)?, &names(before).unwrap_or_default())?;
+        Some(At {
+            index,
+            ..id.clone()
+        })
+    }
+
     /// Every scene and every style is a part.
     fn take(&mut self, from: &Making, one: &Making, other: &Making) {
         let [scenes, others] = [one, other].map(|one| &one.show.scenes);
@@ -153,6 +187,19 @@ impl Work for Making {
         });
         self.renamed = names.filter(|(_, names)| !names.is_empty()).collect();
     }
+}
+
+/// Where in `now` that is which was at this place in `before`, by its name. One that is called otherwise
+/// there, and is where it was, only has another name.
+pub fn same_place(at: usize, now: &[String], before: &[String]) -> Option<usize> {
+    let here = now.get(at);
+    let Some(name) = before.get(at) else {
+        // It is new.
+        return here.map(|_| at);
+    };
+    let there = now.iter().position(|one| one == name);
+    let is_called_otherwise = |name: &&String| now.len() == before.len() && !before.contains(name);
+    there.or_else(|| here.filter(is_called_otherwise).map(|_| at))
 }
 
 impl Making {
@@ -182,10 +229,14 @@ impl Making {
         days
     }
 
-    /// How the server calls an element.
-    pub fn saved_name(&self, key: &str, name: &str) -> String {
-        let was = self.renamed.get(key).and_then(|names| names.get(name));
-        was.map_or(name, |was| was).to_owned()
+    /// How the server calls an element. None when it has another one of this name.
+    pub fn saved_name(&self, key: &str, name: &str) -> Option<String> {
+        let names = self.renamed.get(key);
+        if let Some(was) = names.and_then(|names| names.get(name)) {
+            return Some(was.clone());
+        }
+        let is_of_another = names.is_some_and(|names| names.values().any(|was| was == name));
+        (!is_of_another).then(|| name.into())
     }
 
     /// Gives a scene its place among the others: where it stands in `keys`.
@@ -223,16 +274,19 @@ impl Making {
         }
     }
 
-    /// Puts a scene after another one, or at the end, and gives its key.
+    /// Puts a scene after another one, or at the end, and gives its key. That has a mark behind it, or two
+    /// people who make a scene at the same time would give them the same one.
     fn put_scene(
         &mut self,
         scene: Scene,
         after: Option<&str>,
+        mark: impl FnMut() -> String,
         is_taken: impl Fn(&str) -> bool,
     ) -> String {
-        let key = key_for(&scene.name, |key| {
-            self.show.scenes.contains_key(key) || is_taken(key)
-        });
+        let name = key_for(&scene.name, |_| false);
+        let mut keys = std::iter::repeat_with(mark).map(|mark| format!("{name}-{mark}"));
+        let is_free = |key: &String| !self.show.scenes.contains_key(key) && !is_taken(key);
+        let key = { &mut keys }.find(is_free).expect("marks do not end");
         let mut keys = self.keys();
         let at = keys.iter().position(|one| Some(one.as_str()) == after);
         keys.insert(at.map_or(keys.len(), |at| at + 1), key.clone());
@@ -247,14 +301,18 @@ impl Making {
     }
 
     /// An empty one. `is_taken` says of a key whether something else has it still.
-    pub fn add_scene(&mut self, is_taken: impl Fn(&str) -> bool) -> String {
+    pub fn add_scene(
+        &mut self,
+        mark: impl FnMut() -> String,
+        is_taken: impl Fn(&str) -> bool,
+    ) -> String {
         let scene = Scene {
             name: self.free_name("Nová scéna"),
             fade: 1.5,
             order: 0,
             elements: Vec::new(),
         };
-        self.put_scene(scene, None, is_taken)
+        self.put_scene(scene, None, mark, is_taken)
     }
 
     /// The same once more, right after it. `usual` gives what people see of it.
@@ -262,11 +320,12 @@ impl Making {
         &mut self,
         key: &str,
         usual: impl FnOnce(&Scene) -> Scene,
+        mark: impl FnMut() -> String,
         is_taken: impl Fn(&str) -> bool,
     ) -> Option<String> {
         let mut scene = usual(self.scene(key)?);
         scene.name = self.free_name(&format!("{} kópia", scene.name));
-        Some(self.put_scene(scene, Some(key), is_taken))
+        Some(self.put_scene(scene, Some(key), mark, is_taken))
     }
 
     pub fn remove_scene(&mut self, key: &str) {
@@ -392,8 +451,11 @@ impl Making {
             }
         }
         let names = self.renamed.entry(key.into()).or_default();
-        let first = names.remove(&was).unwrap_or(was);
-        if first != to {
+        let old = names.remove(&was);
+        // A new element, which was called as another one had been before.
+        let is_new = old.is_none() && names.values().any(|first| *first == was);
+        let first = old.unwrap_or(was);
+        if first != to && !is_new {
             names.insert(to.into(), first);
         } else if names.is_empty() {
             self.renamed.remove(key);
@@ -644,7 +706,7 @@ mod tests {
         assert_eq!(now.keys(), ["c", "a", "b"]);
         assert_eq!(now.scene("b").unwrap().name, "Iná");
         assert_eq!(names(&now, "a"), ["pozadie", "pruh"]);
-        assert_eq!(now.saved_name("a", "pozadie"), "film");
+        assert_eq!(now.saved_name("a", "pozadie").unwrap(), "film");
         assert!(now.show.look.styles.keys().eq(["veľké"]));
         assert_eq!(now.show.look.seam, 7.0);
     }
@@ -670,6 +732,73 @@ mod tests {
         // Back to the name that it had is no new name.
         now.rename("a", 0, "film");
         assert!(now.renamed.is_empty());
+    }
+
+    #[test]
+    fn a_new_element_is_not_taken_for_one_that_had_its_name() {
+        let (was, state) = (making(), state());
+        let mut now = was.clone();
+        now.rename("a", 0, "pozadie");
+        assert_eq!(now.add("a", Kind::Film, &state), 2);
+        assert_eq!(names(&now, "a"), ["pozadie", "pruh", "film"]);
+        assert_eq!(now.saved_name("a", "film"), None);
+        assert_eq!(now.saved_name("a", "pruh").unwrap(), "pruh");
+        now.rename("a", 2, "iný");
+        let only = Names::from([("pozadie".into(), "film".into())]);
+        assert_eq!(change(&now, &was).renamed["a"], only);
+        // What it is called now is no name of the server.
+        assert_eq!(now.saved_name("a", "iný").unwrap(), "iný");
+    }
+
+    #[test]
+    fn what_is_on_the_wall_goes_there_without_the_rest() {
+        let (mut state, was) = (state(), making());
+        let mut now = was.clone();
+        now.add_style("veľké", "nadpis", &[]);
+        now.add_style("iné", "nadpis", &[]);
+        now.element_mut("a", 1).unwrap().style = Some("veľké".into());
+        now.rename("a", 0, "pozadie");
+        now.rename("b", 0, "nebo");
+        now.show.scenes.get_mut("b").unwrap().fade = 99.0;
+        assert_eq!(now.at_once(&was, &state), was);
+        state.on = Some(wall_api::On {
+            scene: "a".into(),
+            day: "2027-01-03".parse().unwrap(),
+            is_behind: false,
+        });
+        let sent = now.at_once(&was, &state);
+        assert_eq!(sent.wrong(&was, &state), [""; 0]);
+        let change = change(&sent, &was);
+        assert!(change.scenes.keys().eq(["a"]) && change.styles.keys().eq(["veľké"]));
+        assert!(change.renamed.keys().eq(["a"]));
+        // The rest is still to be saved, with the names that it had.
+        now.go_on(&sent);
+        assert!(now.renamed.keys().eq(["b"]));
+        now.remove_scene("a");
+        assert_eq!(now.at_once(&was, &state), was);
+    }
+
+    #[test]
+    fn what_is_chosen_stays_the_same_element() {
+        let before = making();
+        let at = |index| At {
+            scene: "a".into(),
+            index,
+        };
+        let mut now = before.clone();
+        now.raise("a", 0, true);
+        assert_eq!(now.still(&at(0), &before), Some(at(1)));
+        now.rename("a", 0, "pás");
+        assert_eq!(now.still(&at(1), &before), None);
+        now.raise("a", 0, true);
+        assert_eq!(now.still(&at(1), &before), Some(at(1)));
+        now.remove("a", 0);
+        assert_eq!(now.still(&at(0), &before), None);
+        // It was not there before, as after a step that took it away.
+        assert_eq!(before.still(&at(1), &now), Some(at(1)));
+        assert_eq!(before.still(&at(2), &now), None);
+        now.remove_scene("a");
+        assert_eq!(now.still(&at(0), &before), None);
     }
 
     #[test]
@@ -716,9 +845,18 @@ mod tests {
     #[test]
     fn scenes_are_made_copied_moved_and_taken_away() {
         let mut now = making();
-        let new = now.add_scene(|key| key == "nova-scena");
+        // Marks are as by chance: here they are numbers.
+        let mark = || {
+            let mut number = 0;
+            move || {
+                number += 1;
+                number.to_string()
+            }
+        };
+        let new = now.add_scene(mark(), |key| key == "nova-scena-1");
         assert_eq!(new, "nova-scena-2");
-        let second = now.add_scene(|_| false);
+        let second = now.add_scene(mark(), |_| false);
+        assert_eq!(second, "nova-scena-2-1");
         assert_eq!(now.scene(&second).unwrap().name, "Nová scéna 2");
         now.remove_scene(&second);
         // The copy has what people see in the other one.
@@ -726,20 +864,23 @@ mod tests {
             fade: 9.0,
             ..scene.clone()
         };
-        let copy = now.copy_scene("a", usual, |_| false).unwrap();
-        assert_eq!(copy, "a-kopia");
+        let copy = now.copy_scene("a", usual, mark(), |_| false).unwrap();
+        assert_eq!(copy, "a-kopia-1");
         let is = now.scene(&copy).unwrap();
         assert_eq!((is.name.as_str(), is.fade), ("A kópia", 9.0));
-        assert_eq!(now.copy_scene("nie je", Scene::clone, |_| false), None);
-        assert_eq!(now.keys(), ["a", "a-kopia", "b", "nova-scena-2"]);
+        assert_eq!(
+            now.copy_scene("nie je", Scene::clone, mark(), |_| false),
+            None
+        );
+        assert_eq!(now.keys(), ["a", "a-kopia-1", "b", "nova-scena-2"]);
         now.go("a", true);
         now.go("nova-scena-2", false);
-        assert_eq!(now.keys(), ["a-kopia", "a", "nova-scena-2", "b"]);
+        assert_eq!(now.keys(), ["a-kopia-1", "a", "nova-scena-2", "b"]);
         // Nobody is before the first and after the last, and who is not there goes nowhere.
-        for (key, is_later) in [("a-kopia", false), ("b", true), ("nie je", true)] {
+        for (key, is_later) in [("a-kopia-1", false), ("b", true), ("nie je", true)] {
             now.go(key, is_later);
         }
-        assert_eq!(now.keys(), ["a-kopia", "a", "nova-scena-2", "b"]);
+        assert_eq!(now.keys(), ["a-kopia-1", "a", "nova-scena-2", "b"]);
         // The others keep their numbers as long as there is room.
         assert_eq!(now.scene("b").unwrap().order, 20);
     }

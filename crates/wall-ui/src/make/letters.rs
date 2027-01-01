@@ -58,7 +58,7 @@ pub fn Styles() -> impl IntoView {
     // That of the element somebody works on, until they take another one.
     let taken = RwSignal::new(None::<String>);
     let of_element = Memo::new(move |_| {
-        let (scene, at) = (here.scene.get()?, edit.chosen.get()?);
+        let (scene, at) = (here.scene.get()?, here.at.get()?);
         edit.with(|now| now.element(&scene, at)?.style.clone())
     });
     Effect::new(move || {

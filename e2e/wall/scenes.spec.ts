@@ -149,16 +149,18 @@ test("somebody who wants it changes the wall itself", async ({ page }) => {
   // What is made in other scenes waits, also when it cannot be.
   const fade = (await saved(page, "Oznamy"))!.scene.fade;
   await card(page, "Oznamy").click();
+  await expect(live).toHaveAttribute("aria-pressed", "false");
   await write(page, "Prechod (sekundy)", "99");
   await card(page, "Naostro").click();
+  await live.click();
   await elements(page).getByRole("button", { name: /^farba/ }).click();
   await element(page).getByLabel("Farba", { exact: true }).fill("#ff0000");
   await expectColour(page, onTheWall, RED);
   expect((await saved(page, "Oznamy"))!.scene.fade).toBe(fade);
   await press(page, "Zahodiť zmeny");
   // What is on the wall cannot be taken away.
-  await expect(page.getByRole("button", { name: "Odstrániť scénu" })).toBeDisabled();
-  await expect(scene(page)).toContainText("je na stene");
+  await expect(scene(page)).toContainText("Scéna je na stene");
+  await expect(page.getByRole("button", { name: "Odstrániť scénu" })).toHaveCount(0);
   // It is over when they go elsewhere.
   await press(page, "Príprava");
   await press(page, "Scény");

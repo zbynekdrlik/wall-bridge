@@ -37,6 +37,8 @@ pub struct Part<I> {
 #[derive(Clone, Copy)]
 struct Drag<I> {
     id: I,
+    /// The finger, or the mouse. Another one that comes meanwhile does nothing.
+    pointer: i32,
     from: [f32; 2],
     was: Place,
     is_corner: bool,
@@ -173,7 +175,8 @@ where
         grain.is_finite().then_some((at, grain))
     };
     let down = move |event: PointerEvent| {
-        let Some((at, grain)) = seen(&event).filter(|_| event.button() == 0) else {
+        let is_first = drag.with_value(Option::is_none) && event.button() == 0;
+        let Some((at, grain)) = seen(&event).filter(|_| is_first) else {
             return;
         };
         // What is written in a field counts for what was chosen until now.
@@ -204,6 +207,7 @@ where
         drag.set_value(was.map(|part| {
             Drag {
                 id,
+                pointer: event.pointer_id(),
                 from: at,
                 was: part.place,
                 is_corner: corner.is_some(),
@@ -221,7 +225,10 @@ where
         }
     };
     let go = move |event: PointerEvent| {
-        let (Some(mut now), Some((at, grain))) = (drag.get_value(), seen(&event)) else {
+        let its = drag
+            .get_value()
+            .filter(|now| now.pointer == event.pointer_id());
+        let (Some(mut now), Some((at, grain))) = (its, seen(&event)) else {
             return;
         };
         let by = [0, 1].map(|side| at[side] - now.from[side]);
@@ -247,10 +254,14 @@ where
         };
         put(now.id, to);
     };
-    let up = move |_| match drag.try_update_value(Option::take).flatten() {
-        Some(last) if last.is_moving => end(),
-        Some(last) => choose(Some(last.press)),
-        None => {}
+    let up = move |event: PointerEvent| {
+        let its = |now: &mut Drag<I>| now.pointer == event.pointer_id();
+        let last = drag.try_update_value(|now| now.take_if(its));
+        match last.flatten() {
+            Some(last) if last.is_moving => end(),
+            Some(last) => choose(Some(last.press)),
+            None => {}
+        }
     };
     let part = move |id: I| {
         let part = Memo::new(move |_| {

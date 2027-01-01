@@ -288,14 +288,6 @@ impl Store {
         if changed != book.changed {
             files.push((STYLES.into(), toml::to_string(&changed)?));
         }
-        for key in by.scenes.keys() {
-            let text = match (show.scenes.get(key), book.scenes.get(key)) {
-                (scene, was) if scene == was => continue,
-                (Some(scene), _) => toml::to_string(scene)?,
-                (None, _) => AWAY.into(),
-            };
-            files.push((format!("scenes/{key}.toml"), text));
-        }
         let mut days = book.days.clone();
         // When the scene is so already, this was done before: once more would take the choices away.
         let is_new = |key: &str| show.scenes.get(key) != book.scenes.get(key);
@@ -303,8 +295,17 @@ impl Store {
         let renamed: BTreeSet<Day> = renamed
             .flat_map(|(key, names)| days.rename(key, names))
             .collect();
+        // Before the scenes: when the program ends between them, the next try finds the choices all the same.
         for day in renamed {
             files.push((format!("days/{day}.toml"), toml::to_string(&days.0[&day])?));
+        }
+        for key in by.scenes.keys() {
+            let text = match (show.scenes.get(key), book.scenes.get(key)) {
+                (scene, was) if scene == was => continue,
+                (Some(scene), _) => toml::to_string(scene)?,
+                (None, _) => AWAY.into(),
+            };
+            files.push((format!("scenes/{key}.toml"), text));
         }
         Ok(files)
     }

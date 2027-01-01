@@ -18,6 +18,15 @@ fn number<'de, D: Deserializer<'de>>(from: D) -> Result<f32, D::Error> {
     }
 }
 
+/// Of something that is there, or not.
+fn breadth<'de, D: Deserializer<'de>>(from: D) -> Result<f32, D::Error> {
+    let breadth = number(from)?;
+    if breadth < 0.0 {
+        return Err(D::Error::custom(format!("{breadth} je menej ako nič")));
+    }
+    Ok(breadth)
+}
+
 /// Of letters that can be seen.
 fn size<'de, D: Deserializer<'de>>(from: D) -> Result<f32, D::Error> {
     let size = number(from)?;
@@ -107,7 +116,7 @@ fn line() -> f32 {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Outline {
-    #[serde(deserialize_with = "number")]
+    #[serde(deserialize_with = "breadth")]
     pub width: f32,
     pub colour: Colour,
 }
@@ -120,7 +129,7 @@ pub struct Shadow {
     pub right: f32,
     #[serde(deserialize_with = "number")]
     pub down: f32,
-    #[serde(deserialize_with = "number")]
+    #[serde(deserialize_with = "breadth")]
     pub blur: f32,
     pub colour: Colour,
     /// 0 is nothing, 1 is all of it.

@@ -158,7 +158,7 @@ fn spot(one: One) -> Memo<Option<(Spot, String)>> {
     Memo::new(move |_| {
         let (name, is_prepared) = element.get()?;
         let scene = one.scene.try_get_value()?;
-        let name = one.here.edit.with(|now| now.saved_name(&scene, &name));
+        let name = (one.here.edit).with(|now| now.saved_name(&scene, &name))?;
         let day = one.here.page.day.get();
         one.here.page.remote.state.with(|state| {
             let named = named(state.as_deref()?, &scene).filter(|_| is_prepared)?;

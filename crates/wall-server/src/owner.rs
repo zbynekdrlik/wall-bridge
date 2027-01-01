@@ -210,8 +210,32 @@ impl Owner {
             } => (self.store)
                 .choose(day, &scene, &element, &value, was.as_deref())
                 .map_err(failed),
-            Command::Change(by) => self.store.change(&by).map_err(failed),
+            Command::Change(by) => {
+                self.leaves_the_wall(&by)?;
+                self.store.change(&by).map_err(failed)
+            }
             Command::Stage { to, was } => self.store.stand(*to, &was).map_err(failed),
+        }
+    }
+
+    /// Without the scene that is on the wall, or comes, it would be dark after the next start.
+    fn leaves_the_wall(&self, by: &wall_core::Change) -> Result<(), Failed<Code>> {
+        let book = self.store.now();
+        let is_there = |key: &&String| {
+            let on = self.on.as_ref().map(|on| &on.key);
+            on == Some(*key) || self.state.coming.as_ref() == Some(*key)
+        };
+        // One that was seen otherwise is no longer what somebody wants to take away.
+        let goes = by.scenes.iter().filter_map(|(key, swap)| {
+            let scene = book.scenes.get(key).filter(|_| swap.to.is_none())?;
+            (swap.was.as_ref() == Some(scene)).then_some((key, scene))
+        });
+        match { goes }.find(|(key, _)| is_there(key)) {
+            Some((_, scene)) => Err(Failed::new(
+                Code::Unfit,
+                format!("scéna „{}“ je na stene, tak sa nedá odstrániť", scene.name),
+            )),
+            None => Ok(()),
         }
     }
 
