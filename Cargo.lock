@@ -919,8 +919,8 @@ dependencies = [
 
 [[package]]
 name = "film-source"
-version = "2.16.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.0#73059c7550af68343ee912813437df7b43e3c986"
+version = "2.18.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
 dependencies = [
  "image",
  "tracing",
@@ -1327,13 +1327,26 @@ dependencies = [
 
 [[package]]
 name = "gpu-card"
-version = "1.10.6"
-source = "git+https://github.com/zbynekdrlik/wall-songs?rev=9213577#92135770a2855d5811ee8a79ea09361c1bc4c90e"
+version = "2.18.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
 dependencies = [
  "png",
  "pollster",
  "thiserror 2.0.21",
  "wgpu",
+]
+
+[[package]]
+name = "grafton-ndi"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5dbec35b946a615faf5535a8f819f4a44e279d5ddf386b4166356c635bfd819"
+dependencies = [
+ "libc",
+ "libloading 0.9.1",
+ "parking_lot",
+ "thiserror 2.0.21",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1813,10 +1826,11 @@ checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
 
 [[package]]
 name = "layers"
-version = "2.0.0"
+version = "2.18.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
 dependencies = [
  "bytemuck",
- "pollster",
+ "thiserror 2.0.21",
  "wgpu",
 ]
 
@@ -1957,8 +1971,8 @@ dependencies = [
 
 [[package]]
 name = "lettering"
-version = "1.10.6"
-source = "git+https://github.com/zbynekdrlik/wall-songs?rev=9213577#92135770a2855d5811ee8a79ea09361c1bc4c90e"
+version = "2.18.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
 dependencies = [
  "half",
  "harfrust",
@@ -2245,6 +2259,17 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "rustc-hash 1.1.0",
+]
+
+[[package]]
+name = "ndi-stream"
+version = "2.18.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+dependencies = [
+ "grafton-ndi",
+ "libloading 0.9.1",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -2918,8 +2943,8 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rig-service"
-version = "2.16.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.0#73059c7550af68343ee912813437df7b43e3c986"
+version = "2.18.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
 dependencies = [
  "serde",
  "serde_json",
@@ -3458,11 +3483,34 @@ dependencies = [
 
 [[package]]
 name = "spout-in"
-version = "2.0.0"
+version = "2.18.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
 dependencies = [
- "pollster",
- "serde",
+ "spout-names",
+ "thiserror 2.0.21",
+ "tracing",
  "wgpu",
+ "windows",
+]
+
+[[package]]
+name = "spout-names"
+version = "2.18.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+dependencies = [
+ "thiserror 2.0.21",
+ "windows",
+]
+
+[[package]]
+name = "spout-out"
+version = "2.18.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+dependencies = [
+ "cc",
+ "spout-names",
+ "thiserror 2.0.21",
+ "tracing",
  "windows",
 ]
 
@@ -4218,7 +4266,7 @@ dependencies = [
  "futures-util",
  "gpu-card",
  "jpeg-encoder",
- "libloading 0.8.9",
+ "ndi-stream",
  "rig-service",
  "rmcp",
  "rust-embed",
@@ -4226,6 +4274,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spout-in",
+ "spout-out",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

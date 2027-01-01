@@ -1,0 +1,4 @@
+# The same lines as in vstack's `gpu-card`, which cannot bring them along.
+disallowed-methods = [
+  { path = "wgpu::Queue::submit", reason = "gpu_card::Card::submit gives the work to the card: software cards take turns there" },
+]

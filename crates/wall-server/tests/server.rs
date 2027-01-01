@@ -1,9 +1,6 @@
 //! The whole program over the network, on the software card, with films of its own.
 
 mod folder;
-#[cfg(windows)]
-#[path = "../../spout-in/tests/help/mod.rs"]
-mod help;
 #[cfg(unix)]
 mod ndi;
 mod tools;
@@ -372,6 +369,18 @@ fn what_is_off_stays_off_until_it_is_turned_on() {
     server.end();
 }
 
+/// A process takes one library and no other one after it.
+#[cfg(unix)]
+fn library() -> std::path::PathBuf {
+    static ONE: std::sync::OnceLock<TempDir> = std::sync::OnceLock::new();
+    let dir = ONE.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        ndi::build(&dir.path().join("ndi.so"));
+        dir
+    });
+    dir.path().join("ndi.so")
+}
+
 #[cfg(unix)]
 #[test]
 fn what_is_drawn_goes_over_the_network_until_it_is_turned_off() {
@@ -379,7 +388,8 @@ fn what_is_drawn_goes_over_the_network_until_it_is_turned_off() {
     let source = dir.path().join("source");
     let ndi = Ndi {
         name: source.display().to_string(),
-        library: ndi::library(dir.path()),
+        library: library(),
+        port: 6060,
         keep_off: None,
     };
     let sent = || fs::read_to_string(&source).unwrap_or_default();
@@ -416,10 +426,10 @@ fn what_is_drawn_goes_over_the_network_until_it_is_turned_off() {
 fn after_a_restart_nothing_goes_out_before_the_scene_is_there() {
     let dir = folder();
     let source = dir.path().join("source");
-    let library = ndi::library(dir.path());
     let ndi = || Ndi {
         name: source.display().to_string(),
-        library: library.clone(),
+        library: library(),
+        port: 6060,
         keep_off: None,
     };
     let server = Server::with(dir.path(), Some(ndi()));
@@ -442,7 +452,8 @@ fn when_no_picture_goes_out_any_more_the_rig_is_told() {
     let source = dir.path().join("source");
     let ndi = Ndi {
         name: source.display().to_string(),
-        library: ndi::library(dir.path()),
+        library: library(),
+        port: 6060,
         keep_off: None,
     };
     let server = Server::with(dir.path(), Some(ndi));
@@ -943,9 +954,15 @@ fn a_spout_sender_is_on_the_wall_and_its_end_is_told() {
     let server = clip(dir.path());
     let troubles =
         |count| server.until(|state| state["troubles"].as_array().unwrap().len() == count);
-    let (dev, ctx) = help::device();
-    let program = help::sender(&dev, "wall-test", 640, 360);
-    program.write(&dev, &ctx, || help::fill(&ctx, &program.tex, 640, 360, 200));
+    let [width, height] = [640, 360];
+    let mut program = spout_out::Sender::open("wall-test").unwrap();
+    let picture = spout_out::Picture {
+        width,
+        height,
+        stride: width as usize * 4,
+        rgba: &[[200, 200, 200, 255]; 640 * 360].concat(),
+    };
+    program.send(picture).unwrap();
     server.wall([200; 3]);
     troubles(1);
     drop(program);

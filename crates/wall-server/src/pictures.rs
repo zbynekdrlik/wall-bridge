@@ -250,7 +250,8 @@ mod tests {
             pictures.look(names, now);
             assert_eq!(told.borrow().looks, looks, "{now}");
         }
-        pictures.used(&card.queue.submit([]).unwrap());
+        let nothing = card.device.create_command_encoder(&Default::default());
+        pictures.used(&card.submit(nothing).unwrap());
         assert_eq!(told.borrow().used, 1);
     }
 

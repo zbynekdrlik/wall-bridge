@@ -1,13 +1,13 @@
 //! Draws the wall, sixty pictures a second, each at its time.
 
 use crate::beat::Beat;
-use crate::ndi::Sender;
 use crate::patience::Waiting;
 use crate::pictures;
 use crate::pulse::Pulse;
 use crate::send::{self, Going};
 use anyhow::{Context, anyhow};
 use gpu_card::{Card, Ring, Still};
+use ndi_stream::Stream;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -56,7 +56,7 @@ pub struct Tools {
     pub fonts: PathBuf,
     /// The senders of pictures, by their names in the scenes.
     pub pictures: BTreeMap<String, String>,
-    pub sender: Option<Sender>,
+    pub stream: Option<Stream>,
 }
 
 /// Why the drawing has come to an end.
@@ -110,7 +110,7 @@ fn work(
     news: &mpsc::UnboundedSender<News>,
     pulse: &Pulse,
 ) -> anyhow::Result<End> {
-    let sender = tools.sender.take();
+    let stream = tools.stream.take();
     let card = &tools.card;
     let ring = Ring::new(card, SIZE[0], SIZE[1]).solid();
     // Not every picture of another program can go to another thread, so it is made here.
@@ -121,7 +121,7 @@ fn work(
         let sending = thread::Builder::new()
             .name("send".into())
             .spawn_scoped(scope, move || {
-                send::run(&take, sender.as_ref(), asked, news, pulse)
+                send::run(&take, stream.as_ref(), asked, news, pulse)
             })?;
         let drawn = draw(card, &ring, wall, orders, said, news, |going| {
             give.send(going).is_ok()

@@ -10,14 +10,14 @@ Owner, 1.1.2027: what other projects need too is kept in the stack projects (pic
 
 ## Parts
 - `crates/wall-core`: scenes, look, days and timing. `wall-api`: what the program says and is asked. `wall-draw`: a scene to a picture of the card (wgpu). `wall-server`: `wall-bridge.exe`. `wall-ui`: the page (Leptos, Trunk). `wall-tray`: `wall-bridge-tray.exe`.
-- `crates/spout-in` (Spout as a wgpu texture) and `crates/layers` wait here until vstack takes them over (vstack#223).
+- From vstack, all by one tag: `film-source`, `gpu-card`, `layers`, `lettering`, `ndi-stream`, `rig-service`, and on Windows `spout-in` (its `spout-out` is the sender of a test). Work goes to the card only with `gpu_card::Card::submit` (`clippy.toml`).
 - `installer/wall`: the look, the scenes and the other programs, as they are put on the computer. `installer/config.toml`: what belongs to the computer. `installer/app.ps1`: what there is to install, for the scripts of `wstack-install`, which the example `bundle` of `wall-server` writes beside it.
 
 ## Build and test
 - The page first, the program has it in itself: `cd crates/wall-ui && trunk build --release`.
 - The tests make films with `ffmpeg` 8 or later, named in `WALL_FFMPEG`; on dev1 `~/.cache/wall-bridge/ffmpeg` (`pip install imageio-ffmpeg==0.8.2`). Ubuntu's 6.1 cannot write DXV, and 7 writes films that cannot be read. They draw on a software card (lavapipe).
 - `cargo nextest run -p <crate>`; the page in a browser: `cargo build -p wall-server --example wall_fixture`, then `npx playwright test` in `e2e/`.
-- Before a push: `cargo fmt --all --check`, clippy `-D warnings` for the crates, for `x86_64-pc-windows-gnu` and for the page (`--target wasm32-unknown-unknown`). The runner's clippy is older and stricter: `cargo +1.98.1 clippy`. Targets and mingw are system-wide on dev1; do not install toolchains in the account.
+- Before a push: `cargo fmt --all --check`, clippy `-D warnings` for the crates, for `x86_64-pc-windows-gnu` (with `CXX_x86_64_pc_windows_gnu=/bin/true AR_x86_64_pc_windows_gnu=/bin/true`: dev1 has no mingw for the C++ of `spout-out`) and for the page (`--target wasm32-unknown-unknown`). The runner's clippy is older and stricter: `cargo +1.98.1 clippy`. Targets and mingw are system-wide on dev1; do not install toolchains in the account.
 - CI (`.github/workflows/ci.yml`) is the merge gate: also coverage (`.github/coverage-floor`), mutants of the diff in twenty parts, Windows with a real Spout sender and a real installation (`installer/tests/real-install.ps1`). It publishes `dev-latest` from dev and `v<version>` from main.
 
 ## Running
@@ -36,6 +36,6 @@ Owner, 1.1.2027: what other projects need too is kept in the stack projects (pic
 
 ## Related projects
 - songplayer (peer): the words of the songs; runs on songs-snv too. Tell it before anything on the wall changes.
-- wall-songs (peer): the songs wall on the same computer; wall-bridge takes its `gpu-card`.
+- wall-songs (peer): the songs wall on the same computer. Its NDI sources have the ports 5990 and 5995, ours has 6000.
 - vstack, wstack, nstack, airuleset (peers): the shared parts and the rules.
 - companion-updater#135: the keys of the Stream Deck.

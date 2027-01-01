@@ -19,6 +19,7 @@ ffmpeg = "ffmpeg/ffmpeg.exe"
 # [ndi]
 # name = "wall-bridge"
 # library = "nstack/nstack.dll"
+# port = 6000
 # keep_off = "10.77.7.0/24"
 
 # What the rig calls this computer, and its addresses there. Without it dcontroller does not know

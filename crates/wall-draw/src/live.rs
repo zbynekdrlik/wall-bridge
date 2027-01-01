@@ -1,6 +1,7 @@
 //! The pictures that other programs draw.
 
 use crate::reels::Frame;
+use gpu_card::Card;
 use layers::{Form, Picture};
 
 /// Where the pictures of other programs come from, by the names that they have in the scenes.
@@ -45,12 +46,11 @@ impl Sources {
     }
 
     /// The picture of the wall is with the card.
-    pub fn sent(&mut self, queue: &wgpu::Queue) {
+    pub fn sent(&mut self, card: &Card) {
         if self.taken.drain(..).count() == 0 {
             return;
         }
-        // It is done when everything before it is.
-        if let (Some(live), Some(work)) = (&mut self.live, queue.submit([])) {
+        if let (Some(live), Some(work)) = (&mut self.live, crate::nothing(card)) {
             live.used(&work);
         }
     }

@@ -13,7 +13,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # All but the page, which is a program of the browser. What is only for Windows the job there checks.
-  CRATES: -p layers -p spout-in -p wall-api -p wall-core -p wall-draw -p wall-server -p wall-tray
+  CRATES: -p wall-api -p wall-core -p wall-draw -p wall-server -p wall-tray
 
 jobs:
   fmt:
@@ -148,8 +148,8 @@ jobs:
         with: { name: page, path: crates/wall-ui/dist }
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/ffmpeg
-      - run: cargo clippy --workspace --all-targets --features spout-in/wgpu -- -D warnings
-      - run: cargo test --workspace --features spout-in/wgpu
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
       - run: cargo build --release --workspace
       - name: Bundle (the programs, the scenes, the installer) and its SHA256SUMS
         shell: pwsh

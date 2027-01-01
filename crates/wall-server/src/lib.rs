@@ -15,7 +15,6 @@ mod mcp;
 mod memory;
 #[cfg(windows)]
 mod memory_windows;
-mod ndi;
 mod owner;
 mod patience;
 mod pictures;
@@ -29,12 +28,13 @@ mod stills;
 pub mod store;
 mod views;
 
-use anyhow::{Context, anyhow};
-use config::{Config, Ndi};
+use anyhow::Context;
+use config::Config;
 use draw::Tools;
 use films::Films;
 use gpu_card::{Card, Wanted};
 use lines::{Lines, Pace, Program};
+use ndi_stream::Stream;
 use pulse::Pulse;
 use rig::Rig;
 use std::collections::BTreeSet;
@@ -104,15 +104,15 @@ pub async fn run(
         let (media, fonts) = (media.clone(), fonts.clone());
         let (part, ndi, pictures) = (config.card.clone(), config.ndi.clone(), sources.pictures);
         let open = move || {
-            let sender = ndi.as_ref().map(|Ndi { name, library, .. }| {
-                ndi::Sender::open(library, name).map_err(|why| anyhow!(why))
-            });
+            let stream = ndi
+                .as_ref()
+                .map(|ndi| Stream::open(&ndi.name, Some(ndi.port), draw::RATE, Some(&ndi.library)));
             Ok(Tools {
                 card: card(part.as_deref())?,
                 media: media.clone(),
                 fonts: fonts.clone(),
                 pictures: pictures.clone(),
-                sender: sender.transpose()?,
+                stream: stream.transpose()?,
             })
         };
         let (said, beats) = (lines.said.subscribe(), pulse.clone());

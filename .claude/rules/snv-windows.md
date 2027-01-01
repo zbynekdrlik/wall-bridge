@@ -1,6 +1,5 @@
 ---
 paths:
-  - "crates/spout-in/**"
   - "crates/wall-server/**"
   - "crates/wall-tray/**"
   - "installer/**"

@@ -31,6 +31,11 @@ pub struct Trouble {
     pub what: String,
 }
 
+/// Work with nothing in it: it takes what was written to the card, and is done when all before it is.
+fn nothing(card: &Card) -> Option<wgpu::SubmissionIndex> {
+    card.submit(card.device.create_command_encoder(&Default::default()))
+}
+
 /// What is needed to draw the wall, kept from one picture to the next.
 pub struct Wall {
     card: Card,
@@ -120,14 +125,13 @@ impl Wall {
         if let Some(live) = &mut self.live.live {
             live.look(&names, now);
         }
-        // What was written goes to the card only with some work.
-        self.card.queue.submit([]);
+        nothing(&self.card);
     }
 
     /// To be called when the work that [`Wall::draw`] wrote is with the card. Until it is done, no other
     /// program writes into the pictures in it.
     pub fn sent(&mut self) {
-        self.live.sent(&self.card.queue);
+        self.live.sent(&self.card);
     }
 
     /// Writes the work for one picture into `encoder`. What is not there yet is left out.

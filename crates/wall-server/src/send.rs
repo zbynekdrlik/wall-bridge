@@ -1,11 +1,11 @@
 //! Takes the pictures back from the card, sends them and counts them.
 
 use crate::count::Counter;
-use crate::draw::{News, RATE, SIZE};
+use crate::draw::{News, SIZE};
 use crate::memory;
-use crate::ndi::Sender;
 use crate::pulse::Pulse;
 use gpu_card::{Drawn, Picture, Still};
+use ndi_stream::{Frame, Stream};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
@@ -28,7 +28,7 @@ pub struct Going {
 /// Until no more pictures come. Whoever asks gets the next one.
 pub fn run(
     take: &Receiver<Going>,
-    sender: Option<&Sender>,
+    stream: Option<&Stream>,
     asked: &mut mpsc::Receiver<oneshot::Sender<Still>>,
     news: &mpsc::UnboundedSender<News>,
     pulse: &Pulse,
@@ -38,8 +38,15 @@ pub fn run(
     for going in take {
         let picture = going.drawn.wait()?;
         counter.drawn(going.wrote, going.began.elapsed(), going.missed);
-        if let Some(sender) = sender {
-            sender.send(&picture, SIZE, RATE);
+        if let Some(stream) = stream {
+            let [width, height] = SIZE;
+            stream.send(Frame {
+                width,
+                height,
+                stride: picture.stride(),
+                rgba: picture.rgba(),
+                solid: true,
+            })?;
         }
         pulse.beat();
         while let Ok(who) = asked.try_recv() {

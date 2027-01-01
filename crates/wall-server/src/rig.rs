@@ -171,6 +171,7 @@ mod tests {
             ndi: Some(Ndi {
                 name: "wall".into(),
                 library: "n.dll".into(),
+                port: 6060,
                 keep_off: None,
             }),
             machine: Some(Machine {

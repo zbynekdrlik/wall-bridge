@@ -4,13 +4,13 @@ description = "Draws what is on the wall at a moment: films, stills, colours and
 version.workspace = true
 edition.workspace = true
 
-# Shared parts come from their stacks by a pinned commit, until the releases are out.
+# Shared parts come from their stacks, each stack by one release.
 [dependencies]
 bytemuck = "1"
-film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.0" }
-gpu-card = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "9213577" }
-layers = { path = "../layers" }
-lettering = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "9213577" }
+film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
+gpu-card = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
+layers = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
+lettering = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
 wall-core = { path = "../wall-core" }
 
 [target.'cfg(windows)'.dependencies]
@@ -20,5 +20,5 @@ wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "d
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan"] }
 
 [dev-dependencies]
-film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.0", features = ["write"] }
+film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0", features = ["write"] }
 tempfile = "3"

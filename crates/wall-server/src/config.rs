@@ -31,8 +31,17 @@ pub struct Ndi {
     pub name: String,
     /// The file of the library that sends it.
     pub library: PathBuf,
+    /// Who shows the wall looks for it here again after a restart. No other source of the computer may
+    /// have the same one.
+    #[serde(default = "own_port")]
+    pub port: u16,
     /// The networks where it is not to appear, as nstack wants them: `10.77.7.0/24`.
     pub keep_off: Option<String>,
+}
+
+/// wall-songs has 5990 and 5995 on songs-snv, and Arena those from 5961 on.
+fn own_port() -> u16 {
+    6000
 }
 
 impl Default for Config {
@@ -62,10 +71,10 @@ impl Config {
         let config = toml::from_str(&text).map_err(|why| anyhow!("{}: {why}", name()));
         let mut config: Config = config?;
         config.ffmpeg = within(root, config.ffmpeg);
-        config.ndi = config.ndi.map(|ndi| Ndi {
-            library: within(root, ndi.library),
-            ..ndi
-        });
+        if let Some(ndi) = &mut config.ndi {
+            // Nobody looks for it anywhere else.
+            ndi.library = std::path::absolute(root.join(&ndi.library)).with_context(name)?;
+        }
         Ok(config)
     }
 }
@@ -111,7 +120,8 @@ keep_free_gb = 50
 
 [ndi]
 name = "wall"
-library = "nstack.dll"
+library = "/nstack.dll"
+port = 5999
 keep_off = "10.77.7.0/24"
 
 [machine]
@@ -126,7 +136,8 @@ addresses = ["10.77.9.26"]
             keep_free_gb: 50,
             ndi: Some(Ndi {
                 name: "wall".into(),
-                library: "nstack.dll".into(),
+                library: std::path::absolute("/nstack.dll").unwrap(),
+                port: 5999,
                 keep_off: Some("10.77.7.0/24".into()),
             }),
             machine: Some(Machine {
@@ -155,7 +166,8 @@ addresses = ["10.77.9.26"]
                 .unwrap_or("")
         });
         let all = read(&lines.collect::<Vec<_>>().join("\n")).unwrap();
-        assert!(all.ndi.unwrap().keep_off.is_some());
+        let ndi = all.ndi.unwrap();
+        assert!(ndi.keep_off.is_some() && ndi.port == own_port());
         assert!(all.machine.is_some() && all.card.is_some());
         assert_eq!(all.port, PORT);
     }

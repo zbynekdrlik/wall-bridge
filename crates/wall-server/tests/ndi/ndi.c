@@ -30,6 +30,10 @@ static void *turn(void *nothing) {
     return nothing;
 }
 
+const char *NDIlib_version(void) { return "NDI SDK LINUX 00:00:00 Jan  1 2027 6.0.0.0"; }
+bool NDIlib_is_supported_CPU(void) { return true; }
+void NDIlib_destroy(void) {}
+
 bool NDIlib_initialize(void) {
     pthread_t thread;
     return pthread_create(&thread, NULL, turn, NULL) == 0;
@@ -56,3 +60,27 @@ void NDIlib_send_destroy(void *source) {
     fputs("end\n", source);
     fclose(source);
 }
+
+// Without these no library is taken. Nobody calls them.
+#define NEVER(name) void name(void) { abort(); }
+NEVER(NDIlib_find_create_v2) NEVER(NDIlib_find_destroy) NEVER(NDIlib_find_get_current_sources)
+NEVER(NDIlib_find_wait_for_sources) NEVER(NDIlib_recv_create_v3) NEVER(NDIlib_recv_destroy)
+NEVER(NDIlib_recv_connect) NEVER(NDIlib_recv_capture_v3) NEVER(NDIlib_recv_free_video_v2)
+NEVER(NDIlib_recv_free_audio_v3) NEVER(NDIlib_recv_free_metadata) NEVER(NDIlib_recv_send_metadata)
+NEVER(NDIlib_recv_set_tally) NEVER(NDIlib_recv_get_performance) NEVER(NDIlib_recv_get_queue)
+NEVER(NDIlib_recv_get_no_connections) NEVER(NDIlib_recv_ptz_is_supported) NEVER(NDIlib_recv_ptz_zoom)
+NEVER(NDIlib_recv_ptz_zoom_speed) NEVER(NDIlib_recv_ptz_pan_tilt)
+NEVER(NDIlib_recv_ptz_pan_tilt_speed) NEVER(NDIlib_recv_ptz_store_preset)
+NEVER(NDIlib_recv_ptz_recall_preset) NEVER(NDIlib_recv_ptz_auto_focus) NEVER(NDIlib_recv_ptz_focus)
+NEVER(NDIlib_recv_ptz_focus_speed) NEVER(NDIlib_recv_ptz_white_balance_auto)
+NEVER(NDIlib_recv_ptz_white_balance_indoor) NEVER(NDIlib_recv_ptz_white_balance_outdoor)
+NEVER(NDIlib_recv_ptz_white_balance_oneshot) NEVER(NDIlib_recv_ptz_white_balance_manual)
+NEVER(NDIlib_recv_ptz_exposure_auto) NEVER(NDIlib_recv_ptz_exposure_manual)
+NEVER(NDIlib_recv_ptz_exposure_manual_v2) NEVER(NDIlib_send_send_video_async_v2)
+NEVER(NDIlib_send_send_audio_v3) NEVER(NDIlib_send_send_metadata) NEVER(NDIlib_send_get_tally)
+NEVER(NDIlib_send_clear_connection_metadata) NEVER(NDIlib_send_add_connection_metadata)
+NEVER(NDIlib_send_set_failover) NEVER(NDIlib_send_get_source_name) NEVER(NDIlib_framesync_create)
+NEVER(NDIlib_framesync_destroy) NEVER(NDIlib_framesync_capture_audio_v2)
+NEVER(NDIlib_framesync_free_audio_v2) NEVER(NDIlib_framesync_audio_queue_depth)
+NEVER(NDIlib_framesync_capture_video) NEVER(NDIlib_framesync_free_video)
+NEVER(NDIlib_send_get_no_connections)

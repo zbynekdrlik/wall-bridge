@@ -39,9 +39,9 @@ fn it_runs_until_it_is_asked_to_end_and_writes_its_log() {
     // The library lies in the folder, and what the program sends stays out of the sound's network.
     #[cfg(unix)]
     let ndi = {
-        ndi::library(root.path());
+        ndi::build(&root.path().join("ndi.so"));
         let source = root.path().join("source");
-        let ndi = "[ndi]\nlibrary = './ndi.so'\nkeep_off = '10.0.0.0/8'";
+        let ndi = "[ndi]\nlibrary = 'ndi.so'\nkeep_off = '10.0.0.0/8'";
         format!("{ndi}\nname = '{}'\n", source.display())
     };
     #[cfg(windows)]
