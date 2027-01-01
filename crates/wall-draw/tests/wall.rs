@@ -1059,3 +1059,17 @@ fn a_panel_that_hangs_turned_shows_the_same_as_one_that_does_not() {
         assert!(others < 20, "{others} points of the part are others");
     }
 }
+
+/// Its output shows a part of it, and no picture of the card has as many points as all of it.
+#[test]
+fn a_panel_with_a_shape_can_be_much_larger_than_its_output() {
+    let mut layout = apart();
+    let panel = &mut layout.panels[0];
+    panel.to[0].at = Place::from([-7900.0, 0.0, 16000.0, 100.0]);
+    // Without its right half, which begins at the 100th point of the output.
+    panel.shape = vec![vec![[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]]];
+    layout.panels.truncate(1);
+    let still = still_on(layout, &[colour("farba", WHITE, [0.0, 0.0, 1000.0, 400.0])]);
+    near(still.pixel(90, 50), WHITE, 0);
+    near(still.pixel(110, 50), BLACK, 0);
+}
