@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_core::{
-    Colour, Element, Fit, Layout, Look, Place, Said, Scene, Shadow, Source, Stage, Style, Words,
+    Backdrop, Colour, Element, Fit, Layout, Look, Place, Said, Scene, Shadow, Source, Stage, Style,
+    Words,
 };
 use wall_draw::{FORMAT, Newest, Stills, Wall};
 
@@ -945,6 +946,41 @@ fn panels_can_be_moved_while_a_scene_is_shown() {
     wall.wall.stand(&moved).unwrap();
     wall.stage.stand(&moved, 5.0);
     assert_eq!(count(&wall.draw(6.0), [40, 0, 50, 100], RED), 50 * 100);
+}
+
+#[test]
+fn the_photo_of_the_stage_is_behind_the_panels_where_people_look_and_nowhere_else() {
+    let mut layout = apart();
+    let all = Place::from([0.0, 0.0, 1000.0, 400.0]);
+    // White on the left half, blue on the right one.
+    layout.backdrop = Some(Backdrop {
+        file: "still.png".into(),
+        place: Some(all),
+        brightness: 0.5,
+    });
+    let stripe = colour("pás", RED, [0.0, 100.0, 100.0, 100.0]);
+    let still = still_on(layout.clone(), &[stripe]);
+    // No LED has anything of it.
+    assert_eq!(count(&still, [100, 0, 400, 300], BLACK), 400 * 300);
+    near(still.pixel(50, 50), RED, 0);
+    // Half as bright around the panels, and the panels are dark where the scene has nothing.
+    near(still.pixel(10, 310), [128, 128, 128, 255], 2);
+    near(still.pixel(490, 490), [0, 0, 128, 255], 2);
+    near(still.pixel(10, 375), RED, 0);
+    assert_eq!(count(&still, [50, 350, 50, 50], BLACK), 50 * 50);
+    assert_eq!(count(&still, [300, 350, 100, 50], BLACK), 100 * 50);
+
+    // One that is not there is told, and the scene is seen.
+    layout.backdrop.as_mut().unwrap().file = "nowhere.png".into();
+    let (_one, card) = card();
+    let media = media();
+    let mut stills = Stills::new(&card, &Arc::new(layout), media.path(), &fonts()).unwrap();
+    let stripe = colour("pás", RED, [0.0, 100.0, 100.0, 100.0]);
+    let (still, troubles) = stills.take(&scene(&[stripe]), &look()).unwrap();
+    near(still.pixel(10, 375), RED, 0);
+    near(still.pixel(10, 310), BLACK, 0);
+    let named: Vec<_> = troubles.iter().map(|one| one.element.as_str()).collect();
+    assert_eq!(named, ["fotka pódia"]);
 }
 
 #[test]

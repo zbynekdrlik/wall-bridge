@@ -172,9 +172,16 @@ impl One {
 /// Nobody can see a difference between the two, each in its look.
 pub fn is_alike(one: &Element, its: &Look, other: &Element, look: &Look) -> bool {
     let place = |one: &Element| (one.place, one.mapped, one.each, one.fit);
-    (one.source == other.source && place(one) == place(other) && one.on == other.on)
+    (one.source == other.source && place(one) == place(other))
+        && (&one.on, &one.arranged) == (&other.on, &other.arranged)
         && one.paint == other.paint
         && letters(one, its) == letters(other, look)
+}
+
+/// Both show this film, and the second one comes after the first.
+fn runs_on(one: &Element, other: &Element) -> bool {
+    let is_film = matches!(one.source, Source::File(_));
+    is_film && one.source == other.source && one.name == other.name
 }
 
 /// How the letters of an element are written, when it has some.
@@ -241,6 +248,9 @@ impl Stage {
                     false => one.leave(at, time, is_apart),
                 }
             }
+            // The same film in another place or of another look goes on and does not jump.
+            let film = |one: &&One| runs_on(&one.laid.element, element);
+            let since = others.iter().rfind(film).map_or(at, |one| one.since);
             self.ones.append(&mut others);
             if same.is_none() {
                 let text = match element.source {
@@ -254,7 +264,7 @@ impl Stage {
                 let mut one = One {
                     laid,
                     look: look.clone(),
-                    since: at,
+                    since,
                     time,
                     share: Ramp::stays(0.0),
                     veil: Ramp::stays(veil),
@@ -290,14 +300,16 @@ impl Stage {
         self.last = Some((scene, look.clone()));
     }
 
-    /// What of this scene is not on the wall now. Its films have to be open before the scene can come.
+    /// What of this scene is not on the wall now. Its films have to be open before the scene can come: one
+    /// that goes on is so already.
     pub fn lacks(&self, scene: &Scene, look: &Look, at: f64) -> Vec<Laid> {
         let is_there = |laid: &Laid| {
             let element = &laid.element;
             let mut ones = self.ones.iter().filter(|one| !one.share.is_gone(at));
             ones.any(|one| {
                 let its = &one.laid.element;
-                its.name == element.name && is_alike(its, &one.look, element, look)
+                let is_it = its.name == element.name && is_alike(its, &one.look, element, look);
+                is_it || runs_on(its, element)
             })
         };
         let laid = self.layout.lay(scene).into_iter();

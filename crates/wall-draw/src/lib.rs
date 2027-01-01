@@ -146,7 +146,62 @@ impl Wall {
             written.is_none_or(|written| written.is_done)
         };
         // All of them have to begin, so this does not stop at the first one.
-        elements.into_iter().filter(|one| !is_ready(*one)).count() == 0
+        let missing = elements.into_iter().filter(|one| !is_ready(*one)).count();
+        let is_there = |(frame, trouble): (Option<Frame>, Option<String>)| {
+            frame.is_some() || trouble.is_some()
+        };
+        self.photo().is_none_or(is_there) && missing == 0
+    }
+
+    /// The photo of the stage. None when nobody sees it.
+    fn photo(&mut self) -> Option<(Option<Frame>, Option<String>)> {
+        let layout = self.layout.clone();
+        let largest = layout
+            .backdrops()
+            .into_iter()
+            .map(|(from, to)| to.width / from.width);
+        let scale = largest.reduce(f32::max)?;
+        let backdrop = layout.backdrop.as_ref()?;
+        let [width, height] = layout.size;
+        let place = backdrop
+            .place
+            .unwrap_or(Place::from([0.0, 0.0, width, height]));
+        let which = Which {
+            file: &backdrop.file,
+            since: Some(0.0),
+        };
+        let size = [place.width * scale, place.height * scale];
+        let Now { frame, trouble } = self.reels.at(which, size, 0.0);
+        Some((frame, trouble))
+    }
+
+    /// What lies under the panels where people look at all of the stage: its photo, and the panels
+    /// themselves, dark.
+    fn under(&mut self, tell: &mut impl FnMut(String)) -> Vec<(Window, Vec<Layer>)> {
+        let Some((frame, trouble)) = self.photo() else {
+            return Vec::new();
+        };
+        trouble.into_iter().for_each(tell);
+        let (Some(backdrop), Some(frame)) = (&self.layout.backdrop, frame) else {
+            return Vec::new();
+        };
+        let mut views = Vec::new();
+        for (from, to) in self.layout.backdrops() {
+            let (place, cut) = fit(Fit::Cover, &backdrop.place.unwrap_or(from), frame.size);
+            let photo = Layer {
+                share: share(backdrop.brightness),
+                ..over(frame.picture.clone(), place, cut)
+            };
+            let (from, to) = (four(from), four(to));
+            views.push((Window { from, to }, vec![photo]));
+        }
+        let windows = self.layout.windows().into_iter();
+        views.extend(windows.filter(|window| window.is_overview).map(|window| {
+            let black = over(Picture::colour([0.0; 3]), window.from, Cut::default());
+            let (from, to) = (four(window.from), four(window.to));
+            (Window { from, to }, vec![black])
+        }));
+        views
     }
 
     /// Looks again for the films and fonts that could not be had. To be called when somebody asks for a
@@ -217,7 +272,6 @@ impl Wall {
                 None => groups.push(piece.into_iter().collect()),
             }
         }
-        self.reels.forget();
         self.letters.forget();
 
         let mut pieces = Vec::with_capacity(groups.len());
@@ -243,7 +297,14 @@ impl Wall {
             }
             pieces.extend(group);
         }
-        let mut views = self.views(&pieces);
+        let mut views = self.under(&mut |what| {
+            troubles.push(Trouble {
+                element: "fotka pódia".into(),
+                what,
+            });
+        });
+        self.reels.forget();
+        views.extend(self.views(&pieces));
         self.finish(&mut views);
         self.compose(encoder, to, Ground::Black, &views);
         troubles

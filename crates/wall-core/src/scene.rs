@@ -53,6 +53,8 @@ pub struct Element {
     pub on: Vec<String>,
     /// It is whole in each of those, and not one picture over all of them.
     pub each: bool,
+    /// It lies as the arrangement of this name on the stage says, and has nothing of the four above.
+    pub arranged: Option<String>,
     pub fit: Fit,
     /// Of the look, for words.
     pub style: Option<String>,
@@ -78,6 +80,7 @@ impl Element {
             mapped: false,
             on: Vec::new(),
             each: false,
+            arranged: None,
             fit: Fit::default(),
             style: None,
             paint: Paint::default(),
@@ -344,6 +347,9 @@ struct Written {
     on: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     each: bool,
+    /// The name of an arrangement of the stage, in the place of `place`, `mapped`, `on` and `each`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    arranged: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     turn: f32,
     #[serde(default, skip_serializing_if = "is_usual")]
@@ -393,7 +399,12 @@ impl TryFrom<Written> for Element {
                 return Err(format!("prvok „{}“ má naraz: {names}", is.name));
             }
         };
-        if is.place.is_none() && is.on.is_empty() {
+        let is_laid = is.place.is_some() || is.mapped || !is.on.is_empty() || is.each;
+        if is.arranged.is_some() && is_laid {
+            let what = "má arranged, tak nemôže mať aj place, mapped, on alebo each";
+            return Err(format!("prvok „{}“ {what}", is.name));
+        }
+        if is.place.is_none() && is.on.is_empty() && is.arranged.is_none() {
             return Err(format!("prvku „{}“ chýba place alebo on", is.name));
         }
         // Without a place there is nothing to turn: it would leave what it has to fill.
@@ -411,6 +422,7 @@ impl TryFrom<Written> for Element {
             mapped: is.mapped,
             on: is.on,
             each: is.each,
+            arranged: is.arranged,
             fit: is.fit,
             style: is.style,
             paint: is.paint,
@@ -437,6 +449,7 @@ impl From<Element> for Written {
             mapped: is.mapped,
             on: is.on,
             each: is.each,
+            arranged: is.arranged,
             turn: is.place.map_or(0.0, |is| is.turn),
             fit: is.fit,
             prepared: is.prepared,
@@ -470,6 +483,8 @@ pub enum Wrong {
     On(String, String),
     /// It is to be whole in each of several, and has a place of its own.
     Each(String),
+    /// It is to lie as this arrangement, which the stage has not.
+    Arranged(String, String),
     NoStyle(String),
     Style(String, String),
     /// Nobody can choose anything for it.
@@ -497,6 +512,12 @@ impl fmt::Display for Wrong {
                 f,
                 "prvok „{name}“ má byť na každom paneli zvlášť, tak nemôže mať svoje miesto"
             ),
+            Wrong::Arranged(name, arranged) => {
+                write!(
+                    f,
+                    "prvok „{name}“ má rozloženie „{arranged}“, ktoré pódium nemá"
+                )
+            }
             Wrong::NoStyle(name) => write!(f, "prvku „{name}“ chýba štýl písma"),
             Wrong::Style(name, style) => {
                 write!(
@@ -562,7 +583,11 @@ impl Scene {
             }
             let missing = element.on.iter().filter(|on| !layout.has(on));
             let missing: Vec<_> = missing.map(|on| Wrong::On(name(), on.clone())).collect();
-            if element.each && element.place.is_some() {
+            let arranged = element.arranged.as_ref();
+            let arranged = arranged.filter(|name| !layout.has_arrangement(name));
+            if let Some(arranged) = arranged {
+                wrong.push(Wrong::Arranged(name(), arranged.clone()));
+            } else if element.each && element.place.is_some() {
                 wrong.push(Wrong::Each(name()));
             } else if missing.is_empty() {
                 let laid = layout.put(element);

@@ -11,7 +11,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, timeout};
 use wall_api::{Code, Draft};
-use wall_core::{Day, Element, Look, Place, Scene, Source};
+use wall_core::{Day, Element, Layout, Look, Place, Scene, Source};
 use wstack_state::Failed;
 
 /// A picture on the page fits into this: half of the wall of the hall is as wide.
@@ -70,23 +70,32 @@ impl Views {
         let started = owner::prepared(book, key, day)
             .ok_or_else(|| Failed::new(Code::NotFound, format!("there is no scene {key:?}")))?;
         let what = format!("{day} {key}");
-        self.still(what, book, started.scene, started.look).await
+        let layout = book.stage.clone();
+        self.still(what, layout, started.scene, started.look).await
     }
 
     /// How a scene is that somebody is still at.
     pub async fn draft(&self, book: &Book, draft: Draft) -> Result<View, Failed<Code>> {
         let what = format!("a draft of {}", draft.scene.name);
         let look = Arc::new(draft.look);
-        self.still(what, book, draft.scene, look).await
+        self.still(what, book.stage.clone(), draft.scene, look)
+            .await
     }
 
-    /// A film or a still alone over the whole stage.
-    pub async fn medium(&self, book: &Book, file: String) -> Result<View, Failed<Code>> {
+    /// A film or a still alone, as it fills a place of this size, or all of the stage.
+    pub async fn medium(
+        &self,
+        book: &Book,
+        file: String,
+        size: Option<[f32; 2]>,
+    ) -> Result<View, Failed<Code>> {
         if !book.media.contains(&file) {
             let what = format!("there is no film {file:?}");
             return Err(Failed::new(Code::NotFound, what));
         }
-        let [width, height] = book.stage.size;
+        // Not as the panels show it: without the gaps between them.
+        let plain = Layout::plain(size.unwrap_or(book.stage.size));
+        let [width, height] = plain.size;
         let all = Place::from([0.0, 0.0, width, height]);
         let alone = Element::new(&file, Source::File(file.clone()), all);
         let alone = Scene {
@@ -95,20 +104,20 @@ impl Views {
             order: 0,
             elements: vec![alone],
         };
-        self.still(file, book, alone, Arc::default()).await
+        self.still(file, plain.into(), alone, Arc::default()).await
     }
 
     async fn still(
         &self,
         what: String,
-        book: &Book,
+        layout: Arc<Layout>,
         scene: Scene,
         look: Arc<Look>,
     ) -> Result<View, Failed<Code>> {
         let (who, still) = oneshot::channel();
         let asked = Asked {
             what,
-            layout: book.stage.clone(),
+            layout,
             scene,
             look,
             who,

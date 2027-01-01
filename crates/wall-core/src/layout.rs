@@ -3,7 +3,7 @@
 //! A scene is laid on the stage, and each panel shows the part of it that lies behind the panel. So a
 //! picture goes on behind a gap, and nothing is drawn there.
 
-use crate::{CANVAS, Element, Place, SCREEN, Scene};
+use crate::{Arrangement, CANVAS, Element, Place, SCREEN, Scene};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -30,6 +30,32 @@ pub struct Layout {
     /// Panels and spots that one name stands for.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub groups: BTreeMap<String, Vec<String>>,
+    /// Ways to lie on it that an element can take by name.
+    #[serde(default, rename = "arrangement", skip_serializing_if = "Vec::is_empty")]
+    pub arrangements: Vec<Arrangement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<Backdrop>,
+}
+
+/// A photo or a drawing of the stage. It lies behind the panels where people look at all of the stage, and
+/// no panel shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Backdrop {
+    /// From the folder of the films and pictures.
+    pub file: String,
+    /// Left, top, width, height on the stage, which it fills. Without it that is all of the stage.
+    #[serde(default, with = "maybe_four", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<[f32; 4]>"))]
+    pub place: Option<Place>,
+    /// 1 as it is, 0 nothing of it.
+    #[serde(
+        default = "whole",
+        skip_serializing_if = "is_whole",
+        serialize_with = "write_plain"
+    )]
+    pub brightness: f32,
 }
 
 /// A picture that leaves the computer.
@@ -248,6 +274,8 @@ impl Default for Layout {
                 .into(),
             spots: Vec::new(),
             groups: BTreeMap::new(),
+            arrangements: Vec::new(),
+            backdrop: None,
         }
     }
 }
@@ -275,6 +303,12 @@ pub enum Unfit {
     Shape(String),
     /// The group has a name in it that is no panel and no spot.
     Member(String, String),
+    /// The arrangement has no part.
+    NoPart(String),
+    /// The arrangement is to be on this, which the stage has not.
+    On(String, String),
+    /// The photo has no name, no size, or a brightness that is none.
+    Backdrop,
 }
 
 impl fmt::Display for Unfit {
@@ -309,6 +343,14 @@ impl fmt::Display for Unfit {
             Unfit::Member(group, name) => {
                 write!(f, "v skupine „{group}“ je „{name}“, čo na pódiu nie je")
             }
+            Unfit::NoPart(name) => write!(f, "rozloženie „{name}“ nemá ani jednu časť"),
+            Unfit::On(name, on) => {
+                write!(
+                    f,
+                    "rozloženie „{name}“ má byť na „{on}“, čo na pódiu nie je"
+                )
+            }
+            Unfit::Backdrop => write!(f, "fotka pódia nemá súbor, rozmer alebo jas od 0 do 1"),
         }
     }
 }
@@ -339,6 +381,8 @@ pub struct Window<'a> {
     pub to: Place,
     pub turn: Turn,
     pub brightness: f32,
+    /// For people, in an output that shows all of the stage.
+    pub is_overview: bool,
 }
 
 /// A name that an element can be on.
@@ -455,12 +499,10 @@ impl Layout {
         for (begin, output) in self.places() {
             let begin = begin.map(|side| side as f32);
             let size = output.size.map(|side| side as f32);
-            // As large as it fits, in the middle.
-            let scale = (size[0] / self.size[0]).min(size[1] / self.size[1]);
-            let edge = [0, 1].map(|side| (size[side] - self.size[side] * scale) / 2.0);
+            let (scale, edge) = self.seen_in(output);
             for panel in &self.panels {
                 let of_it = panel.to.iter().filter(|to| to.output == output.name);
-                let of_it = of_it.map(|to| (to.at, to.turn, panel.brightness));
+                let of_it = of_it.map(|to| (to.at, to.turn, panel.brightness, false));
                 let mut places: Vec<_> = of_it.collect();
                 if output.overview {
                     let at = Place::from([
@@ -469,23 +511,26 @@ impl Layout {
                         panel.place.width * scale,
                         panel.place.height * scale,
                     ]);
-                    places.push((at, Turn::NONE, 1.0));
+                    places.push((at, Turn::NONE, 1.0, true));
                 }
-                windows.extend(places.into_iter().filter_map(|(at, turn, brightness)| {
-                    let (to, part) = inside(&at.on_points(), size)?;
-                    Some(Window {
-                        panel,
-                        from: panel.place.upright(turn).part(part),
-                        map: panel.mapped().upright(turn).part(part),
-                        to: Place {
-                            left: to.left + begin[0],
-                            top: to.top + begin[1],
-                            ..to
-                        },
-                        turn,
-                        brightness,
-                    })
-                }));
+                windows.extend(places.into_iter().filter_map(
+                    |(at, turn, brightness, is_overview)| {
+                        let (to, part) = inside(&at.on_points(), size)?;
+                        Some(Window {
+                            panel,
+                            from: panel.place.upright(turn).part(part),
+                            map: panel.mapped().upright(turn).part(part),
+                            to: Place {
+                                left: to.left + begin[0],
+                                top: to.top + begin[1],
+                                ..to
+                            },
+                            turn,
+                            brightness,
+                            is_overview,
+                        })
+                    },
+                ));
             }
         }
         windows
@@ -511,7 +556,9 @@ impl Layout {
             output.overview && is_near
         };
         let overview = self.places().find(is_full);
-        overview.or_else(|| self.places().find(is_whole))
+        // What goes to panels has no photo behind them.
+        let whole = || self.places().find(is_whole);
+        overview.or_else(|| whole().filter(|_| self.backdrop.is_none()))
     }
 
     /// An output without a name that shows all of the stage and goes nowhere: a picture for the page.
@@ -536,6 +583,28 @@ impl Layout {
         }
     }
 
+    /// A stage of this size that is one panel, for a picture that is looked at alone.
+    pub fn plain(size: [f32; 2]) -> Layout {
+        let all = Place::from([0.0, 0.0, size[0], size[1]]);
+        let panel = Panel {
+            name: String::new(),
+            place: all,
+            map: None,
+            to: Vec::new(),
+            brightness: 1.0,
+            shape: Vec::new(),
+        };
+        Layout {
+            size,
+            outputs: Vec::new(),
+            panels: vec![panel],
+            spots: Vec::new(),
+            groups: BTreeMap::new(),
+            arrangements: Vec::new(),
+            backdrop: None,
+        }
+    }
+
     /// The same stage with only the output that shows all of it.
     pub fn view(&self) -> Layout {
         let whole = self.whole().map(|(_, output)| output.clone());
@@ -543,6 +612,33 @@ impl Layout {
             outputs: vec![whole.unwrap_or_else(|| self.overview())],
             ..self.clone()
         }
+    }
+
+    /// Where the photo of the stage is drawn, and what part of the stage it is for: once in every output
+    /// that shows all of it.
+    pub fn backdrops(&self) -> Vec<(Place, Place)> {
+        let outputs = self.places().filter(|(_, output)| output.overview);
+        let outputs = outputs.filter(|_| self.backdrop.is_some());
+        let all = outputs.map(|(begin, output)| {
+            let [left, top] = begin.map(|side| side as f32);
+            let (scale, edge) = self.seen_in(output);
+            let [width, height] = self.size.map(|side| side * scale);
+            let to = Place::from([left + edge[0], top + edge[1], width, height]);
+            (
+                Place::from([0.0, 0.0, self.size[0], self.size[1]]),
+                to.on_points(),
+            )
+        });
+        all.collect()
+    }
+
+    /// How large the stage is in an output that shows all of it, and where it begins there: as large as
+    /// it fits, in the middle.
+    fn seen_in(&self, output: &Output) -> (f32, [f32; 2]) {
+        let size = output.size.map(|side| side as f32);
+        let scale = (size[0] / self.size[0]).min(size[1] / self.size[1]);
+        let edge = [0, 1].map(|side| (size[side] - self.size[side] * scale) / 2.0);
+        (scale, edge)
     }
 
     fn named<'a>(&'a self, name: &str) -> Option<Spread<'a>> {
@@ -556,6 +652,11 @@ impl Layout {
     /// Whether an element can be on this.
     pub fn has(&self, name: &str) -> bool {
         self.groups.contains_key(name) || self.named(name).is_some()
+    }
+
+    /// Whether an element can lie as this.
+    pub fn has_arrangement(&self, name: &str) -> bool {
+        self.arrangements.iter().any(|one| one.name == name)
     }
 
     /// The panels and spots of these names, each of them once.
@@ -581,6 +682,9 @@ impl Layout {
     }
 
     pub(crate) fn put(&self, element: &Element) -> Vec<Laid> {
+        if let Some(name) = &element.arranged {
+            return self.arrange(element, name);
+        }
         let spreads = self.spreads(&element.on);
         let laid = |element: Element, place: Place, is_mapped: bool, on: &[&Spread]| {
             // On a spot it is seen wherever there is a panel.
@@ -703,7 +807,9 @@ impl Layout {
         let panels = self.panels.iter().map(|panel| &panel.name);
         let spots = self.spots.iter().map(|spot| &spot.name);
         let mut names = BTreeSet::new();
-        for name in panels.chain(spots).chain(self.groups.keys()) {
+        let arrangements = self.arrangements.iter().map(|one| &one.name);
+        let all = panels.chain(spots).chain(self.groups.keys());
+        for name in all.chain(arrangements) {
             if !names.insert(name) {
                 wrong.push(Unfit::Twice(name.clone()));
             }
@@ -721,6 +827,26 @@ impl Layout {
         for (group, members) in &self.groups {
             let missing = members.iter().filter(|name| self.named(name).is_none());
             wrong.extend(missing.map(|name| Unfit::Member(group.clone(), name.clone())));
+        }
+        for Arrangement { name, parts } in &self.arrangements {
+            if parts.is_empty() {
+                wrong.push(Unfit::NoPart(name.clone()));
+            }
+            let missing = parts.iter().flat_map(|part| &part.on);
+            let missing = missing.filter(|on| !self.has(on));
+            wrong.extend(missing.map(|on| Unfit::On(name.clone(), on.clone())));
+            let mut places = parts.iter().filter_map(|part| part.place);
+            if !places.all(|place| place.has_size()) {
+                wrong.push(Unfit::Place(name.clone()));
+            }
+        }
+        let is_right = |one: &Backdrop| {
+            let is_named = !one.file.trim().is_empty();
+            let has_size = one.place.is_none_or(|place| place.has_size());
+            is_named && has_size && (0.0..=1.0).contains(&one.brightness)
+        };
+        if !self.backdrop.as_ref().is_none_or(is_right) {
+            wrong.push(Unfit::Backdrop);
         }
         wrong
     }

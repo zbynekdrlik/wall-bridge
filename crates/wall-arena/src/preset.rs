@@ -110,6 +110,8 @@ pub fn stage(text: &str) -> Result<Stage, ArenaError> {
         spots: spots(&screens, &panels, is_placed),
         panels,
         groups: Default::default(),
+        arrangements: Vec::new(),
+        backdrop: None,
     };
     let names = (layout.panels.iter_mut().map(|one| &mut one.name))
         .chain(layout.spots.iter_mut().map(|one| &mut one.name));

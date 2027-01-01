@@ -1,7 +1,7 @@
 //! The films and stills that are on the wall, or will be there next. Each is read on a thread of its
 //! own, so whoever draws never waits for the disk.
 
-use film_source::{Facts, Kind, Player};
+use film_source::{Facts, Kind, Player, is_photo};
 use gpu_card::Card;
 use layers::{Form, Picture};
 use std::path::{Path, PathBuf};
@@ -57,11 +57,14 @@ impl Reels {
     }
 
     /// The picture that belongs to this moment. A film that nobody asked for is opened, for a place of
-    /// so many points. One that is shown twice and began at the same time is read once.
+    /// so many points. One that is shown twice and began at the same time is read once. A photo that has to
+    /// be read again for a larger place is seen as it is there until then.
     pub fn at(&mut self, which: Which, size: [f32; 2], now: f64) -> Now {
         let size = size.map(|side| side.clamp(1.0, FINEST) as u32);
+        // A film is the same for every place.
+        let is_film = !is_photo(Path::new(which.file));
         let is_it = |reel: &Reel, since: Option<f64>| {
-            let is_fine = reel.size[0] >= size[0] && reel.size[1] >= size[1];
+            let is_fine = is_film || (reel.size[0] >= size[0] && reel.size[1] >= size[1]);
             reel.file == which.file && reel.since == since && is_fine
         };
         let here = |since| self.reels.iter().position(|reel| is_it(reel, since));
@@ -81,13 +84,28 @@ impl Reels {
         let reel = &mut self.reels[index];
         reel.since = which.since;
         reel.is_used = true;
-        match &mut reel.film {
+        let mut it = match &mut reel.film {
             Ok(film) => film.at(&self.card, which.since.map_or(0.0, |since| now - since)),
             Err(why) => Now {
                 frame: None,
                 trouble: Some(why.clone()),
             },
+        };
+        if it.frame.is_none() && which.since.is_some() {
+            it.frame = self.coarse(&which);
         }
+        it
+    }
+
+    /// The same photo, read for a smaller place.
+    fn coarse(&mut self, which: &Which) -> Option<Frame> {
+        self.reels.iter_mut().find_map(|reel| {
+            let is_it = reel.file == which.file && reel.since == which.since;
+            let (.., frame) = reel.film.as_ref().ok()?.shown.as_ref().filter(|_| is_it)?;
+            let frame = frame.clone();
+            reel.is_used = true;
+            Some(frame)
+        })
     }
 
     /// Gives up the films of which nothing was ever seen: their files may be there now.
@@ -217,9 +235,39 @@ mod tests {
         assert_eq!(ask(Some(1.0), [100.0, 50.0]), 1);
         assert_eq!(ask(Some(1.0), [90.0, 50.0]), 1);
         assert_eq!(ask(Some(2.0), [90.0, 50.0]), 2);
-        // A still that was read for a small place is not fine enough for a large one.
-        assert_eq!(ask(Some(1.0), [101.0, 50.0]), 3);
-        assert_eq!(ask(Some(1.0), [100.0, 51.0]), 4);
+        // It is as fine for a large place as for a small one.
+        assert_eq!(ask(Some(1.0), [101.0, 51.0]), 2);
+    }
+
+    #[test]
+    fn a_photo_is_read_as_fine_as_it_is_seen() {
+        let card = Card::with(wgpu::Features::empty()).expect("a card");
+        let folder = tempfile::tempdir().unwrap();
+        let photo = "photo.png";
+        let still = gpu_card::Still {
+            width: 8,
+            height: 4,
+            rgba: vec![255; 8 * 4 * 4],
+        };
+        let file = std::fs::File::create(folder.path().join(photo)).unwrap();
+        still.write_png(file).unwrap();
+        let mut reels = Reels::new(&card, folder.path());
+        let which = Which {
+            file: photo,
+            since: Some(1.0),
+        };
+        let mut ask = |size: [f32; 2]| {
+            let now = reels.at(which.clone(), size, 2.0);
+            (reels.reels.len(), now.frame.is_some())
+        };
+        while !ask([100.0, 50.0]).1 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(ask([90.0, 50.0]), (1, true));
+        // One that was read for a small place is not fine enough for a large one, and is seen until the
+        // other one is there.
+        assert_eq!(ask([101.0, 50.0]), (2, true));
+        assert_eq!(ask([101.0, 51.0]), (3, true));
     }
 
     #[test]

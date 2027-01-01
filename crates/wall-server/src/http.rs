@@ -63,6 +63,14 @@ struct Name {
     file: String,
 }
 
+/// A place that a film fills.
+#[derive(Deserialize, JsonSchema)]
+struct Room {
+    width: u32,
+    height: u32,
+    file: String,
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct Part {
     file: String,
@@ -112,10 +120,25 @@ async fn draft(Shared(own): Shared<Own>, Body(draft): Body<Draft>) -> Answer {
     Ok(picture(view.packed, "no-store"))
 }
 
-/// A film or a still alone on the wall, for who chooses one.
+/// A film or a still alone, for who chooses one.
 async fn medium(Shared(own): Shared<Own>, Place(Name { file }): Place<Name>) -> Answer {
     let book = own.store.now();
-    Ok(shown(own.views.medium(&book, file).await?))
+    Ok(shown(own.views.medium(&book, file, None).await?))
+}
+
+/// The same as it fills a place of another shape.
+async fn fitted(Shared(own): Shared<Own>, Place(room): Place<Room>) -> Answer {
+    let Room {
+        width,
+        height,
+        file,
+    } = room;
+    if width == 0 || height == 0 {
+        return Err(Failed::new(Code::BadRequest, "a place has a size"));
+    }
+    let size = Some([width as f32, height as f32]);
+    let book = own.store.now();
+    Ok(shown(own.views.medium(&book, file, size).await?))
 }
 
 /// A film comes, one part after the other. How it goes on is in the state.
@@ -292,7 +315,13 @@ pub fn router(
         .api_route(
             "/media/{file}",
             get_with(medium, |op| {
-                op.summary("A film alone, as the wall shows it")
+                op.summary("A film alone, as it fills all of the stage")
+            }),
+        )
+        .api_route(
+            "/fitted/{width}/{height}/{file}",
+            get_with(fitted, |op| {
+                op.summary("A film alone, as it fills a place of this shape")
             }),
         )
         .api_route(

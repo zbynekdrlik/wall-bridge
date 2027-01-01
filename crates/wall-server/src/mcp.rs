@@ -219,7 +219,7 @@ impl Tools {
         let book = self.store.now();
         let mut all = Vec::new();
         for name in names {
-            let view = self.views.medium(&book, name.clone()).await;
+            let view = self.views.medium(&book, name.clone(), None).await;
             all.push(ContentBlock::text(name));
             match view {
                 Ok(view) => all.extend(shown(&view)),
