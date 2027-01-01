@@ -134,6 +134,9 @@ impl Owner {
                 });
             }
             Request::Watch { reply } => {
+                // Who asks may have heard of a change that has not been told here yet.
+                self.look_up();
+                self.tell();
                 let _ = reply.send(Watch {
                     state: self.state.clone(),
                     changes: self.changes.subscribe(),

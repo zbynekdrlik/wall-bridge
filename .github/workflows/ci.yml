@@ -120,9 +120,8 @@ jobs:
           if [ ! -s pr.diff ]; then echo "no changes of the crates"; exit 0; fi
           # The tests of a crate take 11 s at most; a change that hangs them costs 300 s without a limit.
           # The built page is not in git, and the copy for the mutants needs it.
-          # ndi.rs needs the library of nstack, and goes when vstack sends NDI on Windows (vstack#223).
           # The program of the icon is for Windows only, what it has of its own is in lib.rs.
-          cargo mutants $CRATES --exclude crates/wall-server/src/ndi.rs --exclude crates/wall-tray/src/main.rs --gitignore=false --in-diff pr.diff --baseline=skip --timeout 60 --test-tool=nextest --jobs 2 --sharding round-robin --shard ${{ matrix.shard }}/16 -- --all-targets
+          cargo mutants $CRATES --exclude crates/wall-tray/src/main.rs --gitignore=false --in-diff pr.diff --baseline=skip --timeout 60 --test-tool=nextest --jobs 2 --sharding round-robin --shard ${{ matrix.shard }}/16 -- --all-targets
 
   version:
     runs-on: ubuntu-latest

@@ -392,17 +392,17 @@ fn what_is_drawn_goes_over_the_network_until_it_is_turned_off() {
     // Blue, whole pictures, and that they are sixty a second is said with each.
     until(&|sent| sent.ends_with("2580x360 RGBX 60/1 kind 1 0,0,255\n"));
     assert!(!sent().contains("strange") && !sent().contains("end"));
-    for _ in 0..3 {
-        assert_eq!(turn(&server, r#"{"state": "off"}"#).0, 202);
+    for _ in 0..10 {
+        assert_eq!(turn(&server, r#"{"state": "off"}"#).1["state"], "off");
         assert!(sent().ends_with("\nend\n"));
         // The library is there for what still works in it.
         sleep(Duration::from_millis(50));
         assert!(sent().ends_with("\nend\n"));
-        assert_eq!(turn(&server, r#"{"state": "on"}"#).0, 202);
+        assert_eq!(turn(&server, r#"{"state": "on"}"#).1["state"], "on");
         until(&|sent| sent.ends_with(" 0,0,255\n"));
     }
     server.end();
-    assert_eq!(sent().matches("end\n").count(), 4);
+    assert_eq!(sent().matches("end\n").count(), 11);
     assert!(sent().ends_with("end\n"));
 }
 

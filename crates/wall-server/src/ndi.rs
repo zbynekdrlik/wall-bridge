@@ -40,8 +40,6 @@ pub struct Sender {
     source: *mut c_void,
     send: unsafe extern "C" fn(*mut c_void, *const Frame),
     end: unsafe extern "C" fn(*mut c_void),
-    /// Last: the functions are in it.
-    _library: Library,
 }
 
 // SAFETY: a source may be used from any thread, one at a time.
@@ -66,6 +64,8 @@ impl Sender {
                 .get(b"NDIlib_send_send_video_v2\0")
                 .map_err(failed)?;
             let end = *library.get(b"NDIlib_send_destroy\0").map_err(failed)?;
+            // It stays in the program for good: it has threads that go on when the source has ended.
+            std::mem::forget(library);
             if !start() {
                 return Err("the library does not start".into());
             }
@@ -78,12 +78,7 @@ impl Sender {
             if source.is_null() {
                 return Err(format!("no source {name:?} could be made"));
             }
-            Ok(Sender {
-                source,
-                send,
-                end,
-                _library: library,
-            })
+            Ok(Sender { source, send, end })
         }
     }
 
