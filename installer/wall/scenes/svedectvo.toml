@@ -6,3 +6,5 @@ fade = 1.5
 name = "klip"
 live = "songplayer"
 place = [341, -353.8, 1898.1, 1067.7]
+fade = 3
+swells = true

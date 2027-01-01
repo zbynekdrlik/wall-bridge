@@ -61,6 +61,13 @@ impl Days {
                 *is = chosen.value.into();
             }
         }
+        for index in 0..scene.elements.len() {
+            if let Source::FilmOf(name) = &scene.elements[index].source
+                && let Some(film) = scene.film(name)
+            {
+                scene.elements[index].source = film.clone();
+            }
+        }
         scene
     }
 }

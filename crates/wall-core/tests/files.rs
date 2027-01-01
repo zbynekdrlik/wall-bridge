@@ -104,6 +104,7 @@ fn a_scene_is_read_as_it_is_written() {
             prepared: true,
             gives_way: false,
             fade: None,
+            swells: false,
         }
     );
     assert_eq!(dark.source, Source::Colour(Colour([0, 0, 0])));
@@ -160,6 +161,14 @@ place = [0.0, 1.0, 2.0, 3.0]
 "##;
     let scene: Scene = toml::from_str(plain).unwrap();
     assert_eq!(toml::to_string(&scene).unwrap(), plain);
+    for more in ["swells = true", "turn = 180.0"] {
+        let more = format!("{plain}{more}\n");
+        let scene: Scene = toml::from_str(&more).unwrap();
+        assert_eq!(toml::to_string(&scene).unwrap(), more);
+    }
+    let of = plain.replace("colour = \"#102030\"", "film_of = \"b\"");
+    let scene: Scene = toml::from_str(&of).unwrap();
+    assert_eq!(toml::to_string(&scene).unwrap(), of);
     for paint in [
         "share = 0.5",
         "brightness = 0.5",
@@ -249,6 +258,11 @@ fn what_cannot_be_right_is_named_with_its_element() {
     for (index, name) in [(1, "stmavenie"), (3, "klip"), (4, "vers")] {
         let fixed = wrong(|s| s.elements[index].prepared = true);
         assert_eq!(fixed, [Wrong::Prepared(at(name))]);
+    }
+    // There is none of this name, it has a text, and it would be its own.
+    for of in ["nikto", "nazov", "stmavenie"] {
+        let lost = wrong(|s| s.elements[1].source = Source::FilmOf(of.into()));
+        assert_eq!(lost, [Wrong::NoFilm(at("stmavenie"), at(of))]);
     }
     for fade in [-0.1, 10.1, f32::NAN] {
         assert_eq!(wrong(|s| s.fade = fade), [Wrong::Fade(None)], "{fade}");
@@ -347,6 +361,19 @@ fn a_scene_gets_what_was_chosen_and_stays_what_it_is() {
     same.elements[0].source = kazen().elements[0].source.clone();
     same.elements[2].source = kazen().elements[2].source.clone();
     assert_eq!(same, kazen());
+}
+
+/// The same film twice on the wall, chosen once.
+#[test]
+fn the_film_of_another_element_is_the_one_that_was_chosen_for_it() {
+    let mut twice = kazen();
+    twice.elements[1].source = Source::FilmOf("pozadie".into());
+    assert_eq!(twice.check(&look()), []);
+    let scene = days().resolve(day("2027-01-03"), "kazen", &twice);
+    assert_eq!(scene.elements[1].source, Source::File("a.mov".into()));
+    // Nothing was chosen: the one that the scene has.
+    let scene = days().resolve(day("2026-01-01"), "kazen", &twice);
+    assert_eq!(scene.elements[1].source, kazen().elements[0].source);
 }
 
 #[test]

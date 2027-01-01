@@ -121,6 +121,7 @@ mod tests {
             prepared,
             gives_way: false,
             fade: None,
+            swells: false,
         };
         let scene = |key: &str, elements: &[Element]| Named {
             key: key.into(),

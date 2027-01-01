@@ -43,6 +43,7 @@ impl Stills {
             text: "",
             share: 1.0,
             adds: false,
+            size: 1.0,
             since: 0.0,
         });
         let shown: Vec<_> = shown.collect();

@@ -52,12 +52,17 @@ pub struct Element {
     pub gives_way: bool,
     /// Instead of the time of the scene.
     pub fade: Option<f32>,
+    /// It does not mix with the one before it on its spot: that one goes first. Each of them is larger
+    /// the less it is seen.
+    pub swells: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
     /// A film or a still, from the folder of the media.
     File(String),
+    /// The same as the element of this name, also when people choose another film for that one.
+    FilmOf(String),
     Text(String),
     Colour(Colour),
     /// The picture of another program, by the name that it has here.
@@ -182,6 +187,8 @@ struct Written {
     #[serde(skip_serializing_if = "Option::is_none")]
     file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    film_of: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     colour: Option<Colour>,
@@ -203,6 +210,8 @@ struct Written {
     gives_way: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     fade: Option<f32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    swells: bool,
     #[serde(default, skip_serializing_if = "is_plain")]
     paint: Paint,
 }
@@ -221,6 +230,7 @@ impl TryFrom<Written> for Element {
     fn try_from(is: Written) -> Result<Element, String> {
         let found = [
             is.file.map(|file| ("file", Source::File(file))),
+            is.film_of.map(|name| ("film_of", Source::FilmOf(name))),
             is.text.map(|text| ("text", Source::Text(text))),
             is.colour.map(|colour| ("colour", Source::Colour(colour))),
             is.live.map(|live| ("live", Source::Live(live))),
@@ -230,7 +240,7 @@ impl TryFrom<Written> for Element {
         let source = match found.len() {
             1 => found.remove(0).1,
             0 => {
-                let choice = "file, text, colour, live, words";
+                let choice = "file, film_of, text, colour, live, words";
                 return Err(format!("prvku „{}“ chýba jedno z: {choice}", is.name));
             }
             _ => {
@@ -256,6 +266,7 @@ impl TryFrom<Written> for Element {
             prepared: is.prepared,
             gives_way: is.gives_way,
             fade: is.fade,
+            swells: is.swells,
         })
     }
 }
@@ -265,6 +276,7 @@ impl From<Element> for Written {
         let mut written = Written {
             name: is.name,
             file: None,
+            film_of: None,
             text: None,
             colour: None,
             live: None,
@@ -276,10 +288,12 @@ impl From<Element> for Written {
             prepared: is.prepared,
             gives_way: is.gives_way,
             fade: is.fade,
+            swells: is.swells,
             paint: is.paint,
         };
         match is.source {
             Source::File(file) => written.file = Some(file),
+            Source::FilmOf(name) => written.film_of = Some(name),
             Source::Text(text) => written.text = Some(text),
             Source::Colour(colour) => written.colour = Some(colour),
             Source::Live(live) => written.live = Some(live),
@@ -299,6 +313,8 @@ pub enum Wrong {
     Style(String, String),
     /// Nobody can choose anything for it.
     Prepared(String),
+    /// It is to show the film of this other one, which has none.
+    NoFilm(String, String),
     /// Of the scene, when no element is named.
     Fade(Option<String>),
     Share(String),
@@ -322,6 +338,12 @@ impl fmt::Display for Wrong {
                     "prvok „{name}“ sa nedá pripravovať, nie je to súbor ani text"
                 )
             }
+            Wrong::NoFilm(name, of) => {
+                write!(
+                    f,
+                    "prvok „{name}“ má mať film prvku „{of}“, ktorý film nemá"
+                )
+            }
             Wrong::Fade(None) => write!(f, "prechod scény musí mať 0 až {LONGEST} sekúnd"),
             Wrong::Fade(Some(name)) => {
                 write!(f, "prechod prvku „{name}“ musí mať 0 až {LONGEST} sekúnd")
@@ -334,6 +356,14 @@ impl fmt::Display for Wrong {
 impl std::error::Error for Wrong {}
 
 impl Scene {
+    /// The film or still of the element of this name.
+    pub(crate) fn film(&self, name: &str) -> Option<&Source> {
+        let mut sources = (self.elements.iter())
+            .filter(|element| element.name == name)
+            .map(|element| &element.source);
+        sources.find(|source| matches!(source, Source::File(_)))
+    }
+
     /// All that cannot be right in it.
     pub fn check(&self, look: &Look) -> Vec<Wrong> {
         let in_time = |fade: f32| (0.0..=LONGEST).contains(&fade);
@@ -371,6 +401,11 @@ impl Scene {
             let can_be_chosen = matches!(element.source, Source::File(_) | Source::Text(_));
             if element.prepared && !can_be_chosen {
                 wrong.push(Wrong::Prepared(name()));
+            }
+            if let Source::FilmOf(of) = &element.source
+                && self.film(of).is_none()
+            {
+                wrong.push(Wrong::NoFilm(name(), of.clone()));
             }
             if !element.fade.is_none_or(in_time) {
                 wrong.push(Wrong::Fade(Some(name())));

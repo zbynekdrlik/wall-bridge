@@ -7,6 +7,15 @@ name = "film"
 file = "Festive Scenes Engage - Slow - 4K.part.mov"
 place = [-368.1, -651.6, 2956.8, 1663.2]
 prepared = true
+fade = 0.7
+
+# Ten istý film ešte raz, hore nohami: svetlo je potom na oboch stranách steny.
+[[element]]
+name = "film otočený"
+film_of = "film"
+place = [-34.8, -565.2, 2649.6, 1490.4]
+turn = 180
+paint = { share = 0.45 }
 
 [[element]]
 name = "názov kázne"

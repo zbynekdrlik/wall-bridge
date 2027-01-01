@@ -96,6 +96,7 @@ impl Views {
             prepared: false,
             gives_way: false,
             fade: None,
+            swells: false,
         };
         let alone = Scene {
             name: String::new(),

@@ -90,7 +90,7 @@ impl Wall {
             }
             Source::Text(text) => is_written(element, look, text),
             Source::Words(which) => is_written(element, look, said.get(*which)),
-            Source::Colour(_) | Source::Live(_) => true,
+            Source::Colour(_) | Source::Live(_) | Source::FilmOf(_) => true,
         };
         // All of them have to begin, so this does not stop at the first one.
         elements.into_iter().filter(|one| !is_ready(*one)).count() == 0
@@ -265,6 +265,8 @@ impl Wall {
                 let picture = Picture::colour(number(*colour));
                 (picture, element.place, Cut::default())
             }
+            // Which film that is stands in the scene that was made for the day.
+            Source::FilmOf(name) => return Err(format!("prvok „{name}“ film nemá")),
             Source::Live(name) => {
                 let newest = self.live.newest(name);
                 if let Some(what) = newest.trouble {
@@ -279,6 +281,7 @@ impl Wall {
                 (picture, place, cut)
             }
         };
+        let place = grown(&place, &element.place, one.size);
         Ok(Some(Layer {
             picture,
             place: layers::Place {
@@ -365,14 +368,27 @@ fn fit(fit: Fit, place: &Place, [width, height]: [f32; 2]) -> (Place, Cut) {
     }
 }
 
+fn middle(place: &Place) -> [f32; 2] {
+    [
+        place.left + place.width / 2.0,
+        place.top + place.height / 2.0,
+    ]
+}
+
+/// So many times as large, away from the middle of the whole place.
+fn grown(part: &Place, whole: &Place, size: f32) -> Place {
+    let [x, y] = middle(whole);
+    Place {
+        left: x + (part.left - x) * size,
+        top: y + (part.top - y) * size,
+        width: part.width * size,
+        height: part.height * size,
+        turn: part.turn,
+    }
+}
+
 /// Letters turn around the middle of their box, not around their own.
 fn turned(letters: &Place, place: &Place) -> Place {
-    let middle = |place: &Place| {
-        [
-            place.left + place.width / 2.0,
-            place.top + place.height / 2.0,
-        ]
-    };
     let (own, [x, y]) = (middle(letters), middle(place));
     let (right, down) = (own[0] - x, own[1] - y);
     let (sin, cos) = place.turn.to_radians().sin_cos();

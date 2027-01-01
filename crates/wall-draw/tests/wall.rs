@@ -109,6 +109,7 @@ fn element(name: &str, source: Source, [left, top, width, height]: [f32; 4]) -> 
         prepared: false,
         gives_way: false,
         fade: None,
+        swells: false,
     }
 }
 
@@ -454,6 +455,8 @@ fn a_film_that_was_looked_for_ahead_is_in_the_first_picture() {
         wall.look_ahead(&stage.at(1.0), 1.0);
         std::thread::sleep(Duration::from_millis(20));
     }
+    // Who looks for it only now does not find it.
+    std::fs::remove_file(media.path().join("red.mov")).unwrap();
     let mut encoder = card.device.create_command_encoder(&Default::default());
     let troubles = wall.draw(&mut encoder, &ring.view, &stage.at(1.0), 1.0);
     assert_eq!(troubles, []);
@@ -653,4 +656,40 @@ fn a_film_that_is_damaged_further_on_stays_when_somebody_asks_again() {
     let (still, troubles) = wall.draw_with(1.5);
     near(still.pixel(10, 10), RED, 0);
     assert_eq!(troubles.len(), 1, "{troubles:?}");
+}
+
+/// A film and letters, each around the middle of its own place.
+#[test]
+fn what_swells_is_larger_while_it_comes() {
+    let (_one, card) = card();
+    let media = media();
+    let mut wall = Live::new(&card, media.path());
+    let mut square = film("film", "red.mov", [800.0, 130.0, 100.0, 100.0]);
+    let mut word = text("text", "MIER", [1720.0, 0.0, 860.0, 360.0]);
+    for one in [&mut square, &mut word] {
+        (one.fade, one.swells) = (Some(10.0), true);
+    }
+    wall.go(scene(&[square, word]), 0.0);
+    // Half of it is seen, and it is larger by a twentieth: by 2.5 points on each side.
+    let half = wall.draw(7.5);
+    for (x, red) in [(796, 0), (799, 128), (900, 128), (904, 0)] {
+        near(half.pixel(x, 180), [red, 0, 0, 255], 2);
+    }
+    near(half.pixel(850, 128), [128, 0, 0, 255], 2);
+    let whole = wall.draw(10.0);
+    near(whole.pixel(799, 180), BLACK, 0);
+    near(whole.pixel(801, 180), RED, 0);
+    // The letters too: the columns from the first to the last that has something of them.
+    let wide = |still: &Still| {
+        let has_some = |x: &u32| (0..360).any(|y| still.pixel(*x, y) != BLACK);
+        let mut columns = (1720..2580).filter(has_some);
+        (columns.next().unwrap(), columns.next_back().unwrap())
+    };
+    let ((from, to), (left, right)) = (wide(&half), wide(&whole));
+    let larger = f64::from(to - from) / f64::from(right - left);
+    assert!((1.03..1.07).contains(&larger), "{larger}");
+    assert!(
+        (from + to).abs_diff(left + right) <= 4,
+        "{from} {to}, {left} {right}"
+    );
 }

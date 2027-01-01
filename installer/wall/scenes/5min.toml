@@ -19,12 +19,16 @@ paint = { vignette = { from = 0.25, to = 1, share = 1 } }
 name = "holubica"
 file = "holubica_B.png"
 place = [2381, 83, 97, 97]
+fade = 3
+swells = true
 paint = { share = 0.35 }
 
 [[element]]
 name = "logo"
 file = "NEW LEVEL grafika-01.png"
 place = [2180, 94.7, 255.2, 170.7]
+fade = 3
+swells = true
 paint = { share = 0.35 }
 
 [[element]]
@@ -33,6 +37,7 @@ words = "title"
 place = [1720, 300, 835, 45]
 style = "názov piesne"
 fade = 3
+swells = true
 
 [[element]]
 name = "titulky"
@@ -47,4 +52,6 @@ name = "odpočet"
 words = "countdown"
 place = [870, 40, 840, 260]
 style = "odpočet"
+fade = 3
+swells = true
 paint = { share = 0.6 }

@@ -7,6 +7,7 @@ name = "film"
 file = "Chromatic Grunge Hope - Slow - 4K.mov"
 place = [-15.6, -554.4, 2611.2, 1468.8]
 prepared = true
+fade = 0.7
 paint = { share = 0.9 }
 
 [[element]]

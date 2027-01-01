@@ -20,4 +20,6 @@ name = "odpočet"
 words = "countdown"
 place = [870, 0, 840, 360]
 style = "odpočet"
+fade = 3
+swells = true
 paint = { share = 0.7 }

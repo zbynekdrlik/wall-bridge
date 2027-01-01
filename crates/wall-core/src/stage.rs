@@ -3,6 +3,12 @@
 use crate::{Element, Look, Said, Scene, Source, Style, Words};
 use std::sync::Arc;
 
+/// How much larger than it is meant an element is that swells, when nothing of it is seen any more.
+const SWOLLEN: f32 = 0.2;
+/// Of the time of a change: until then what swells has gone, and from then on it comes.
+const GONE: f32 = 0.4;
+const COMES: f32 = 0.5;
+
 /// The wall. All times are in seconds of one clock, which only the caller has.
 #[derive(Debug, Clone, Default)]
 pub struct Stage {
@@ -24,6 +30,8 @@ pub struct Shown<'a> {
     /// It turns into the one before it, or that one into it. Such a group is put together by adding, and
     /// then laid over what is under it, so nothing under it is seen through a change.
     pub adds: bool,
+    /// How large it is, around the middle of its place: 1 as it is meant.
+    pub size: f32,
     /// When it came. A film runs since then.
     pub since: f64,
 }
@@ -100,6 +108,34 @@ impl One {
         self.share.at(at) * veil
     }
 
+    fn size(&self, at: f64) -> f32 {
+        let hidden = 1.0 - self.share.at(at);
+        // Slower the nearer it is to the size that is meant.
+        let more = if self.element.swells { SWOLLEN } else { 0.0 };
+        1.0 + more * hidden * hidden
+    }
+
+    /// It goes, in a change that takes this long.
+    fn leave(&mut self, at: f64, time: f32) {
+        let time = if self.element.swells {
+            time * GONE
+        } else {
+            time
+        };
+        self.share.turn(0.0, at, time);
+    }
+
+    /// It comes, or comes back.
+    fn come(&mut self, at: f64) {
+        let (wait, time) = match self.element.swells {
+            true => (self.time * COMES, self.time * (1.0 - COMES)),
+            false => (0.0, self.time),
+        };
+        // Who is still seen has nobody to wait for.
+        let wait = if self.share.at(at) == 0.0 { wait } else { 0.0 };
+        self.share.turn(1.0, at + f64::from(wait), time);
+    }
+
     fn is_leaving(&self) -> bool {
         self.share.to == 0.0
     }
@@ -157,13 +193,13 @@ impl Stage {
             for mut one in old.extract_if(.., is_namesake) {
                 if !is_there && is_alike(&one.element, &one.look, &element, look) {
                     is_there = true;
-                    if one.is_leaving() {
-                        one.share.turn(1.0, at, time);
-                    }
                     (one.element, one.time) = (element.clone(), time);
                     one.look = look.clone();
+                    if one.is_leaving() {
+                        one.come(at);
+                    }
                 } else {
-                    one.share.turn(0.0, at, time);
+                    one.leave(at, time);
                 }
                 self.ones.push(one);
             }
@@ -176,26 +212,28 @@ impl Stage {
                     text: text.into(),
                     share: Ramp::stays(1.0),
                 });
-                self.ones.push(One {
+                let mut one = One {
                     element,
                     look: look.clone(),
                     since: at,
                     time,
-                    share: Ramp {
-                        from: 0.0,
-                        to: 1.0,
-                        began: at,
-                        time,
-                    },
+                    share: Ramp::stays(0.0),
                     veil: Ramp::stays(veil),
                     says: says.into_iter().collect(),
-                });
+                };
+                one.come(at);
+                self.ones.push(one);
             }
         }
         // What the new scene does not have goes where it was: above the one that it lay on.
         for mut one in old {
             if !one.is_leaving() {
-                one.share.turn(0.0, at, scene.fade);
+                let time = if one.element.swells {
+                    one.time
+                } else {
+                    scene.fade
+                };
+                one.leave(at, time);
             }
             let name = &one.element.name;
             let under = names.iter().take_while(|other| *other != name).last();
@@ -259,7 +297,7 @@ impl Stage {
     pub fn at(&self, at: f64) -> Vec<Shown<'_>> {
         let mut shown: Vec<Shown<'_>> = Vec::with_capacity(self.ones.len());
         for one in &self.ones {
-            let share = one.share(at);
+            let (share, size) = (one.share(at), one.size(at));
             let mut show = |text, share| {
                 if share > 0.0 {
                     let before = shown.last();
@@ -269,6 +307,7 @@ impl Stage {
                         text,
                         share,
                         adds: before.is_some_and(|other| other.element.name == one.element.name),
+                        size,
                         since: one.since,
                     });
                 }
@@ -312,6 +351,7 @@ mod tests {
                 prepared: false,
                 gives_way: false,
                 fade: None,
+                swells: false,
             };
             let scene = Scene {
                 name: String::new(),

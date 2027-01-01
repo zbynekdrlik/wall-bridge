@@ -29,6 +29,7 @@ fn colour(name: &str) -> Element {
         prepared: false,
         gives_way: false,
         fade: None,
+        swells: false,
     }
 }
 
@@ -489,4 +490,77 @@ fn the_same_words_go_on_through_a_change_of_the_scene() {
         20.25,
         &[("line:a", 0.75, false), ("line:a", 0.25, true)],
     );
+}
+
+fn swelling(mut element: Element, fade: f32) -> Element {
+    (element.fade, element.swells) = (Some(fade), true);
+    element
+}
+
+/// The name, the share and the size of what is seen.
+fn sizes(stage: &Stage, at: f64) -> Vec<(String, f32, f32)> {
+    let round = |number: f32| (number * 1000.0).round() / 1000.0;
+    let shown = stage.at(at);
+    let shown = shown.iter().zip(seen(stage, at));
+    shown
+        .map(|(one, (name, share, _))| (name, round(share), round(one.size)))
+        .collect()
+}
+
+/// As the logo and the texts do in Arena: the old one goes and grows, then the new one comes and shrinks
+/// to its size. Two texts are never mixed.
+#[test]
+fn what_swells_waits_until_the_one_before_it_has_gone() {
+    let mut stage = Stage::default();
+    go(
+        &mut stage,
+        scene(0.0, &[swelling(file("text", "a"), 0.0)]),
+        0.0,
+    );
+    assert_eq!(sizes(&stage, 1.0), [("text:a".into(), 1.0, 1.0)]);
+    go(
+        &mut stage,
+        scene(1.0, &[swelling(file("text", "b"), 10.0)]),
+        10.0,
+    );
+    for (at, wanted) in [
+        (10.0, vec![("text:a".into(), 1.0, 1.0)]),
+        (12.0, vec![("text:a".into(), 0.5, 1.05)]),
+        (14.0, vec![]),
+        (15.0, vec![]),
+        (17.5, vec![("text:b".into(), 0.5, 1.05)]),
+        (20.0, vec![("text:b".into(), 1.0, 1.0)]),
+    ] {
+        assert_eq!(sizes(&stage, at), wanted, "{at}");
+    }
+    // A scene without it: it goes in its own time, not in that of the scene.
+    go(&mut stage, scene(1.0, &[]), 30.0);
+    assert_eq!(sizes(&stage, 32.0), [("text:b".into(), 0.5, 1.05)]);
+    assert_eq!(sizes(&stage, 34.0), []);
+}
+
+#[test]
+fn what_swells_and_is_wanted_again_comes_back_at_once() {
+    let logo = || scene(1.0, &[swelling(colour("logo"), 10.0)]);
+    let mut stage = Stage::default();
+    go(&mut stage, logo(), 0.0);
+    go(&mut stage, scene(1.0, &[]), 20.0);
+    go(&mut stage, logo(), 22.0);
+    assert_eq!(sizes(&stage, 22.0), [("logo".into(), 0.5, 1.05)]);
+    assert_eq!(sizes(&stage, 24.5), [("logo".into(), 0.75, 1.013)]);
+    assert_eq!(sizes(&stage, 27.0), [("logo".into(), 1.0, 1.0)]);
+    // It is the same one: it goes on, and does not swell.
+    go(&mut stage, logo(), 40.0);
+    assert_eq!(sizes(&stage, 41.0), [("logo".into(), 1.0, 1.0)]);
+}
+
+/// A verse hides it, and the name of the sermon does not swell for that.
+#[test]
+fn who_gives_way_stays_as_large_as_it_is() {
+    let mut title = swelling(colour("title"), 1.0);
+    title.gives_way = true;
+    let mut stage = Stage::default();
+    go(&mut stage, scene(1.0, &[title]), 0.0);
+    hear(&mut stage, Words::Verse, "Ján", 10.0);
+    assert_eq!(sizes(&stage, 10.5), [("title".into(), 0.5, 1.0)]);
 }
