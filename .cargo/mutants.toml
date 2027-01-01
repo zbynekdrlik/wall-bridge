@@ -1,0 +1,6 @@
+# Only Windows compiles these files and only its tests run them (job windows-build). On Linux, where
+# the mutants are tested, every change in them would pass.
+exclude_globs = [
+    "crates/wall-server/src/memory_windows.rs",
+    "crates/wall-server/src/spout.rs",
+]

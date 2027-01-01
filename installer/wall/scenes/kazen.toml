@@ -1,0 +1,44 @@
+name = "Kázeň"
+order = 100
+fade = 1.5
+
+[[element]]
+name = "film"
+file = "Festive Scenes Engage - Slow - 4K.part.mov"
+place = [-368.1, -651.6, 2956.8, 1663.2]
+prepared = true
+fade = 0.7
+
+# Ten istý film ešte raz, hore nohami: svetlo je potom na oboch stranách steny.
+[[element]]
+name = "film otočený"
+film_of = "film"
+place = [-34.8, -565.2, 2649.6, 1490.4]
+turn = 180
+paint = { share = 0.45 }
+
+[[element]]
+name = "názov kázne"
+text = ""
+place = [40, 20, 2500, 320]
+style = "názov kázne"
+prepared = true
+gives_way = true
+fade = 0.5
+paint = { shadow = { right = 7, down = 0, blur = 12, colour = "#000000", share = 0.6 } }
+
+[[element]]
+name = "vers"
+words = "verse"
+place = [120, 12, 2340, 230]
+style = "vers"
+fade = 0.5
+paint = { shadow = { right = 3, down = 3, blur = 5, colour = "#000000", share = 0.8 } }
+
+[[element]]
+name = "miesto verša"
+words = "verse_place"
+place = [120, 250, 2340, 90]
+style = "miesto verša"
+fade = 0.5
+paint = { shadow = { right = 3, down = 3, blur = 5, colour = "#000000", share = 0.8 } }

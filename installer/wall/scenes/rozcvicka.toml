@@ -1,0 +1,16 @@
+name = "Rozcvička"
+order = 130
+fade = 1.5
+
+[[element]]
+name = "klip rozmazaný"
+live = "songplayer"
+place = [-650.7, -751.2, 3881.5, 2183.3]
+fade = 0.7
+paint = { blur = 40 }
+
+[[element]]
+name = "klip"
+live = "songplayer"
+place = [-111.6, -360.7, 2803.2, 1576.8]
+paint = { vignette = { from = 0.25, to = 1, share = 1 } }

@@ -1,1 +1,3 @@
 ndi-python==6.3.2.6
+numpy==2.5.4
+pillow==12.0.0

@@ -1,0 +1,17 @@
+[package]
+name = "wall-core"
+description = "The rules of the wall: its scenes, its look, what is prepared for a day, and what is seen at a moment"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# The description of these types, for who sends them to others.
+schema = ["dep:schemars"]
+
+[dependencies]
+schemars = { version = "0.9", optional = true }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+toml = "0.8"

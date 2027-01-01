@@ -1,0 +1,12 @@
+# Čo na stenu posielajú iné programy. Zmena platí od ďalšieho spustenia.
+
+# Presenter hovorí, aký verš je zobrazený a koľko ostáva do začiatku.
+presenter = "ws://companion-snv.lan/live/ws?surface=wall-bridge"
+# SongPlayer hovorí názov piesne a jej riadky.
+songplayer = "ws://127.0.0.1:8920/api/v1/wall/text/ws"
+
+# Obrazy cez Spout: meno v scénach = meno, pod ktorým ich program posiela.
+[pictures]
+songplayer = "SP-program-MAX"
+piesne-pozadie = "wall-songs BG"
+piesne-text = "wall-songs TXT"

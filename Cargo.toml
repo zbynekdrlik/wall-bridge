@@ -3,14 +3,23 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "1.0.6"
-edition = "2021"
+version = "2.0.2"
+edition = "2024"
 
 [profile.release]
 opt-level = 3
 strip = true
 lto = true
+# A thread that panics must not leave a program that answers but draws nothing: it ends, and the scheduled
+# task starts it again. That is so for a panic in the HTTPS of the page too.
 panic = "abort"
+
+# The tests draw pictures and letters with them point by point.
+[profile.dev.package.gpu-card]
+opt-level = 3
+
+[profile.dev.package.lettering]
+opt-level = 3
 
 [profile.mutants]
 inherits = "test"

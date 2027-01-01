@@ -1,99 +1,49 @@
 ---
 paths:
-  - "crates/wb-service/**"
-  - "crates/wb-spout/**"
-  - "crates/wb-scanout/**"
-  - "crates/wb-topology/**"
+  - "crates/wall-server/**"
+  - "crates/wall-tray/**"
   - "installer/**"
 ---
 
-# SNV / Windows / Arena gotchas (measured, keep)
+# songs-snv, Windows, Arena and Spout (measured, keep)
 
-- **Session:** Spout names (`SpoutSenderNames`, the 280 B sender mapping, `<name>_SpoutAccessMutex`) are session-local.
-  - A SYSTEM / session 0 process sees `senders: []`, so the engine must run in `Resolume`'s session 1 (`docs/spikes/2026-10-session0.md`).
-- **Arena's frame clock is free (22.12.2026, #33):** with the wall off the desktop Arena renders at ~59.993 Hz, the primary (virtual) display ticks at 60.0005 Hz, and Arena's phase also steps by several ms. A sender timed by the display's vblank slides past Arena's read: judder in bursts of 10-50 s, 0 missed refreshes. No fixed send phase helps; the sender must follow Arena (`/api/arrivals`).
-  - Two sources of judder found the same day: receivers of Arena's own NDI outputs and OBS on the PC. Look for both first.
-  - A third one, 25.12.2026 (#55): Arena *receiving* NDI (songs-snv) hands its own pictures over 5 to 20 ms late. `/api/arrivals` tells late pictures (steps of 25 to 42 ms) from left out ones (16 or 50 ms); the pacer evens out the first kind only. Another window than Arena's being the active one brings it on (25.12.2026, an empty form, also off the screen), but it also comes with Arena active, in the spans in which Arena loses refreshes (59.77 to 59.89 Hz; reason not known); a window that merely covers Arena does nothing, and AboveNormal for Arena does not help. What helps is Windows' quality of service for Arena's process: `SetProcessInformation(ProcessPowerThrottling, control 5, state 0)` took 22 to 31 lost refreshes a minute down to 1 to 2 with another window active (26.12.2026; on 27.12. 02:16 with the switch on it was 12 to 17 with either window, so something else takes refreshes too, reason not known, and the switch is not the suspect); since 1.0.2 the engine sets it on each Arena it finds (in the scene watch, so not with `scene.reconnect = false`). Before you compare senders, check both.
-  - The engine looks at the sender about every 2.1 ms (measured), not every 0.8 ms as `PROBE_SLEEP_US` suggests.
-- **A driver reset** (connecting the panels) can kill Arena in `nvoglv64.dll` without a crash folder (22.12.2026, twice).
-- **NVAPI -130 with the whole wall specialized (13.11., #19):** while the 1x3 wall is specialized and scanned out (TVs on), `EnumDisplayGrids(count)` returns -130 (NVAPI_OUT_OF_MEMORY) on every read, in any process. With the TVs off it reads fine. This is not a driver fault; a reboot does not help. The keeper counts a read error plus the live span as the whole wall.
-- **NVAPI and specialization:** `NvAPI_Mosaic_EnumDisplayGrids` lists NO grid for a span removed from the desktop.
-  - Only the grabber (0x80061081) shows up.
-  - Do not read "no 1x3 grid" as a collapse; the keeper uses the engine's live target instead.
-- **The vblank path must never block:**
-  - A blocking `Map()` of the probe staging or a long wait on Arena's mutex near the end of the budget ran past the vblank: 23–76 missed / 10 s whenever Arena's pictures arrived just after our vblank. The MVP had the same problem.
-  - The probe uses `D3D11_MAP_FLAG_DO_NOT_WAIT`, and the mutex wait is bounded by the time left.
-  - No console logging and no `list_targets` on that path.
-  - State shared with the API thread (BELOW_NORMAL, so SongPlayer/OBS at High preempt it while it holds a read lock): take the lock with `try_write` and carry the value to the next window when it is busy (the `/api/windows` log, #36). Build the value before locking: in `lock.write().push(Rec { ms: t.elapsed() })` the lock is taken first.
-- **Reading the displays with their modes disturbs the running wall (#40, 22.12.):** 3 of 4 reads (100-130 ms, `TryReadCurrentStateForModeQuery` and the mode query behind it) cost 1-2 missed refreshes. `list_targets` every 10 s costs none. So never poll `list_displays`: the engine reads at its start, for a newly connected display and on the page's button (`wb_core::display_watch`).
-- **Missed vblanks:** count them from the time between `WaitForVBlank` returns. The MVP's swapchain counter is always 0 in Display.Core mode.
-- **Quitting Arena:** a graceful quit raises "Do you really want to quit? All unsaved progress will be lost" (Quit / Cancel / Save & Quit).
-  - Never answer it for the operator. Cancel with Escape on the dialog.
-  - Arena reads its Advanced Output preset at start and does not rewrite it on quit.
-- **Arena's own log:** `C:\Users\Resolume\AppData\Local\Resolume Arena\Resolume Arena log.txt` (local time, UTC+1). It is rewritten at every Arena start, so it holds nothing from before the last launch (no NDI history, 9.11.). Read it with a shared `FileStream`.
-- **Arena crash dumps (#39, 19.12.):** BugSplat 8.6 makes `%TEMP%\BugSplat\Arena-<ver>\<guid>\` at every Arena start, holding only `BugSplat.log` (UTF-16) and `BugSplatCrashData.json`. A crash adds the dump. The next start posts every other session folder to Resolume and deletes it, ~30 s after the crash.
-  - WER sees none of these crashes: there are no Application Error events, and BugSplat's WER module is off. So WER LocalDumps catches nothing.
-  - The engine's `crash-keep` thread copies a crash folder, Arena's log and the newest `%TEMP%\temp_*.mem.txt` into `C:\ProgramData\WallBridge\crashes\arena\<app>\<guid>\` within 1 s.
-  - A new folder there is read when it is found, and a crash during a show gets a ticket of its own. Known and harmless for the wall: two access violations in the teardown after a person quit Arena (22.12. `Arena.exe+0x17b894b`, 27.12. `+0x1d90d3c`; Arena's log ends with `Clean up Compositon`).
-  - Never write test files into the real BugSplat folder: the next start would post them as a crash.
-- **`conhost.exe --headless` tasks:** `Stop-ScheduledTask` ends conhost but leaves the PowerShell child running. Stop the child by its pid as well.
-- **Pacing history (#36):** `GET :8930/api/windows?since_ms=<unix ms>` gives the last hour of 10 s windows as JSON (runs, missed_vblanks, lock_timeouts, show_us_max, arrival p50/p90; windows tile exactly). Use it over parsing `engine.*.log`; the log is still needed for older windows and for fields the API lacks (probe_us_max, holds, slow probes).
-- **Clocks:** wall-bridge logs (`engine.*.log`, `late_gaps`, `slow_shows`) are UTC (`…Z`); the MCP shell's `Get-Date`, file times and the gpu csv are local (UTC+1). Compare with `(Get-Date).ToUniversalTime()`; on 19.11. a local 10:57 was read as 10:57Z and a wait ended an hour early.
-- **GUI clicks in Arena via MCP:** risky, a misclick can start a clip (clips only from the owner's Stream Deck). Prefer file / REST changes.
-- **MCP Shell:** output over ~70 kB is cut off, so filter on the PC.
-  - For files and secrets use `~/.claude/work-products/snv_mcp_shell.py` (talks to the gateway directly; `{ENV:NAME}` placeholders keep secrets off the transcript).
-- **Binaries to SNV:** SNV pulls from a release URL, or from a temporary `python3 -m http.server` on dev1 (10.77.9.195). Never base64 a multi-MB exe through MCP. A small probe exe may go inline: C built with mingw without the C runtime (`-nostdlib -nostartfiles -e start -lkernel32`, ~14 KB) is ~11 KB as gzip+base64 in one fleet `Shell` call (decode with `GZipStream`, check SHA256, run with `cmd /c "exe > out.txt"`; #34, 18.12.). An `airuleset.py share` URL does not work from SNV (Cloudflare Access login).
-- **Editing an Arena `.avc` (#17, 20.11.):** Arena writes line breaks inside attribute values as raw CR/LF (`JA VERÍM,\r\r\r\r\r\r\r\nZMŔTVYCH…`). Any XML parser normalizes raw CR/LF/TAB in an attribute to spaces, so a parse-and-write tool flattens every multi-line text. Read with `newline=""` and escape them to `&#13;`/`&#10;`/`&#9;` before parsing (`~/.claude/work-products/avc-to-1080p/convert.py`), or patch the raw text. Arena must be closed (Save & Quit) while the file is replaced, or its next save overwrites the patch.
-- **Huge stills freeze Arena's output (#15, 20.11.):** Arena decodes an image source on its render thread at every clip connect. "NEW LEVEL grafika-01.png" (10145×6783, shown at ~3 % scale) froze Screen 2 for ~0.85–1 s at every group-2 scene press; a 1268×848 copy made it 64–70 ms. Find suspects by connecting a column's clips one by one via REST (`POST /api/v1/composition/layers/{L}/clips/{C}/connect`, `.../layergroups/{G}/columns/{C}/connect`) and reading `late_gaps`.
-- **Never overwrite a media file Arena has loaded (20.11.):** replacing the PNG in place while its clip was in the open deck crashed Arena (BugSplat → SongPlayer's wall guard ended it). Swap media files only with Arena closed (Save & Quit), keep the original in `C:\ProgramData\WallBridge\backup\`.
-- **"Is someone at the PC?" (23.11.):** `GetLastInputInfo` is useless on SNV: the operator's AutoHotkey safe loop injects input every ~10 s, so idle never passes ~10 s. Judge by the cursor position and the foreground window over a minute (they stay where your own last MCP click left them when nobody is there).
-- **Arena restarts (from songplayer, 30.10.):**
-  - Ask the songplayer session (`peer_send`) first about anything Arena / SNV you do not know.
-  - SongPlayer's wall guard (`GET :8920/api/v1/wall`, `guard.last`) ends Arena when its BugSplat "Crash Report" window shows, or when Arena hangs 30 s. A teardown crash after Save & Quit is common; the save comes first.
-  - The operator's AutoHotkey `NL_STARTUP.ahk` relaunches Arena ~1 s after it ends. Not always: check, never assume. Never start a second instance; wait only for the OLD pid to go.
-  - After a relaunch nothing plays: the wall is black until the operator presses a scene. Call it "nespustený klip", never "odpojený". No script or service starts or connects clips, except the engine's scene reconnect after an Arena crash (#39).
-    - After a crash the engine's outputs do not go black: they keep the last picture until the new Arena plays, then fade (#48; `frozen_since_ms` in `/api/status`, `POST /api/outputs/live` with `X-WallBridge-Edit: 1` ends it). A crash that ends with exit code 0 stays frozen: only code 0 together with the quit lines in Arena's log counts as a quit before the judge's 10 s.
-  - A kill saves nothing; Save & Quit makes the running state permanent. Before a kill, dump `GET :8090/api/v1/composition`.
-  - Safe order: specialize, restart Arena, connect scene, start bridge. A display vanishing under a running Arena stalls it.
-  - The grabber shows Arena's direct output unless routed through the bridge: compare latency only on the same path.
-- **FormGrid -191 when the TVs come on (6.11.):** `SetDisplayGrids` returned -191, yet the 1x3 grid and the specialization were in place ~6 s later. The restore still counts as failed, but 3 healthy reads in a row (wall matches, span live or specialized) clear the failure history; one good read between collapses does not, so such restores never add up to `gave_up`.
-- **NVAPI and displays off the desktop:** it lists none of them. With all wall panels off the desktop, joined or one by one (22.12., #40), a read answers -130; with one back it lists only that one. So the keeper puts them on the desktop first (`Step::Desktop`). `--topology separate` by hand needs `wall-bridge.exe --wall-to-desktop` before it.
-- **The card's sockets while the wall is joined (#47, 23.12.):** only NVAPI by display id tells them; Windows shows one display then, and its connector numbers are not sockets (it calls 0x80061086 "DisplayPort 2", it is the first one).
-  - `NvAPI_GPU_GetConnectorInfo` (0x4ECA2C10) is undocumented; a new driver may drop it, and then the sockets lose their names. A DisplayPort socket has two display ids, one per kind of signal.
-  - `GetAllDisplayIds` costs 130-270 ms: once at the start, never in the poll. EDID + timing of all 7 ids take 7 ms and cost the wall no refresh from another process, so `wall-bridge.exe --sockets`, a child of the engine, reads them. `GetConnectedDisplayIds` answers 0 ids here.
-  - Display.Core's id is `<vendor><product hex><EDID serial, decimal>_<week hex>_<year hex>_..`: serial 0x0008C966 = `GSM7794575846_01_07EA_8A`.
-  - "Connected" means that the card reads an EDID, not that the panel is lit: a dark panel read as connected (11:27).
-- **"Remove display from desktop" by API (22.12., #40):** `DisplayConfigSetDeviceInfo` type 13 with `GUID_MONITOR_OVERRIDE_PSEUDO_SPECIALIZED`, elevated; under a second, both ways (`wb_scanout::set_off_desktop`). Any other type GUID answers 87. Do not click it in Settings: the equal display names are renumbered after every click.
-- **Displays we took off the desktop** are listed in `C:\ProgramData\WallBridge\taken-displays.json`: Windows does not tell who removed one. The next preset that does not use them puts them back; one removed by hand in Settings is left alone.
-- **Mode list:** `FindModes` on the path of a display in use offers only its present mode. Disconnect and connect the target in the query's own state first; nothing happens to the display.
-- **Reboot with the wall specialized (30.10.):** Windows keeps the Surround grid and the specialization; wall-bridge is `ok` ~2 min after boot without a restore.
-  - The grabber becomes `\\.\DISPLAY1` (was DISPLAY2 while the wall sat on the desktop). Arena binds its "Display" output to the adapter output (`…\Video\{GUID}\0001`), so that output does not open. Accepted by the owner: the grabber is only for measurement; re-point the output then, with his OK.
-- **Tray icon visibility:** Windows 11 keys a notify icon by exe path (`HKCU\Control Panel\NotifyIconSettings`), so each `app\<version>\` is a new, hidden icon. `wstack-tray` carries the operator's choice of the version before over to the new one and shows an icon nobody chose about (#57). It is ended by `wall-bridge-tray.exe --end` in the user's session only; a kill leaves a dead icon.
-- **`wall-bridge.exe` is a GUI-subsystem exe:** `& exe --version` from PowerShell loses the output (os error 232). Use `Get-ExeVersion` / `Start-Process -RedirectStandardOutput`.
-- **Tray log** is held open by the tray: read it with a shared `FileStream` (`[IO.File]::Open(p,'Open','Read','ReadWrite')`), not `Get-Content`.
-- **Spout frame counter:** Arena publishes none (no `<sender>_Count_Semaphore`; only `<sender>_SpoutAccessMutex` and the mapping, probed in session 1 on 30.10.). Static and frozen pictures cannot be told apart.
-- **`new` counts pictures whose content differs anywhere (#60, 29.12.2026):** until 1.0.3 only 16 fixed 8×8 boxes were compared, so a clip that moved between them read as 19 new pictures in 10 s and stood still on the wall as well. Since 1.0.4 every pixel counts: a layer that changes at each of Arena's renders (60 fps NDI, a text effect) gives `new` 600 even over a 30 fps song. `black` and `solid` in the hold log now mean the whole picture: one bright spot makes it `image`.
-- **A re-open reads as one new picture:** the reader resets its samples, so the first probe after a stall refresh or after opening the same handle again (after `forget()`) says `Probe::New`. It must not count as Arena moving (back-off bug, found live 2.11.).
-- **Every `OpenSharedResource` costs 33 MB of GPU memory for good (#34, 18.12.):** dropping the texture does not free Arena's 7680×1080 allocation in our process (`GPU Process Memory(pid_*)\Dedicated Usage` +33 MB per open, handles flat). The old 5-min stall re-open of an unchanged handle reached 1.8 GB in 21 h, and after ~1 day the probe's submit stalled 30–47 ms every 80 s (missed vblanks 8–33/h → 100–180/h). Open a handle only on first sight, after a failure, or when it changes; a failure that repeats on the same handle backs off 1 s → 5 min (`FAILURE_REOPEN_*`). A stall (no new picture, 10 s → 5 min) only refreshes the reader (`Reader::refresh`: mutex handle, samples, probe readback; the lock gate stays), which costs nothing: two of 592 old stall re-opens (10./11.12.) were followed at once by pictures, so the safety net stays. Re-opening an unchanged handle is not expected to help: a held handle value did not come back for a new texture in the SNV experiment (18.12., two devices in one process: 0 of 500, while freed values were recycled 111 of 500), and across processes the engine logs agree (after each Arena loss 6.–18.12. the next open had a new handle).
-- **Never ask NVAPI in the engine's process while it shows a picture (#34, 24.12.):** the keeper's `EnumDisplayGrids` every 10 s (59 ms, always -130 on the live wall) held up the picture's read at its start and its end, 4-10 ms after 15 h of uptime and more every hour. Every eighth check met the read at the same moment, so it looked like a stall every 80 s. 193 such calls in 12 s from another process did nothing: a test of a driver call from a separate process does not clear it for the engine. When a stall has an exact period, first match its instants against the engine's own log lines.
-- **`GraphicsPerfSvc` freezes the whole GPU (#38, 22.12.):** Windows starts this diagnostics service by itself every 10 000 refreshes (166.67 s). Its trace session makes DxgKrnl suspend the GPU scheduler for 8–20 ms (`DXGADAPTER_FLUSHSCHEDULER_SUSPEND` … `RESUME`), so every GPU program on the PC stalls at once and the wall misses a refresh. The installer and the hourly update task keep it Disabled. Any other new trace session on `Microsoft-Windows-DxgKrnl` (PresentMon, WPR, `logman`) costs the same stall once at its start.
-- **Finding what holds the GPU:** a 6 s `logman start … -p Microsoft-Windows-DxgKrnl 0x8001 4 -ets` around an expected stall, then `tracerpt -of CSV` (~70 MB) and look for a gap without event 451 (packet done) and for events 360 (scheduler suspend/resume) with their PID.
-- **Never `GET /api/v1/composition` on the live Arena (#39, 22.12.):** the 15.6 MB answer took 9 s and Arena stopped rendering: the wall's picture stood still for 1.56 + 0.47 + 1.98 s. Small reads (one clip 16 KB/25 ms, one column 1.6 KB/10 ms) showed no gap. Whole layers (165 KB, 110 ms) and layer groups (557 KB, 314 ms) are not cleared yet.
-- **Arrival phase:** Arena's picture arrival phase wanders across the whole wall vblank interval within a minute (30.10.). The 2-vblank show delay is the margin against judder; 1 vblank is not safe.
-- **Stop-Process is asynchronous:** the exe stays locked for a moment after `Stop-Process -Force`; wait for the pid to go before copying over it (same-version reinstall failed 30.10.).
-- **Grabber latency:** the grabber never sees the wall, only Arena's direct output or a test bridge aimed at the grabber itself. `lat_pair.py` needs a static scene with text cuts: on moving video every picture is an arrival and the pairing is meaningless. The 29.10. figure (+2–3 ms) holds while `SHOW_DELAY_VB` stays 2.
-- **Wall TVs are off by default (owner, 6.11.):** they stay off to save power. Then panels B/C are missing, status is `display_not_acquired`, and the keeper warns "wall TVs not detected". That is normal, not a fault.
-  - For a test that needs the wall, press TELKY on the Stream Deck (Companion), then press it again to switch the TVs off afterwards.
-- **Scheduling priority (6.11.):** SongPlayer and obs64 run in the High class (obs64 through the Process Lasso rule `DefaultPriorities=obs64.exe,high`); Arena runs Normal.
-  - A task started at Task Scheduler's default priority (7) runs BelowNormal. The engine therefore raises itself to High, and the installer sets `-Priority 1`.
-  - The vblank thread runs TIME_CRITICAL (15) and the API/keeper threads BELOW_NORMAL. Songplayer reads Dante `late_bins` across any priority change: audio wins, so revert first if it worsens.
-- **SNV runner jobs** run in session 1 as `Resolume`, elevated: they can take displays off the desktop and see Arena and Spout directly (`docs/runner.md`).
-- **Never kill the engine (13.11., #20):** a kill inside a Spout probe leaves `Arena - Screen 2_SpoutAccessMutex` abandoned. Arena (Spout 2.007.017) takes it and never releases it, so every other reader is locked out (wall black 04:30–04:38Z; SongPlayer's SpoutGL gate blind).
-  - Stop it gracefully: `POST http://127.0.0.1:8930/api/stop` with header `X-WallBridge-Stop: 1` (loopback only). It exits 0 in ~60 ms. The installer does this first and disables the watchdog meanwhile.
-  - Already stuck: the engine reads past it (`lock_bypassed>0`). Only an Arena relaunch frees it (songplayer's call); the engine then takes WAIT_ABANDONED and releases it.
-- **Engine start costs (13.11., #20):** the Display.Core acquire takes ~1.7 s and blocks D3D11 hardware video decode on the same GPU (SongPlayer's audio underran until songplayer#318). Present #2 after the acquire takes ~120–137 ms. Give songplayer ≥5 min notice before any engine restart, including a dev push (snv-e2e reinstalls on production).
-- **snv-e2e needs the wall:** with the TVs off it fails on `display_not_acquired`. Press TELKY on before the dev push, and off when the job is green. After a host reboot the TELKY relay is off (0 W) and panels B/C are missing until it is on again.
-- **Clean host reboot (13.11.):** songplayer quiesces Spout and stops SongPlayer, and turns the AHK safe loop off (Alt+Q). Then wall-bridge graceful stop, OBS normal close (check that it is not streaming), Arena Composition > Save and Save & Quit, then `shutdown /r`. Everything comes back by itself at logon; Arena starts with no clip running.
-- **A film whose picture starts after 0 (28.12.2026, #55).** `ffprobe -show_entries stream=start_time` above 0 on the video: Arena's panel `Files` never gets its thumbnail ("Loading…") and opens the film again every ~0.7 s while the row is in sight (`Could not find codec type` in Arena's log). With another window active the wall gets uneven (median 2 to 4 per 10 s).
-  - Repair without new compression: `ffmpeg -i in -map 0:v:0 -c copy -bsf:v "setts=pts=PTS-STARTPTS:dts=DTS-STARTDTS" out.mov`; exchange only with Arena closed.
-  - The operator's converter does it since 28.12. (`C:\_POZADIA\_SYSTEM\pozadia-lib.ps1`, not in a repo). Its task `\POZADIA konverzia` loads the library once, at its start. The version before is in `C:\ProgramData\WallBridge\backup\pozadia-system-20261228`, the four original films in `backup\filmy-20261228`.
+What was known of the old computer's own output (NVIDIA Surround, Display.Core, NVAPI, vblanks) is in the git history of this file before 2.0.0.
+
+## The computer
+
+- **songs-snv (10.77.9.26, user `newlevel`) is shared:** wall-songs, SongPlayer, Arena and dasio run there. dasio's sound card plays for the hall.
+  - Our programs run at Normal priority and without a processor mask; processors 2 and 3 are dasio's. At most about 600 Mb/s go over the network card in total.
+  - Tell dasio before settings of Windows, installs, restarts and measurements. `GraphicsPerfSvc` is not switched off without its word, although it stops the whole card for 8 to 20 ms every 167 s (#38).
+  - The computer is also in Dante's network, where nothing of ours may be: `NSTACK_KEEP_OFF=10.77.7.0/24` for nstack's library.
+- **The fleet's shell runs BelowNormal**, and what it starts inherits that: set the priority of a program you measure.
+- Two graphics cards, RTX 4060 Laptop and Radeon 760M. A Spout picture can be taken over only on the card where it lies.
+- **Clocks:** our log is UTC (`…Z`), file times and `Get-Date` are local.
+
+## Windows
+
+- **`wall-bridge.exe` has no console:** `& exe --version` in PowerShell loses the words (os error 232). `Start-Process -Wait -NoNewWindow -RedirectStandardOutput out.txt`.
+- **Scheduled tasks:** the default priority (7) runs a program BelowNormal. `Stop-ScheduledTask` on a task of `conhost.exe --headless` ends conhost and leaves its PowerShell running: end that by its pid too.
+- **`Stop-Process` comes back before the program is gone:** wait for the pid before copying over its file.
+- **The icon:** Windows 11 keys it by the path of the program, so each `app\<version>\` would be a new, hidden one; `wstack-tray` carries the choice over. End it with `wall-bridge-tray.exe --end` in the session of the user; a kill leaves a dead icon.
+- A log that a program holds open is read with a shared `FileStream`, not with `Get-Content`.
+- **Finding what holds the card:** 6 s of `logman start … -p Microsoft-Windows-DxgKrnl 0x8001 4 -ets`, then `tracerpt -of CSV`; look for a gap without event 451 and for events 360 with their PID. Each start of such a trace stops the card once itself.
+
+## Spout
+
+- **Names are local to the session** (`SpoutSenderNames`, the 280 B mapping, `<name>_SpoutAccessMutex`): a program in session 0 sees no senders, so ours runs in the session of the user.
+- **Never kill a program that reads Spout (#20):** a kill inside a read leaves the mutex abandoned, Arena takes it and never gives it back, and every other reader is locked out until Arena is started again. Ours ends with `POST /api/v1/stop` from the same computer.
+- **Every `OpenSharedResource` costs memory of the card for good (#34),** also when the texture is dropped: open a handle when it is first seen, after a failure, and when it changes, and wait longer after each failure.
+- Arena publishes no frame counter, so a still picture and a frozen one look the same.
+
+## Arena (until Resolume is switched off)
+
+- **Never `GET /api/v1/composition` on the live Arena (#39):** the 15.6 MB answer stopped the wall for 4 s. One clip (16 KB) or one column (1.6 KB) is fine.
+- **Never overwrite a media file that Arena has loaded:** it crashes. Exchange it with Arena closed.
+- Clicks in Arena's window can start a clip, and clips come only from the owner's Stream Deck. After a start nothing plays until somebody presses a scene.
+- Quitting asks "Do you really want to quit?": never answer for the operator; Escape cancels. A kill saves nothing.
+- **`.avc` files** have raw CR/LF in attributes, which every XML parser turns into spaces: read with `newline=""` and escape them to `&#13;`/`&#10;`/`&#9;` first.
+- **A film whose picture starts after 0** (`ffprobe -show_entries stream=start_time`) has no thumbnail in Arena, which opens it again every 0.7 s (#55). Repair without new compression: `ffmpeg -i in -map 0:v:0 -c copy -bsf:v "setts=pts=PTS-STARTPTS:dts=DTS-STARTDTS" out.mov`.
+
+## The wall
+
+- It hangs on cam3 (vdisplay), which takes one NDI source of 2580x360. Its TVs are off by default (owner, 6.11.2026): for a test press TELKY on the Stream Deck, and press it again afterwards.

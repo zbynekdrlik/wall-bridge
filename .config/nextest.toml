@@ -1,0 +1,14 @@
+# For the mutants: the first test that fails says all, and the others, which a mutant can make endless,
+# are not waited for.
+[profile.mutants]
+fail-fast = { max-fail = 1, terminate = "immediate" }
+
+# What needs no card and no film is told in the first second, and most mistakes are found there.
+[[profile.default.overrides]]
+filter = "kind(lib) | binary(store)"
+priority = 50
+
+# Then those of whole functions, which find in seconds what the films of the others need a minute for.
+[[profile.default.overrides]]
+filter = "binary(server) & test(/^tools::|off|says_why|is_told_to/)"
+priority = 40

@@ -1,0 +1,24 @@
+[package]
+name = "wall-draw"
+description = "Draws what is on the wall at a moment: films, stills, colours and letters"
+version.workspace = true
+edition.workspace = true
+
+# Shared parts come from their stacks, each stack by one release.
+[dependencies]
+bytemuck = "1"
+film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
+gpu-card = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
+layers = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
+lettering = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
+wall-core = { path = "../wall-core" }
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "dx12"] }
+
+[target.'cfg(not(windows))'.dependencies]
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan"] }
+
+[dev-dependencies]
+film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0", features = ["write"] }
+tempfile = "3"

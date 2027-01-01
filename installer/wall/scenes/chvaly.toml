@@ -1,0 +1,15 @@
+name = "Chvály"
+order = 50
+fade = 1.5
+
+[[element]]
+name = "pozadie piesne"
+live = "piesne-pozadie"
+place = [3.6, -543.6, 2572.8, 1447.2]
+fade = 0.7
+
+[[element]]
+name = "text piesne"
+live = "piesne-text"
+place = [3.6, -543.6, 2572.8, 1447.2]
+fade = 0.7

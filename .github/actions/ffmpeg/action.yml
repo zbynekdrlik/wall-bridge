@@ -1,0 +1,13 @@
+name: ffmpeg
+description: One that writes DXV well (version 8 or later), named in WALL_FFMPEG. The runner's own is older.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        python -m pip install -q --no-deps --target "$RUNNER_TEMP/ffmpeg" imageio-ffmpeg==0.8.2
+        file=$(ls "$RUNNER_TEMP"/ffmpeg/imageio_ffmpeg/binaries/ffmpeg-*)
+        # Without `grep -q`, which would end before ffmpeg has written everything.
+        "$file" -hide_banner -encoders | grep -w dxv
+        echo "WALL_FFMPEG=$file" >> "$GITHUB_ENV"

@@ -1,0 +1,1073 @@
+//! The whole program over the network, on the software card, with films of its own.
+
+mod folder;
+#[cfg(unix)]
+mod ndi;
+mod tools;
+
+use film_source::Kind;
+use film_source::write::{Loop, alike, plain};
+use folder::{SCENE, folder};
+use rcgen::{CertificateParams, KeyPair, date_time_ymd};
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use serde_json::{Value, json};
+use std::fs;
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::mpsc::{Sender, TryRecvError, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::{JoinHandle, sleep};
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+use tokio::net::TcpListener as Listener;
+use tokio::sync::oneshot;
+use wall_server::config::{Config, Ndi, Tls};
+use wall_server::{Settings, run};
+use wstack_https::{Certificate, Store};
+use zune_jpeg::JpegDecoder;
+use zune_jpeg::zune_core::bytestream::ZCursor;
+
+const SOON: Duration = Duration::from_secs(20);
+const RED: [u8; 3] = [255, 0, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+const BLACK: [u8; 3] = [0; 3];
+
+/// One program at a time: software cards fall over when several are at work.
+struct Server {
+    address: SocketAddr,
+    stop: oneshot::Sender<()>,
+    thread: JoinHandle<anyhow::Result<()>>,
+    _one: MutexGuard<'static, ()>,
+}
+
+impl Server {
+    fn start(folder: &Path) -> Server {
+        Server::with(folder, None)
+    }
+
+    fn with(folder: &Path, ndi: Option<Ndi>) -> Server {
+        Server::of(
+            folder,
+            Config {
+                ndi,
+                ..Config::default()
+            },
+        )
+    }
+
+    fn of(folder: &Path, config: Config) -> Server {
+        static ONE: Mutex<()> = Mutex::new(());
+        let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let settings = Settings {
+            data: folder.into(),
+            secrets: folder.join("tls"),
+            config: Config {
+                ffmpeg: folder::ffmpeg(),
+                ..config
+            },
+            today: || "2027-01-02".parse().unwrap(),
+        };
+        let (stop, stopped) = oneshot::channel();
+        let (tell, told) = channel();
+        let thread = std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let listener = Listener::bind("127.0.0.1:0").await.unwrap();
+                tell.send(listener.local_addr().unwrap()).unwrap();
+                let stopped = async {
+                    let _ = stopped.await;
+                };
+                run(settings, listener, stopped).await
+            })
+        });
+        Server {
+            address: told.recv().unwrap(),
+            stop,
+            thread,
+            _one: one,
+        }
+    }
+
+    fn end(self) {
+        self.stop.send(()).unwrap();
+        ends(self.thread);
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://{}/api/v1{path}", self.address)
+    }
+
+    /// What the icon beside the clock asks for.
+    fn status(&self) -> Value {
+        let url = format!("http://{}/api/status", self.address);
+        let mut answer = ureq::get(url).call().unwrap();
+        answer.body_mut().read_json().unwrap()
+    }
+
+    fn state(&self) -> Value {
+        let mut answer = ureq::get(self.url("/state")).call().unwrap();
+        answer.body_mut().read_json().unwrap()
+    }
+
+    /// The state as soon as it is like this.
+    fn until(&self, is: impl Fn(&Value) -> bool) -> Value {
+        let end = Instant::now() + SOON;
+        loop {
+            let state = self.state();
+            if is(&state) {
+                return state;
+            }
+            assert!(Instant::now() < end, "it never came: {state}");
+            sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn ask(&self, name: &str, args: Value) -> (u16, Value) {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let asked = agent.post(self.url("/command"));
+        let mut answer = asked
+            .send_json(json!({"name": name, "args": args}))
+            .unwrap();
+        let said = answer.body_mut().read_json().unwrap();
+        (answer.status().as_u16(), said)
+    }
+
+    fn done(&self, name: &str, args: Value) {
+        let (status, said) = self.ask(name, args);
+        assert_eq!(status, 200, "{said}");
+    }
+
+    fn choose(&self, day: &str, element: &str, value: &str, was: Option<&str>) {
+        let args = json!({
+            "day": day, "scene": "kazen", "element": element, "value": value, "was": was,
+        });
+        self.done("choose", args);
+    }
+
+    /// A computer with much to do gives one later.
+    fn picture(&self, path: &str) -> Picture {
+        let end = Instant::now() + SOON;
+        let mut answer = loop {
+            match ureq::get(self.url(path)).call() {
+                Err(ureq::Error::StatusCode(503)) if Instant::now() < end => {}
+                answer => break answer.unwrap(),
+            }
+        };
+        assert_eq!(answer.headers()["content-type"], "image/jpeg");
+        Picture::open(answer.body_mut().read_to_vec().unwrap())
+    }
+
+    /// The wall, as soon as it has this colour at its left edge.
+    fn wall(&self, colour: [u8; 3]) -> Picture {
+        self.wall_with(colour, |_| true)
+    }
+
+    fn wall_with(&self, colour: [u8; 3], is: impl Fn(&Picture) -> bool) -> Picture {
+        let end = Instant::now() + SOON;
+        loop {
+            let picture = self.picture("/wall.jpg");
+            if picture.is(10, 10, colour) && is(&picture) {
+                return picture;
+            }
+            let (found, letters) = (picture.at(10, 10), picture.letters());
+            assert!(Instant::now() < end, "{found:?}, {letters} of letters");
+            sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+fn ends(thread: JoinHandle<anyhow::Result<()>>) {
+    let end = Instant::now() + SOON;
+    while !thread.is_finished() {
+        assert!(Instant::now() < end, "it does not end");
+        sleep(Duration::from_millis(10));
+    }
+    thread.join().unwrap().unwrap();
+}
+
+struct Picture(Vec<u8>);
+
+impl Picture {
+    fn open(packed: Vec<u8>) -> Picture {
+        let mut decoder = JpegDecoder::new(ZCursor::new(packed));
+        let rgb = decoder.decode().unwrap();
+        let size = decoder.dimensions().unwrap();
+        assert_eq!(size, (1290, 180));
+        Picture(rgb)
+    }
+
+    fn at(&self, x: usize, y: usize) -> [u8; 3] {
+        let at = (y * 1290 + x) * 3;
+        [0, 1, 2].map(|channel| self.0[at + channel])
+    }
+
+    fn is(&self, x: usize, y: usize, colour: [u8; 3]) -> bool {
+        let found = self.at(x, y);
+        found.iter().zip(colour).all(|(a, b)| a.abs_diff(b) < 12)
+    }
+
+    /// So many points of the middle screen are nearly white.
+    fn letters(&self) -> usize {
+        let points = (0..180).flat_map(|y| (430..860).map(move |x| (x, y)));
+        points.filter(|(x, y)| self.is(*x, *y, [255; 3])).count()
+    }
+}
+
+#[test]
+fn what_is_prepared_is_in_the_still_and_on_the_wall_only_when_it_is_asked_for() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let state = server.state();
+    let keys = state["scenes"].as_array().unwrap().iter();
+    let keys: Vec<_> = keys.map(|scene| scene["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, ["modra", "kazen"]);
+    assert_eq!(state["media"], json!(["green.mov", "red.mov"]));
+    assert_eq!(
+        (&state["on"], &state["troubles"]),
+        (&Value::Null, &json!([]))
+    );
+    assert_eq!(state["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(state["fonts"], json!(["Anton-Regular.ttf"]));
+    // Before the first picture the program says of itself that nothing is drawn yet.
+    assert!(server.picture("/wall.jpg").is(600, 90, BLACK));
+    let status = server.status();
+    assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        (&status["health"], &status["problems"]),
+        (&json!("ok"), &json!([]))
+    );
+
+    // The nearest day that was prepared is the one that counts.
+    server.choose("2027-01-03", "nazov", "POKOJ", None);
+    server.done("start", json!({"scene": "kazen"}));
+    let state = server.until(|state| state["on"]["scene"] == "kazen");
+    assert_eq!(
+        state["on"],
+        json!({"scene": "kazen", "day": "2027-01-03", "isBehind": false})
+    );
+    assert_eq!(state["coming"], Value::Null);
+    sleep(Duration::from_millis(300));
+    server.wall_with(RED, |wall| wall.letters() > 1000);
+
+    server.choose("2027-01-03", "film", "green.mov", None);
+    server.choose("2027-01-03", "nazov", "", Some("POKOJ"));
+    let still = server.picture("/still/2027-01-03/kazen");
+    assert!(still.is(10, 10, GREEN) && still.letters() == 0);
+    assert!(server.picture("/media/green.mov").is(1280, 170, GREEN));
+    // Another day has its own.
+    assert!(server.picture("/still/2027-01-02/kazen").is(10, 10, RED));
+    sleep(Duration::from_millis(500));
+    let wall = server.picture("/wall.jpg");
+    assert!(wall.is(10, 10, RED) && wall.letters() > 1000);
+    assert_eq!(server.state()["on"]["isBehind"], true);
+
+    server.done("again", json!({}));
+    server.wall_with(GREEN, |wall| {
+        wall.is(1280, 170, GREEN) && wall.letters() == 0
+    });
+    assert_eq!(server.state()["on"]["isBehind"], false);
+    server.end();
+}
+
+#[test]
+fn after_a_restart_the_same_scene_is_there_at_once() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    server.choose("2027-01-10", "film", "green.mov", None);
+    server.done("start", json!({"scene": "modra", "day": "2027-01-02"}));
+    server.wall(BLUE);
+    server.done("start", json!({"scene": "kazen", "day": "2027-01-10"}));
+    server.wall(GREEN);
+    server.end();
+    // It would come slowly if it came as it is written.
+    let slow = SCENE.replace("fade = 0.1", "fade = 9.0");
+    fs::write(dir.path().join("scenes/kazen.toml"), slow).unwrap();
+    let server = Server::start(dir.path());
+    let state = server.until(|state| state["on"] != Value::Null);
+    assert_eq!(state["on"]["scene"], "kazen");
+    assert_eq!(state["on"]["day"], "2027-01-10");
+    // The first picture that is not dark has all of it.
+    let end = Instant::now() + SOON;
+    let first = loop {
+        let picture = server.picture("/wall.jpg");
+        if !picture.is(10, 10, BLACK) {
+            break picture;
+        }
+        assert!(Instant::now() < end, "it stays dark");
+    };
+    assert!(first.is(10, 10, GREEN), "{:?}", first.at(10, 10));
+    server.end();
+
+    // A scene that is gone leaves the wall dark, and everything else works.
+    fs::remove_file(dir.path().join("scenes/kazen.toml")).unwrap();
+    let server = Server::start(dir.path());
+    assert_eq!(server.state()["on"], Value::Null);
+    server.done("start", json!({"scene": "modra"}));
+    server.wall(BLUE);
+    server.end();
+}
+
+/// As dcontroller does it. The time it took is that of the wall.
+fn turn(server: &Server, body: &str) -> (u16, Value) {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let asked = agent.put(format!("http://{}/api/state", server.address));
+    let mut answer = asked.send(body).unwrap();
+    let said = answer.body_mut().read_json().unwrap();
+    (answer.status().as_u16(), said)
+}
+
+#[test]
+fn what_is_off_stays_off_until_it_is_turned_on() {
+    const OFF: &str = r#"{"state": "off"}"#;
+    const ON: &str = r#"{"state": "on"}"#;
+    let dir = folder();
+    let server = Server::start(dir.path());
+    server.done("start", json!({"scene": "kazen"}));
+    server.wall(RED);
+    assert_eq!(server.state()["isOff"], false);
+
+    let (status, told) = turn(&server, r#"{"state": "maybe"}"#);
+    assert_eq!(status, 400);
+    assert!(told["error"].as_str().unwrap().contains("state"), "{told}");
+
+    for _ in 0..2 {
+        let (status, told) = turn(&server, OFF);
+        assert_eq!((status, &told["state"]), (202, &json!("off")), "{told}");
+        assert_eq!(
+            (&told["health"], &told["scene"]),
+            (&json!("ok"), &json!(null))
+        );
+    }
+    let state = server.state();
+    assert_eq!(
+        (&state["isOff"], &state["on"]),
+        (&json!(true), &json!(null))
+    );
+    // The last picture is kept for a moment, for all who ask for it.
+    let end = Instant::now() + SOON;
+    while ureq::get(server.url("/wall.jpg")).call().is_ok() {
+        assert!(Instant::now() < end, "there is still a picture");
+        sleep(Duration::from_millis(50));
+    }
+    for (name, args) in [("start", json!({"scene": "modra"})), ("again", json!({}))] {
+        let (status, why) = server.ask(name, args);
+        assert_eq!((status, &why["error"]["code"]), (409, &json!("off")));
+    }
+    // What is prepared can be looked at and changed all the time.
+    assert!(server.picture("/still/2027-01-03/kazen").is(10, 10, RED));
+    server.choose("2027-01-02", "film", "green.mov", None);
+    server.end();
+
+    let server = Server::start(dir.path());
+    assert_eq!(server.status()["state"], "off");
+    assert_eq!(server.state()["isOff"], true);
+    for _ in 0..2 {
+        let (status, told) = turn(&server, ON);
+        assert_eq!((status, &told["state"]), (202, &json!("on")), "{told}");
+    }
+    // The scene that was there, as it is prepared now.
+    let state = server.until(|state| state["on"] != Value::Null);
+    assert_eq!(
+        (&state["isOff"], &state["on"]["scene"]),
+        (&json!(false), &json!("kazen"))
+    );
+    server.wall(GREEN);
+    server.end();
+}
+
+/// A process takes one library and no other one after it.
+#[cfg(unix)]
+fn library() -> std::path::PathBuf {
+    static ONE: std::sync::Once = std::sync::Once::new();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let library = dir.join("ndi.so");
+    ONE.call_once(|| {
+        // The tests can be many processes, and another one may have it open.
+        let new = dir.join(format!("ndi-{}.so", std::process::id()));
+        ndi::build(&new);
+        fs::rename(new, &library).unwrap();
+    });
+    library
+}
+
+#[cfg(unix)]
+#[test]
+fn what_is_drawn_goes_over_the_network_until_it_is_turned_off() {
+    let dir = folder();
+    let source = dir.path().join("source");
+    let ndi = Ndi {
+        name: source.display().to_string(),
+        library: library(),
+        port: 6060,
+        keep_off: None,
+    };
+    let sent = || fs::read_to_string(&source).unwrap_or_default();
+    let until = |is: &dyn Fn(&str) -> bool| {
+        let end = Instant::now() + SOON;
+        while !is(&sent()) {
+            assert!(Instant::now() < end, "it never came: {}", sent());
+            sleep(Duration::from_millis(20));
+        }
+    };
+
+    let server = Server::with(dir.path(), Some(ndi));
+    server.done("start", json!({"scene": "modra"}));
+    // Blue, whole pictures, and that they are sixty a second is said with each.
+    until(&|sent| sent.ends_with("2580x360 RGBX 60/1 kind 1 0,0,255\n"));
+    assert!(!sent().contains("strange") && !sent().contains("end"));
+    for _ in 0..10 {
+        assert_eq!(turn(&server, r#"{"state": "off"}"#).1["state"], "off");
+        assert!(sent().ends_with("\nend\n"));
+        // The library is there for what still works in it.
+        sleep(Duration::from_millis(50));
+        assert!(sent().ends_with("\nend\n"));
+        assert_eq!(turn(&server, r#"{"state": "on"}"#).1["state"], "on");
+        until(&|sent| sent.ends_with(" 0,0,255\n"));
+    }
+    server.end();
+    assert_eq!(sent().matches("end\n").count(), 11);
+    assert!(sent().ends_with("end\n"));
+}
+
+/// cam3 shows the last picture that it got until there is a new one.
+#[cfg(unix)]
+#[test]
+fn after_a_restart_nothing_goes_out_before_the_scene_is_there() {
+    let dir = folder();
+    let source = dir.path().join("source");
+    let ndi = || Ndi {
+        name: source.display().to_string(),
+        library: library(),
+        port: 6060,
+        keep_off: None,
+    };
+    let server = Server::with(dir.path(), Some(ndi()));
+    server.done("start", json!({"scene": "kazen"}));
+    server.wall(RED);
+    server.end();
+    fs::write(&source, "").unwrap();
+    let server = Server::with(dir.path(), Some(ndi()));
+    server.wall(RED);
+    server.end();
+    let sent = fs::read_to_string(&source).unwrap();
+    let first = sent.lines().next().unwrap();
+    assert!(first.ends_with(" 255,0,0"), "{first}");
+}
+
+#[cfg(unix)]
+#[test]
+fn when_no_picture_goes_out_any_more_the_rig_is_told() {
+    let dir = folder();
+    let source = dir.path().join("source");
+    let ndi = Ndi {
+        name: source.display().to_string(),
+        library: library(),
+        port: 6060,
+        keep_off: None,
+    };
+    let server = Server::with(dir.path(), Some(ndi));
+    let until = |health: &str| {
+        let end = Instant::now() + SOON;
+        loop {
+            let status = server.status();
+            if status["health"] == health {
+                return status;
+            }
+            assert!(Instant::now() < end, "{status}");
+            sleep(Duration::from_millis(50));
+        }
+    };
+    until("ok");
+    // The library does not come back from a call.
+    let hang = dir.path().join("source.hang");
+    fs::write(&hang, "").unwrap();
+    let status = until("bad");
+    assert_eq!(status["problems"], json!(["obraz sa zastavil"]));
+    fs::remove_file(hang).unwrap();
+    until("ok");
+    server.end();
+}
+
+#[test]
+fn a_film_and_a_font_that_come_later_are_taken_when_the_scene_is_asked_for_again() {
+    let dir = folder();
+    let files = ["media/red.mov", "fonts/Anton-Regular.ttf"].map(|file| {
+        let path = dir.path().join(file);
+        let bytes = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        (path, bytes)
+    });
+    let server = Server::start(dir.path());
+    server.choose("2027-01-02", "nazov", "AMEN", None);
+    server.done("start", json!({"scene": "kazen"}));
+    server.until(|state| state["troubles"].as_array().unwrap().len() == 2);
+    for (path, bytes) in files {
+        fs::write(path, bytes).unwrap();
+    }
+    server.done("again", json!({}));
+    server.wall_with(RED, |wall| wall.letters() > 1000);
+    server.until(|state| state["troubles"] == json!([]));
+    server.end();
+}
+
+#[test]
+fn a_film_that_is_damaged_further_on_is_told_and_stays_where_it_was() {
+    let dir = folder();
+    let path = dir.path().join("media/red.mov");
+    let mut bytes = fs::read(&path).unwrap();
+    // Each picture begins with the name of its kind.
+    let mut begins = (0..bytes.len()).filter(|at| bytes[*at..].starts_with(b"1TXD"));
+    let second = begins.nth(1).unwrap();
+    bytes[second] = b'X';
+    fs::write(path, bytes).unwrap();
+    let server = Server::start(dir.path());
+    server.done("start", json!({"scene": "kazen"}));
+    let state = server.until(|state| state["troubles"] != json!([]));
+    assert_eq!(state["troubles"][0]["place"], "film");
+    server.wall(RED);
+    server.end();
+}
+
+/// Nobody can choose a film that is not there, but it can be taken away afterwards.
+fn missing_film(dir: &Path) {
+    let day = "[kazen]\nfilm = \"nie.mov\"\n";
+    fs::write(dir.join("days/2027-01-02.toml"), day).unwrap();
+}
+
+/// The film may still be on its way into the folder. A browser would keep what it got for a day.
+#[test]
+fn only_a_still_that_has_everything_is_kept_by_the_browser() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let kept = || {
+        let still = ureq::get(server.url("/still/2027-01-02/kazen")).call();
+        let headers = still.unwrap().into_parts().0.headers;
+        headers["cache-control"].to_str().unwrap().to_owned()
+    };
+    assert!(kept().contains("max-age=86400"), "{}", kept());
+    missing_film(dir.path());
+    server.until(|state| state["days"]["2027-01-02"]["kazen"]["film"] == "nie.mov");
+    assert_eq!(kept(), "no-store");
+    server.end();
+}
+
+#[test]
+fn what_cannot_be_done_says_why() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let code = |(status, said): (u16, Value)| {
+        assert_eq!(said["ok"], false);
+        let error = &said["error"];
+        let text = |field: &str| error[field].as_str().unwrap().to_owned();
+        (status, text("code"), text("message"))
+    };
+    let (status, why, text) = code(server.ask("start", json!({"scene": "nic"})));
+    assert_eq!((status, &*why), (404, "not_found"));
+    assert!(text.contains("nic"), "{text}");
+    let (status, why, _) = code(server.ask("again", json!({})));
+    assert_eq!((status, &*why), (404, "not_found"));
+
+    server.choose("2027-01-03", "nazov", "PRVÝ", None);
+    let late = json!({
+        "day": "2027-01-03", "scene": "kazen", "element": "nazov", "value": "DRUHÝ", "was": null,
+    });
+    let (status, why, text) = code(server.ask("choose", late));
+    assert_eq!((status, &*why), (409, "changed"));
+    assert!(text.contains("PRVÝ"), "{text}");
+    let strange = json!({
+        "day": "2027-01-03", "scene": "modra", "element": "film", "value": "red.mov", "was": null,
+    });
+    let (status, why, _) = code(server.ask("choose", strange));
+    assert_eq!((status, &*why), (404, "not_found"));
+    let (status, why, _) = code(server.ask("explode", json!({})));
+    assert_eq!((status, &*why), (400, "bad_request"));
+    let was = server.state()["look"]["style"]["nadpis"].clone();
+    let mut to = was.clone();
+    to["size"] = json!(1e39);
+    let endless = json!({"style": "nadpis", "to": to, "was": was});
+    let (status, why, _) = code(server.ask("style", endless));
+    assert_eq!((status, &*why), (400, "bad_request"));
+    let still = ureq::get(server.url("/still/2027-01-03/nic")).call();
+    assert!(
+        matches!(still, Err(ureq::Error::StatusCode(404))),
+        "{still:?}"
+    );
+    server.end();
+}
+
+#[test]
+fn a_style_is_changed_for_every_scene_and_waits_for_the_wall() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    server.choose("2027-01-02", "nazov", "AMEN", None);
+    server.done("start", json!({"scene": "kazen"}));
+    server.until(|state| state["on"]["isBehind"] == false);
+    server.wall_with(RED, |wall| wall.letters() > 1000);
+    sleep(Duration::from_millis(300));
+    let large = server.picture("/wall.jpg").letters();
+    let was = server.state()["look"]["style"]["nadpis"].clone();
+    let mut to = was.clone();
+    to["size"] = json!(60.0);
+    server.done("style", json!({"style": "nadpis", "to": to, "was": was}));
+    let state = server.state();
+    assert_eq!(state["look"]["style"]["nadpis"]["size"], 60.0);
+    assert_eq!(state["on"]["isBehind"], true);
+    let still = server.picture("/still/2027-01-02/kazen").letters();
+    assert!(still * 4 < large, "{still} {large}");
+    assert!(server.picture("/wall.jpg").letters() * 10 > large * 9);
+    server.done("again", json!({}));
+    server.until(|state| state["on"]["isBehind"] == false);
+    server.wall_with(RED, |wall| (1..large / 4).contains(&wall.letters()));
+    server.end();
+}
+
+#[test]
+fn a_change_is_told_to_who_listens_and_nothing_else_is() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let url = format!("ws://{}/api/v1/ws", server.address);
+    let (mut socket, _) = tungstenite::connect(url).unwrap();
+    let (tell, told) = channel();
+    // Who does not read is hung up on, so this happens all the time.
+    std::thread::spawn(move || {
+        while let Ok(message) = socket.read() {
+            if message.is_text() {
+                let text = message.to_text().unwrap();
+                let message: Value = serde_json::from_str(text).unwrap();
+                // The numbers of the last ten seconds come by themselves.
+                if message["type"] != "alive" && message["set"]["output"].is_null() {
+                    let _ = tell.send(message);
+                }
+            }
+        }
+    });
+    let next = || told.recv_timeout(SOON).unwrap();
+    let first = next();
+    let rev = first["state"]["rev"].as_u64().unwrap();
+    // The folder is looked at all the time. Only a change is told, here one by hand.
+    sleep(Duration::from_secs(3));
+    assert!(told.try_recv().is_err());
+    fs::write(dir.path().join("scenes/nova.toml"), "name = \"Nová\"\n").unwrap();
+    let change = next();
+    assert_eq!(change["type"], "change");
+    let set = change["set"].as_object().unwrap();
+    assert_eq!(set.keys().collect::<Vec<_>>(), ["scenes"]);
+    assert_eq!(set["scenes"][2]["key"], "nova");
+    // At most the numbers came between them.
+    let next_rev = change["rev"].as_u64().unwrap();
+    assert!((rev + 1..=rev + 2).contains(&next_rev), "{rev} {next_rev}");
+    // A film that is not there is told with its element.
+    missing_film(dir.path());
+    assert_eq!(
+        next()["set"]["days"]["2027-01-02"]["kazen"]["film"],
+        "nie.mov"
+    );
+    server.done("start", json!({"scene": "kazen"}));
+    let state = server.until(|state| state["troubles"] != json!([]));
+    assert_eq!(state["troubles"][0]["place"], "film");
+    let status = server.status();
+    assert_eq!(status["health"], "warn");
+    assert!(
+        status["problems"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("film: ")
+    );
+    server.end();
+}
+
+#[test]
+fn the_numbers_of_ten_seconds_are_told() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let output = server.until(|state| state["output"]["pictures"] != 0)["output"].clone();
+    let number = |field: &str| output[field].as_f64().unwrap();
+    let all = number("pictures") + number("missed");
+    assert!((590.0..=630.0).contains(&all), "{output}");
+    assert!(
+        number("p99Ms") > 0.0 && number("memoryMb") > 10.0,
+        "{output}"
+    );
+    server.end();
+}
+
+#[test]
+fn it_ends_when_the_same_computer_asks_for_it() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    ureq::post(server.url("/stop")).send_empty().unwrap();
+    ends(server.thread);
+}
+
+/// The number of the answer when somebody opens the page under this name, and which page asks.
+fn answer(server: &Server, ask: &str, host: &str, page: Option<&str>) -> u16 {
+    let stream = TcpStream::connect(server.address).unwrap();
+    answer_over(stream, ask, host, page)
+}
+
+fn answer_over(mut stream: impl Read + Write, ask: &str, host: &str, page: Option<&str>) -> u16 {
+    let origin = page.map_or(String::new(), |page| format!("Origin: {page}\r\n"));
+    write!(
+        stream,
+        "{ask} HTTP/1.1\r\nHost: {host}\r\n{origin}Connection: Upgrade\r\nUpgrade: websocket\r\n\
+         Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+         Content-Length: 0\r\n\r\n"
+    )
+    .unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    line.split(' ').nth(1).unwrap().parse().unwrap()
+}
+
+const PUBLIC: &str = "wallsnv.newlevel.media";
+
+/// Over its public name the page comes through a tunnel, which ends on the same computer.
+#[test]
+fn under_its_public_name_there_is_only_what_the_page_needs() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let from = |page: &str| answer(&server, "GET /api/v1/ws", PUBLIC, Some(page));
+    assert_eq!(from("https://wallsnv.newlevel.media"), 101);
+    assert_eq!(from("https://example.com"), 403);
+    assert_eq!(answer(&server, "GET /", PUBLIC, None), 200);
+    for host in [
+        PUBLIC,
+        "wallsnv.newlevel.media:443",
+        "example.com",
+        "lan.com",
+    ] {
+        for ask in ["POST /mcp", "GET /mcp", "POST /api/v1/stop"] {
+            assert_eq!(answer(&server, ask, host, None), 404, "{ask} {host}");
+        }
+    }
+    for host in [
+        "songs-snv.lan:8930",
+        "songs-snv",
+        "SONGS-SNV.local",
+        "10.77.9.26:8930",
+        "[::1]:8930",
+    ] {
+        assert_ne!(answer(&server, "POST /mcp", host, None), 404, "{host}");
+    }
+    server.end();
+}
+
+/// In the hall it comes without the tunnel. The certificate is one of the test and is there before the
+/// start, so nobody is asked for one.
+#[test]
+fn the_page_is_there_over_https_under_its_public_name() {
+    // Another one than the domain that the door knows by itself.
+    const PUBLIC: &str = "wall.example.org";
+    let dir = folder();
+    let mut wanted = CertificateParams::new([PUBLIC.to_string()]).unwrap();
+    wanted.not_after = date_time_ymd(2090, 1, 1);
+    let key = KeyPair::generate().unwrap();
+    let made = wanted.self_signed(&key).unwrap();
+    let whole = format!("{}{}", made.pem(), key.serialize_pem());
+    Store::new(&dir.path().join("tls"))
+        .keep_certificate(&Certificate::read(whole, PUBLIC).unwrap())
+        .unwrap();
+    let free = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let tls = Some(Tls {
+        name: PUBLIC.into(),
+        port,
+    });
+    let config = Config {
+        tls,
+        ..Config::default()
+    };
+    let server = Server::of(dir.path(), config);
+    let end = Instant::now() + SOON;
+    // The first of January 2090.
+    while server.status()["https"]
+        != json!({"name": PUBLIC, "until": 3_786_912_000_u64, "error": null})
+    {
+        assert!(Instant::now() < end, "{}", server.status());
+        sleep(Duration::from_millis(50));
+    }
+
+    let mut trusted = RootCertStore::empty();
+    trusted.add(made.der().clone()).unwrap();
+    #[allow(deprecated)] // ring, as in the program
+    let provider = rustls::crypto::ring::default_provider();
+    let browser = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(trusted)
+        .with_no_client_auth();
+    let browser = Arc::new(browser);
+    let answer = |ask: &str, page: Option<&str>| {
+        let name = ServerName::try_from(PUBLIC).unwrap();
+        let session = ClientConnection::new(browser.clone(), name).unwrap();
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        answer_over(StreamOwned::new(session, stream), ask, PUBLIC, page)
+    };
+    assert_eq!(answer("GET /", None), 200);
+    let ours = format!("https://{PUBLIC}");
+    assert_eq!(answer("GET /api/v1/ws", Some(&ours)), 101);
+    assert_eq!(answer("GET /api/v1/ws", Some("https://example.com")), 403);
+    for ask in ["POST /mcp", "POST /api/v1/stop"] {
+        assert_eq!(answer(ask, None), 404, "{ask}");
+    }
+    server.end();
+}
+
+#[test]
+fn the_page_and_the_description_of_the_api_are_there() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let page = ureq::get(format!("http://{}/", server.address)).call();
+    let page = page.unwrap().body_mut().read_to_string().unwrap();
+    assert!(page.contains("<html"), "{page}");
+
+    let about = ureq::get(server.url("/openapi.json")).call();
+    let about: Value = about.unwrap().body_mut().read_json().unwrap();
+    let info = &about["info"];
+    assert_eq!(info["title"], "wall-bridge");
+    assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+    assert!(info["description"].as_str().unwrap().contains("LED"));
+    // Who prepares a scene with it has to know what an element can be.
+    let element = &about["components"]["schemas"]["Element"]["properties"];
+    for field in ["file", "text", "live", "words", "place"] {
+        assert!(element[field].is_object(), "{field}: {element}");
+    }
+    server.end();
+}
+
+#[test]
+fn a_film_comes_over_the_network() {
+    let dir = folder();
+    // A part may be larger than what axum takes without being told.
+    let film = Loop {
+        size: [1920, 1080],
+        rate: 30,
+        pictures: vec![plain(Kind::Bc1, &alike([1920, 1080], 0)); 5],
+    };
+    let path = dir.path().join("big.mov");
+    film.save(&path).unwrap();
+    let bytes = fs::read(path).unwrap();
+    let half = bytes.len() / 2;
+    assert!(half > 2 << 20, "{half}");
+    let server = Server::start(dir.path());
+    let put = |name: &str, from: usize, part: &[u8]| {
+        let path = format!("/media/{name}/{from}/{}", bytes.len());
+        match ureq::put(server.url(&path)).send(part) {
+            Ok(_) => 200,
+            Err(ureq::Error::StatusCode(code)) => code,
+            Err(why) => panic!("{why}"),
+        }
+    };
+    assert_eq!(put("nova.mov", half, &bytes[half..]), 409);
+    assert_eq!(put("a%3Ab.mov", 0, &bytes[..half]), 400);
+    assert_eq!(put("nova.mov", 0, &bytes[..half]), 200);
+    let state = server.until(|state| state["arriving"] != json!([]));
+    assert_eq!(state["arriving"][0]["file"], "nova.mov");
+    assert_eq!(put("nova.mov", half, &bytes[half..]), 200);
+    let all = json!(["green.mov", "nova.mov", "red.mov"]);
+    server.until(|state| state["media"] == all && state["arriving"] == json!([]));
+    server.end();
+}
+
+/// Who calls first. A wall that never calls fails the test and does not hold it.
+fn called(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let end = Instant::now() + SOON;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                // On Windows it has this from the listener.
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(why) if why.kind() == ErrorKind::WouldBlock => {
+                assert!(Instant::now() < end, "nobody has called");
+                sleep(Duration::from_millis(20));
+            }
+            Err(why) => panic!("{why}"),
+        }
+    }
+}
+
+/// Presenter of the test. It says what it is given, and it is there until nobody can give it more.
+fn presenter(stream: TcpStream) -> Sender<Value> {
+    let (say, to_say) = channel::<Value>();
+    std::thread::spawn(move || {
+        let mut socket = tungstenite::accept(stream).unwrap();
+        let wait = Some(Duration::from_millis(20));
+        socket.get_ref().set_read_timeout(wait).unwrap();
+        loop {
+            match to_say.try_recv() {
+                Ok(message) => {
+                    let message = tungstenite::Message::text(message.to_string());
+                    socket.send(message).unwrap();
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => return,
+            }
+            // It answers when it is asked whether it is there.
+            let _ = socket.read();
+        }
+    });
+    say
+}
+
+fn verse(text: &str) -> Value {
+    json!({"type": "bible_slide", "output": {
+        "mainText": text, "mainReference": "", "secondaryText": "", "secondaryReference": "",
+    }})
+}
+
+/// With the scene `modlitba`, which has the verse of Presenter at this address.
+fn folder_with_a_verse(presenter: SocketAddr) -> TempDir {
+    let dir = folder();
+    let write = |file: &str, text: &str| fs::write(dir.path().join(file), text).unwrap();
+    write(
+        "sources.toml",
+        &format!("presenter = \"ws://{presenter}/live/ws\"\n"),
+    );
+    let scene = SCENE.replace("text = \"\"", "words = \"verse\"");
+    let scene = scene.replacen("prepared = true\n\n", "\n", 1);
+    write(
+        "scenes/modlitba.toml",
+        scene.strip_suffix("prepared = true\n").unwrap(),
+    );
+    dir
+}
+
+/// Presenter tells only what is on. While the wall was off nobody heard that the verse went.
+#[test]
+fn a_verse_from_before_it_was_turned_off_does_not_come_back() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dir = folder_with_a_verse(listener.local_addr().unwrap());
+    let server = Server::start(dir.path());
+    let before = presenter(called(&listener));
+    before.send(verse("POKOJ")).unwrap();
+    server.done("start", json!({"scene": "modlitba"}));
+    server.wall_with(RED, |wall| wall.letters() > 1000);
+    turn(&server, r#"{"state": "off"}"#);
+    drop(before);
+    sleep(Duration::from_millis(200));
+    turn(&server, r#"{"state": "on"}"#);
+    let _now = presenter(called(&listener));
+    server.wall(RED);
+    for _ in 0..20 {
+        sleep(Duration::from_millis(100));
+        assert_eq!(server.picture("/wall.jpg").letters(), 0);
+    }
+    server.end();
+}
+
+#[test]
+fn a_verse_of_presenter_is_on_the_wall_until_it_goes() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let dir = folder_with_a_verse(address);
+    let server = Server::start(dir.path());
+    let presenter = presenter(called(&listener));
+    let says = |message: Value| presenter.send(message).unwrap();
+    says(verse("POKOJ"));
+    server.done("start", json!({"scene": "modlitba"}));
+    server.wall_with(RED, |wall| wall.letters() > 1000);
+    assert_eq!(server.state()["troubles"], json!([]));
+    says(json!({"type": "bible_cleared"}));
+    server.wall_with(RED, |wall| wall.letters() == 0);
+    says(verse("AMEN"));
+    server.wall_with(RED, |wall| wall.letters() > 1000);
+
+    // Presenter ends: its verse stays, and the page says what is wrong.
+    drop((presenter, listener));
+    let state = server.until(|state| state["troubles"] != json!([]));
+    assert_eq!(state["troubles"][0]["place"], "Presenter");
+    server.wall_with(RED, |wall| wall.letters() > 1000);
+    server.end();
+}
+
+const CLIP: &str = r#"
+name = "Klip"
+fade = 0.1
+
+[[element]]
+name = "klip"
+live = "songplayer"
+place = [0, 0, 2580, 360]
+
+[[element]]
+name = "iný"
+live = "nikto"
+place = [0, 0, 100, 100]
+"#;
+
+/// A wall with that scene on it, before anybody sends.
+fn clip(dir: &Path) -> Server {
+    fs::write(dir.join("scenes/klip.toml"), CLIP).unwrap();
+    let sources = "[pictures]\nsongplayer = \"wall-test\"\n";
+    fs::write(dir.join("sources.toml"), sources).unwrap();
+    let server = Server::start(dir);
+    server.done("start", json!({"scene": "klip"}));
+    let state = server.until(|state| state["troubles"].as_array().unwrap().len() == 2);
+    let troubles = [&state["troubles"][0], &state["troubles"][1]];
+    assert_eq!(troubles.map(|one| &one["place"]), ["klip", "iný"]);
+    let what = troubles.map(|one| one["what"].as_str().unwrap());
+    assert!(what[0].contains("wall-test"), "{}", what[0]);
+    assert!(what[1].contains("sources.toml"), "{}", what[1]);
+    assert!(server.picture("/wall.jpg").is(10, 10, BLACK));
+    server
+}
+
+#[test]
+fn a_program_that_does_not_send_its_picture_is_told() {
+    let dir = folder();
+    clip(dir.path()).end();
+}
+
+/// The one that every Windows has.
+#[cfg(windows)]
+fn software_card() -> spout_out::windows::Win32::Graphics::Direct3D11::ID3D11Device {
+    use spout_out::windows::Win32::Foundation::HMODULE;
+    use spout_out::windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+    use spout_out::windows::Win32::Graphics::Direct3D11::{
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice,
+    };
+    let (kind, flags) = (D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT);
+    let (none, version) = (HMODULE::default(), D3D11_SDK_VERSION);
+    let mut card = None;
+    let to = Some(&raw mut card);
+    // SAFETY: `card` lives as long as the call.
+    unsafe { D3D11CreateDevice(None, kind, none, flags, None, version, to, None, None) }.unwrap();
+    card.unwrap()
+}
+
+/// On Windows with its software card (CI windows-latest).
+#[cfg(windows)]
+#[test]
+fn a_spout_sender_is_on_the_wall_and_its_end_is_told() {
+    let dir = folder();
+    let server = clip(dir.path());
+    let troubles =
+        |count| server.until(|state| state["troubles"].as_array().unwrap().len() == count);
+    let [width, height] = [640, 360];
+    let mut program = spout_out::Sender::on(&software_card(), "wall-test").unwrap();
+    let picture = spout_out::Picture {
+        width,
+        height,
+        stride: width as usize * 4,
+        rgba: &[[200, 200, 200, 255]; 640 * 360].concat(),
+    };
+    program.send(picture).unwrap();
+    server.wall([200; 3]);
+    troubles(1);
+    drop(program);
+    troubles(2);
+    server.wall([200; 3]);
+    server.end();
+}

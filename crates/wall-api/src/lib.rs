@@ -1,0 +1,186 @@
+//! What the program of the wall says to its page and to other programs, and what they ask it for.
+
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use wall_core::{Day, Days, Look, Scene, Style};
+use wstack_state::{Api, Never};
+
+/// Of the page and of this interface, when the settings of the computer say nothing else.
+pub const PORT: u16 = 8930;
+
+/// The door of the wall, see `wstack_state`.
+pub enum Wall {}
+
+impl Api for Wall {
+    const NAME: &'static str = "wall";
+    type State = State;
+    type Command = Command;
+    type Warning = Never;
+    type Code = Code;
+    type Told = Never;
+    type Ask = Never;
+}
+
+/// All there is to know. What is prepared is in it as it is in the files, and everybody works out with
+/// `wall_core` what it means for a day.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    pub rev: u64,
+    /// Of the program.
+    pub version: String,
+    /// Nothing is drawn or sent until somebody turns it on again.
+    pub is_off: bool,
+    /// The scene on the wall. None when none was started yet.
+    pub on: Option<On>,
+    /// The key of a scene that was started and comes as soon as its films are open.
+    pub coming: Option<String>,
+    /// As they come in a service.
+    pub scenes: Vec<Named>,
+    /// What people chose for each day.
+    pub days: Days,
+    pub look: Look,
+    /// The films and stills that can be chosen.
+    pub media: Vec<String>,
+    /// The files of letters that a style can have.
+    pub fonts: Vec<String>,
+    /// What somebody sends to the page, until it can be chosen.
+    pub arriving: Vec<Arriving>,
+    /// What is not as it should be. Empty when all is well.
+    pub troubles: Vec<Trouble>,
+    pub output: Output,
+}
+
+impl wstack_state::State for State {
+    fn rev(&self) -> u64 {
+        self.rev
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct On {
+    /// The key of the scene.
+    pub scene: String,
+    /// It is as it was prepared for this day.
+    pub day: Day,
+    /// Something of it was changed since it came. The wall gets that with `again`.
+    pub is_behind: bool,
+}
+
+/// A scene and its key, which is the name of its file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct Named {
+    pub key: String,
+    pub scene: Scene,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct Trouble {
+    /// A file, or an element of the wall.
+    pub place: String,
+    /// In Slovak, for people.
+    pub what: String,
+}
+
+/// A film or a still on its way into the menu.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct Arriving {
+    pub file: String,
+    pub step: Step,
+    /// So much of this step is done, from 0 to 1.
+    pub part: f32,
+    /// In Slovak, for people: why it will not come.
+    pub trouble: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum Step {
+    /// Its parts come from the page.
+    Coming,
+    /// It is made into what the card can read, or waits for that.
+    Converting,
+}
+
+/// How the pictures went out in the last ten seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Output {
+    pub pictures: u32,
+    /// So many more there should have been.
+    pub missed: u32,
+    /// 99 of 100 pictures were drawn and back from the card in this time.
+    pub p99_ms: f32,
+    pub memory_mb: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "name", content = "args", rename_all = "camelCase")]
+pub enum Command {
+    /// Puts a scene on the wall, as it is prepared for a day. Without one it is the nearest day from
+    /// today on that something is prepared for.
+    Start { scene: String, day: Option<Day> },
+    /// Puts on the wall what was changed since its scene came.
+    Again {},
+    /// Turns the wall on or off. It stays so over a restart.
+    Turn { on: bool },
+    /// Chooses a film or a text of a scene for a day. The wall stays as it is.
+    Choose {
+        day: Day,
+        scene: String,
+        element: String,
+        value: String,
+        /// What was seen there before: so nobody takes away what somebody else has just written.
+        was: Option<String>,
+    },
+    /// Changes a style of letters. The wall stays as it is.
+    Style {
+        style: String,
+        to: Box<Style>,
+        was: Box<Style>,
+    },
+}
+
+/// Why something was not done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Code {
+    BadRequest,
+    ForeignPage,
+    NotFound,
+    NotSupported,
+    Unavailable,
+    /// The wall is off.
+    Off,
+    /// Somebody else has changed it meanwhile.
+    Changed,
+    /// The file could not be written.
+    NotSaved,
+    #[serde(other)]
+    Unknown,
+}
+
+impl wstack_state::Code for Code {
+    const BAD_REQUEST: Code = Code::BadRequest;
+    const NOT_SUPPORTED: Code = Code::NotSupported;
+    const UNAVAILABLE: Code = Code::Unavailable;
+
+    fn status(self) -> u16 {
+        match self {
+            Code::NotFound => 404,
+            Code::Changed | Code::Off => 409,
+            _ => 500,
+        }
+    }
+}
