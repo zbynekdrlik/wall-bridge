@@ -202,6 +202,14 @@ fn a_new_version_brings_its_look_and_what_people_changed_stays() {
     let now = store.now().look.clone();
     assert_eq!((now.seam, &now.styles["nadpis"]), (20.0, &large));
     assert_eq!(now.styles["vers"].size, 50.0);
+    // When their file breaks what was in it goes on.
+    let styles = dir.path().join("styles.toml");
+    let good = fs::read_to_string(&styles).unwrap();
+    fs::write(&styles, "[nad").unwrap();
+    store.look_again();
+    assert_eq!(store.now().look.styles["nadpis"], large);
+    fs::write(&styles, good).unwrap();
+    store.look_again();
     // Who changes it back has the style of the version again, also the one of the next.
     store.style("nadpis", was, &large).unwrap();
     fs::write(&look, LOOK.replace("size = 90", "size = 70")).unwrap();

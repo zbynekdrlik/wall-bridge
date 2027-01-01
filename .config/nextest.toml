@@ -10,3 +10,8 @@ card = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = "package(layers) & kind(test)"
 test-group = "card"
+
+# What needs no card and no film is told in the first second, and most mistakes are found there.
+[[profile.default.overrides]]
+filter = "kind(lib) | binary(store)"
+priority = 50

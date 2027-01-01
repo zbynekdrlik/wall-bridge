@@ -597,3 +597,60 @@ fn the_picture_of_another_program_is_on_the_wall() {
         1,
     );
 }
+
+/// As when somebody brings a film and a font after the scene came.
+#[test]
+fn what_was_missing_is_looked_for_when_somebody_asks_again() {
+    let (_one, card) = card();
+    let (media, letters) = (media(), tempfile::tempdir().unwrap());
+    let mut wall = Live::new(&card, media.path());
+    wall.wall = Wall::new(&card, media.path(), letters.path()).unwrap();
+    let both = scene(&[film("film", "late.mov", ALL), text("názov", "MIER", ALL)]);
+    wall.go(both, 0.0);
+    let (still, troubles) = wall.draw_with(5.0);
+    near(still.pixel(10, 10), BLACK, 0);
+    assert_eq!(troubles.len(), 2, "{troubles:?}");
+
+    let [red, late] = ["red.mov", "late.mov"].map(|name| media.path().join(name));
+    std::fs::copy(red, late).unwrap();
+    let font = "Anton-Regular.ttf";
+    std::fs::copy(fonts().join(font), letters.path().join(font)).unwrap();
+    assert_eq!(wall.draw_with(6.0).1, troubles, "nobody asked");
+    wall.wall.try_again();
+    let end = Instant::now() + Duration::from_secs(20);
+    let still = loop {
+        let (still, troubles) = wall.draw_with(7.0);
+        if troubles.is_empty() && still.pixel(10, 10) == RED {
+            break still;
+        }
+        assert!(Instant::now() < end, "{troubles:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(count(&still, [860, 0, 860, 360], WHITE) > 500);
+}
+
+/// What is seen of it is better than nothing.
+#[test]
+fn a_film_that_is_damaged_further_on_stays_when_somebody_asks_again() {
+    let (_one, card) = card();
+    let media = media();
+    let path = media.path().join("turns.mov");
+    let mut bytes = std::fs::read(&path).unwrap();
+    // Each picture begins with the name of its kind.
+    let mut begins = (0..bytes.len()).filter(|at| bytes[*at..].starts_with(b"1TXD"));
+    let second = begins.nth(1).unwrap();
+    bytes[second] = b'X';
+    std::fs::write(path, bytes).unwrap();
+    let mut wall = Live::new(&card, media.path());
+    wall.go(scene(&[film("film", "turns.mov", ALL)]), 0.0);
+    near(wall.draw(0.99).pixel(10, 10), [252, 0, 0, 255], 4);
+    let end = Instant::now() + Duration::from_secs(20);
+    while wall.draw_with(1.5).1.is_empty() {
+        assert!(Instant::now() < end, "it is never told");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    wall.wall.try_again();
+    let (still, troubles) = wall.draw_with(1.5);
+    near(still.pixel(10, 10), RED, 0);
+    assert_eq!(troubles.len(), 1, "{troubles:?}");
+}
