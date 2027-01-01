@@ -8,7 +8,7 @@ use gpu_card::{Drawn, Picture, Still};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
-use tracing::debug;
+use tracing::info;
 use wall_api::Output;
 
 /// The numbers are told so often.
@@ -44,7 +44,7 @@ pub fn run(
             round = Instant::now();
             let report = std::mem::take(&mut counter).report();
             let memory = memory::used();
-            debug!(%report, memory, "the last ten seconds");
+            info!(%report, memory, "the last ten seconds");
             let _ = news.send(News::Output(Output {
                 pictures: report.pictures as u32,
                 missed: report.missed as u32,

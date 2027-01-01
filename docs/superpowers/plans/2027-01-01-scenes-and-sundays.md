@@ -129,7 +129,7 @@ A film that is sent to the page is converted by `ffmpeg` to DXV, 30 a second, at
 - [x] Look first at what wall-songs or vstack has for it; if one of them has it, it is pinned instead. None has one; the operator's own script on songs-snv makes films by hand.
 - [x] Tests with a small film made by `ffmpeg` in the test: it plays afterwards; a file that is no film is refused with a sentence in Slovak; a restart in the middle leaves no half film.
 - [x] See them fail, write it, see them pass, commit. `ffmpeg` must be version 8 or later: 7 writes films that nobody can read when a side is no multiple of 16.
-- [ ] The installation on songs-snv brings such an `ffmpeg` and names it with `--ffmpeg` (step 4 of the design).
+- [x] The installation brings such an `ffmpeg` (9.0.2, by its SHA-256) and `config.toml` names it. Proven on the Windows runner: it ran and a new film went through it (CI run 53093594167).
 
 ### Task 8: the scenes of `Bridge`
 
