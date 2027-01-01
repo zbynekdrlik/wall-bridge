@@ -180,8 +180,8 @@ fn elements_lie_over_each_other_where_they_say() {
     near(still.pixel(210, 50), BLACK, 0);
     assert!(count(&still, [900, 0, 400, 360], WHITE) > 1000);
     // Between them nothing is seen. The card draws the column beside the film too, with as much as the film
-    // covers of it. That is nothing, but a card that is off by a hair when it works that out makes a single
-    // step of it: the software card of Windows did, at one point.
+    // covers of it. That is nothing, but a card that is off by a hair when it works that out could make a
+    // single step of it. On the software card of Windows one point was not black, and we think it is this.
     let beside = lit(&still, [200, 0, 700, 360]);
     let is_step = |([x, _], colour): &([u32; 2], [u8; 4])| {
         *x == 200 && colour.iter().zip(BLACK).all(|(a, b)| a.abs_diff(b) <= 1)
