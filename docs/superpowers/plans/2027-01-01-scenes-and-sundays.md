@@ -104,12 +104,12 @@ Elements belong together by their name. The same source, place and appearance in
 
 **Files:** `crates/wall-server/src/{main,run,api,send}.rs`, tests in `crates/wall-server/tests/api.rs`.
 
-**Produces:** `wall-server --data <dir> [--ndi <name>] [--port 8930]`; over HTTP: `GET /api/wall` (state; the same over `GET /api/wall/ws` at each change), `POST /api/wall/scene {scene, day}`, `POST /api/wall/again` (what was prepared for the scene that is on), `GET /api/wall/preview/{day}/{scene}.png?v=<mark>`, `PUT /api/wall/sundays/{day}/{scene}/{element}`, `PUT /api/wall/look/{style}`, `POST /api/wall/media?name=` (a film, in parts).
+**Produces:** `wall-server` with its folder of scenes, the name of its NDI source and its port; over HTTP below `/api/v1`: `ws` (the whole state at each change, and the commands `start`, `again`, `choose`, `style`), `command` (the same commands for a button), `wall.jpg`, `still/{day}/{scene}`, `media/{file}` (a film alone); `/api/status` for the icon and for who watches over it.
 
-`run.rs` is the loop of `wall-proof` (`beat`, `count`, `Ring`). The scene that is on is written to `now.toml`; after a start it is there again at once, without a fade. Previews are drawn on the same card between two pictures of the wall, at most one at a time.
+`draw.rs` is the loop of the proof (`beat`, `count`, `Ring`), `send.rs` its other half. The scene that is on is written to `now.toml`; after a start it is there again at once, without a fade. Stills are drawn on a second card (`gpu-card` has one ring for each), one at a time, so nothing that goes wrong with a still holds up the wall.
 
-- [ ] Tests, over the real HTTP and the software card: a scene that is started is in the state and in a picture that is taken from the wall; something prepared is in the preview and not on the wall; `again` puts it there; after a restart the same scene is on; a start of a scene that does not exist is 404 with its name; the state comes over the socket at a change and not without one.
-- [ ] See them fail, write it, see them pass, commit.
+- [x] Tests, over the real HTTP and the software card: a scene that is started is in the state and in a picture that is taken from the wall; something prepared is in the preview and not on the wall; `again` puts it there; after a restart the same scene is on; a start of a scene that does not exist is 404 with its name; the state comes over the socket at a change and not without one.
+- [x] See them fail, write it, see them pass, commit.
 
 ### Task 6: the page
 
@@ -117,8 +117,8 @@ Elements belong together by their name. The same source, place and appearance in
 
 Two modes as in the mockup, `Príprava` and `Naživo`. Preparation: the scenes as a list with their pictures, for the chosen one the films (with a still each) and a field per text, the styles, a day picker that begins with the next Sunday; "z minulej nedele" at what is from last time. Live: what is on the wall, large, and every scene as a button. The version is shown. A phone of 390 points width is the first size.
 
-- [ ] Playwright in a real browser: write a text, see it in the preview, see the wall unchanged, start the scene, see it on the wall; choose another film; two pages open, what one saves is in the other; a scene with a missing film says so; no error in the console; the same on a phone's size.
-- [ ] See them fail, write it, see them pass, commit.
+- [x] Playwright in a real browser: write a text, see it in the preview, see the wall unchanged, start the scene, see it on the wall; choose another film; two pages open, what one saves is in the other; a scene with a missing film says so; no error in the console; the same on a phone's size.
+- [x] See them fail, write it, see them pass, commit.
 
 ### Task 7: a new film
 

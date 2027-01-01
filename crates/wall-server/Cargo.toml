@@ -35,7 +35,7 @@ wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.28.0",
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [dev-dependencies]
-film-source = { git = "https://github.com/zbynekdrlik/vstack", rev = "4c781b7", features = ["write"] }
+film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.0", features = ["write"] }
 tempfile = "3"
 tungstenite = "0.29"
 ureq = { version = "3", default-features = false, features = ["json"] }

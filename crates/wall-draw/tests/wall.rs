@@ -411,3 +411,25 @@ fn a_still_waits_only_for_what_is_not_there() {
         begin.elapsed()
     );
 }
+
+#[test]
+fn a_film_that_was_looked_for_ahead_is_in_the_first_picture() {
+    let (_one, card) = card();
+    let media = media();
+    let mut wall = Wall::new(&card, media.path(), &fonts()).unwrap();
+    let ring = Ring::new(&card, FORMAT, CANVAS[0] as u32, CANVAS[1] as u32).solid();
+    let (scene, look) = (scene(&[film("film", "red.mov", ALL)]), Arc::new(look()));
+    let mut stage = Stage::default();
+    stage.go(scene, &look, 0.0);
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        wall.look_ahead(&stage.at(1.0), 1.0);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut encoder = card.device.create_command_encoder(&Default::default());
+    let troubles = wall.draw(&mut encoder, &ring.view, &stage.at(1.0), 1.0);
+    assert_eq!(troubles, []);
+    let room = ring.room().unwrap().unwrap();
+    let still = Still::try_from(ring.send(encoder, room).unwrap()).unwrap();
+    near(still.pixel(1290, 180), RED, 8);
+}

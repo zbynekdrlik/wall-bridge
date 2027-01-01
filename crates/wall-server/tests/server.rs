@@ -119,8 +119,15 @@ impl Server {
         self.done("choose", args);
     }
 
+    /// A computer with much to do gives one later.
     fn picture(&self, path: &str) -> Picture {
-        let mut answer = ureq::get(self.url(path)).call().unwrap();
+        let end = Instant::now() + SOON;
+        let mut answer = loop {
+            match ureq::get(self.url(path)).call() {
+                Err(ureq::Error::StatusCode(503)) if Instant::now() < end => {}
+                answer => break answer.unwrap(),
+            }
+        };
         assert_eq!(answer.headers()["content-type"], "image/jpeg");
         let packed = answer.body_mut().read_to_vec().unwrap();
         let mut decoder = JpegDecoder::new(ZCursor::new(packed));
@@ -132,14 +139,18 @@ impl Server {
 
     /// The wall, as soon as it has this colour at its left edge.
     fn wall(&self, colour: [u8; 3]) -> Picture {
+        self.wall_with(colour, |_| true)
+    }
+
+    fn wall_with(&self, colour: [u8; 3], is: impl Fn(&Picture) -> bool) -> Picture {
         let end = Instant::now() + SOON;
         loop {
             let picture = self.picture("/wall.jpg");
-            if picture.is(10, 10, colour) {
+            if picture.is(10, 10, colour) && is(&picture) {
                 return picture;
             }
-            let found = picture.at(10, 10);
-            assert!(Instant::now() < end, "{found:?} and not {colour:?}");
+            let (found, letters) = (picture.at(10, 10), picture.letters());
+            assert!(Instant::now() < end, "{found:?}, {letters} of letters");
             sleep(Duration::from_millis(50));
         }
     }
@@ -198,8 +209,7 @@ fn what_is_prepared_is_in_the_still_and_on_the_wall_only_when_it_is_asked_for() 
     );
     assert_eq!(state["coming"], Value::Null);
     sleep(Duration::from_millis(300));
-    let wall = server.wall(RED);
-    assert!(wall.letters() > 1000, "{}", wall.letters());
+    server.wall_with(RED, |wall| wall.letters() > 1000);
 
     server.choose("2027-01-03", "film", "green.mov", None);
     server.choose("2027-01-03", "nazov", "", Some("POKOJ"));
@@ -214,9 +224,9 @@ fn what_is_prepared_is_in_the_still_and_on_the_wall_only_when_it_is_asked_for() 
     assert_eq!(server.state()["on"]["isBehind"], true);
 
     server.done("again", json!({}));
-    let wall = server.wall(GREEN);
-    sleep(Duration::from_millis(500));
-    assert!(wall.is(1280, 170, GREEN) && server.picture("/wall.jpg").letters() == 0);
+    server.wall_with(GREEN, |wall| {
+        wall.is(1280, 170, GREEN) && wall.letters() == 0
+    });
     assert_eq!(server.state()["on"]["isBehind"], false);
     server.end();
 }
@@ -301,7 +311,7 @@ fn a_style_is_changed_for_every_scene_and_waits_for_the_wall() {
     server.choose("2027-01-02", "nazov", "AMEN", None);
     server.done("start", json!({"scene": "kazen"}));
     server.until(|state| state["on"]["isBehind"] == false);
-    server.wall(RED);
+    server.wall_with(RED, |wall| wall.letters() > 1000);
     sleep(Duration::from_millis(300));
     let large = server.picture("/wall.jpg").letters();
     let was = server.state()["look"]["style"]["nadpis"].clone();
@@ -316,8 +326,7 @@ fn a_style_is_changed_for_every_scene_and_waits_for_the_wall() {
     assert!(server.picture("/wall.jpg").letters() * 10 > large * 9);
     server.done("again", json!({}));
     server.until(|state| state["on"]["isBehind"] == false);
-    sleep(Duration::from_millis(500));
-    assert!(server.picture("/wall.jpg").letters() * 4 < large);
+    server.wall_with(RED, |wall| (1..large / 4).contains(&wall.letters()));
     server.end();
 }
 

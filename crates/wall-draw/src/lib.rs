@@ -79,6 +79,24 @@ impl Wall {
         elements.iter().filter(|element| !is_ready(element)).count() == 0
     }
 
+    /// Brings the pictures of the films for this moment to the card. To be called as soon as the
+    /// picture before is on its way: they are large, and then drawing does not wait for them.
+    pub fn look_ahead(&mut self, shown: &[Shown], now: f64) {
+        for one in shown {
+            if let Source::File(file) = &one.element.source {
+                let which = Which {
+                    element: &one.element.name,
+                    file,
+                    since: Some(one.since),
+                };
+                // What is wrong with it is told when it is drawn.
+                let _ = self.reels.at(which, &one.element.place, now);
+            }
+        }
+        // What was written goes to the card only with some work.
+        self.card.queue.submit([]);
+    }
+
     /// Writes the work for one picture into `encoder`. What is not there yet is left out.
     pub fn draw(
         &mut self,

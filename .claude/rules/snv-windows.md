@@ -4,6 +4,7 @@ paths:
   - "crates/spout-in/**"
   - "crates/wb-scanout/**"
   - "crates/wb-topology/**"
+  - "crates/wall-server/**"
   - "installer/**"
 ---
 
@@ -41,6 +42,7 @@ paths:
 - **Clocks:** wall-bridge logs (`engine.*.log`, `late_gaps`, `slow_shows`) are UTC (`…Z`); the MCP shell's `Get-Date`, file times and the gpu csv are local (UTC+1). Compare with `(Get-Date).ToUniversalTime()`; on 19.11. a local 10:57 was read as 10:57Z and a wait ended an hour early.
 - **GUI clicks in Arena via MCP:** risky, a misclick can start a clip (clips only from the owner's Stream Deck). Prefer file / REST changes.
 - **MCP Shell:** output over ~70 kB is cut off, so filter on the PC.
+  - The fleet's shell runs BelowNormal and what it starts inherits that (songs-snv, 1.1.2027): set the priority of a program you measure yourself.
   - For files and secrets use `~/.claude/work-products/snv_mcp_shell.py` (talks to the gateway directly; `{ENV:NAME}` placeholders keep secrets off the transcript).
 - **Binaries to SNV:** SNV pulls from a release URL, or from a temporary `python3 -m http.server` on dev1 (10.77.9.195). Never base64 a multi-MB exe through MCP. A small probe exe may go inline: C built with mingw without the C runtime (`-nostdlib -nostartfiles -e start -lkernel32`, ~14 KB) is ~11 KB as gzip+base64 in one fleet `Shell` call (decode with `GZipStream`, check SHA256, run with `cmd /c "exe > out.txt"`; #34, 18.12.). An `airuleset.py share` URL does not work from SNV (Cloudflare Access login).
 - **Editing an Arena `.avc` (#17, 20.11.):** Arena writes line breaks inside attribute values as raw CR/LF (`JA VERÍM,\r\r\r\r\r\r\r\nZMŔTVYCH…`). Any XML parser normalizes raw CR/LF/TAB in an attribute to spaces, so a parse-and-write tool flattens every multi-line text. Read with `newline=""` and escape them to `&#13;`/`&#10;`/`&#9;` before parsing (`~/.claude/work-products/avc-to-1080p/convert.py`), or patch the raw text. Arena must be closed (Save & Quit) while the file is replaced, or its next save overwrites the patch.

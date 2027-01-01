@@ -105,7 +105,8 @@ How: four textures of `D3D11_RESOURCE_MISC_SHARED | SHARED_NTHANDLE`, opened in 
 
 ### Task 5: the run on songs-snv
 
-- [ ] Agree the time with wall-songs and, through it, with dasio; lease `songs-snv`; `airuleset.py measure preflight songs-snv`, `measure window open`.
-- [ ] Two minutes first, with dasio's word that the sound is clean; then 30 minutes with Arena, wall-songs and SongPlayer running.
-- [ ] Look at the sent picture (a still from the NDI source) beside what should be there.
-- [ ] Numbers on #69, against the limits above. Not passed: the reason is found and written down before anything else is built.
+- [x] Agree the time with wall-songs and, through it, with dasio; lease `songs-snv`; `airuleset.py measure preflight songs-snv`, `measure window open`.
+- [x] Two minutes first, with dasio's word that the sound is clean; then 30 minutes with Arena, wall-songs and SongPlayer running.
+- [x] Look at the sent picture (a still from the NDI source) beside what should be there.
+- [x] Numbers on #69, against the limits above. Not passed: the reason is found and written down before anything else is built. — 1.1.2027 03:13 to 03:43: 108,000 pictures, none left out, 460 MB, but 9.13 ms instead of 8 (https://github.com/zbynekdrlik/wall-bridge/issues/69#issuecomment-8271404401). The long ones come from the processor's side: reading the film's picture and looking at Spout in the picture's own time.
+- [ ] The same 30 minutes with `wall-server`, which brings the films to the card ahead of time (`Wall::look_ahead`), and the Spout pictures too when they are there. The program `wall-proof` is deleted; it is in the history until 68ad4f9.

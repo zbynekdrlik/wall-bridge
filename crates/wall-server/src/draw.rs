@@ -93,9 +93,10 @@ fn draw(
     loop {
         let (due, left_out) = beat.next(start.elapsed());
         missed += left_out;
+        let now = due.as_secs_f64();
+        wall.look_ahead(&stage.at(now), now);
         thread::sleep(due.saturating_sub(start.elapsed()));
         let began = Instant::now();
-        let now = due.as_secs_f64();
         loop {
             match orders.try_recv() {
                 Ok(Order::Scene(next, true)) => {

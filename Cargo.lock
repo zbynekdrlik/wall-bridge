@@ -881,7 +881,7 @@ dependencies = [
 [[package]]
 name = "film-source"
 version = "2.16.0"
-source = "git+https://github.com/zbynekdrlik/vstack?rev=4c781b7#4c781b797b181441180ee90499b49fc94f909c09"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.0#73059c7550af68343ee912813437df7b43e3c986"
 dependencies = [
  "image",
  "tracing",
@@ -3998,21 +3998,6 @@ dependencies = [
  "tempfile",
  "wall-core",
  "wgpu",
-]
-
-[[package]]
-name = "wall-proof"
-version = "1.0.7"
-dependencies = [
- "bytemuck",
- "film-source",
- "gpu-card",
- "layers",
- "lettering",
- "libloading 0.8.9",
- "spout-in",
- "wgpu",
- "windows",
 ]
 
 [[package]]
