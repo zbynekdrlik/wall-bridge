@@ -1,6 +1,6 @@
 import { expect, Page } from "@playwright/test";
 import { execFileSync } from "child_process";
-import { Colour, GREEN, RED, colour, drag, expectColour, standAsInTheHall, state, test } from "./tools";
+import { Colour, GREEN, RED, drag, expectColour, standAsInTheHall, state, test } from "./tools";
 
 const WHOLE = [2580, 360];
 const BLACK: Colour = [0, 0, 0];
@@ -39,8 +39,8 @@ test("a film is twice on the stage, and the scenes know the arrangement by its n
   await expect(on.getByRole("button", { name: "stred" })).toHaveAttribute("aria-pressed", "true");
   await on.getByRole("button", { name: "vpravo" }).click();
   await on.getByRole("button", { name: "stred" }).click();
+  await expectColour(page, under(page), BLACK, [0.5, 0.5]);
   await expectColour(page, under(page), RED, [0.9, 0.5]);
-  expect(await colour(page, await under(page)(), [0.5, 0.5])).toEqual(BLACK);
   const board = page.getByRole("group", { name: "Rozloženie na pódiu" });
   await expect(board.getByRole("button")).toHaveCount(2);
 
