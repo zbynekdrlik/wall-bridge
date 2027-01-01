@@ -15,6 +15,8 @@ use wall_core::{Day, Days, Look, Prepared, Scene, Style};
 
 /// So many old versions of each file are kept.
 const KEPT: usize = 30;
+/// So many names are tried for an old version.
+const TRIES: usize = 1000;
 const LOOK: &str = "look.toml";
 const NOW: &str = "now.toml";
 const FOLDERS: [&str; 5] = ["scenes", "days", "media", "fonts", "old"];
@@ -44,6 +46,12 @@ pub struct Trouble {
 }
 
 impl Book {
+    /// What is wrong now and was not before.
+    pub fn news(&self, last: &Book) -> impl Iterator<Item = &Trouble> {
+        let is_new = |one: &&Trouble| !last.troubles.contains(one);
+        self.troubles.iter().filter(is_new)
+    }
+
     /// The scenes as they come in a service.
     pub fn in_order(&self) -> impl Iterator<Item = (&str, &Scene)> {
         let mut scenes: Vec<_> = self.scenes.iter().collect();
@@ -197,15 +205,11 @@ impl Store {
         if path.exists() {
             let name = old_name(file);
             let now = SystemTime::now().duration_since(UNIX_EPOCH);
-            let mut stamp = now.map_or(0, |since| since.as_millis());
-            let kept = loop {
-                let kept = self.dir.join(format!("old/{name}{stamp:013}.toml"));
-                if !kept.exists() {
-                    break kept;
-                }
-                stamp += 1;
-            };
-            fs::copy(&path, kept)?;
+            let now = now.map_or(0, |since| since.as_millis());
+            // Two may be saved at the same moment.
+            let names = (now..).map(|at| self.dir.join(format!("old/{name}{at:013}.toml")));
+            let free = names.take(TRIES).find(|kept| !kept.exists());
+            fs::copy(&path, free.ok_or(io::ErrorKind::AlreadyExists)?)?;
             let old = self.old(file)?;
             for too_old in &old[..old.len().saturating_sub(KEPT)] {
                 fs::remove_file(too_old)?;
@@ -266,11 +270,7 @@ impl Store {
         if book == *last {
             return;
         }
-        for new in book
-            .troubles
-            .iter()
-            .filter(|one| !last.troubles.contains(one))
-        {
+        for new in book.news(&last) {
             warn!(file = new.file, what = new.what, "a file is wrong");
         }
         self.book.send_replace(Arc::new(book));

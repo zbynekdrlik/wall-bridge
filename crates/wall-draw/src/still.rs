@@ -31,7 +31,8 @@ impl Stills {
     pub fn take(&mut self, scene: &Scene, look: &Look) -> Result<(Still, Vec<Trouble>), GpuError> {
         let elements: Vec<_> = scene.elements.iter().collect();
         let end = Instant::now() + PATIENCE;
-        while !self.wall.get_ready(&elements, look) && Instant::now() < end {
+        let is_over = || end.saturating_duration_since(Instant::now()).is_zero();
+        while !self.wall.get_ready(&elements, look) && !is_over() {
             std::thread::sleep(Duration::from_millis(5));
         }
         let shown: Vec<_> = elements

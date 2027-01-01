@@ -104,7 +104,7 @@ impl Try<'_> {
         let wide = f32::INFINITY;
         let mut rows = Vec::new();
         for line in lines {
-            let breaks = self.breaks(line, wide)?;
+            let breaks = self.breaks(line, wide);
             let breaks = match breaks.len() {
                 2..=EVEN => self.even(line, breaks),
                 _ => breaks,
@@ -142,24 +142,20 @@ impl Try<'_> {
         })
     }
 
-    /// Cuts a line into rows, each as long as it can be. `None` when a word has no room.
-    fn breaks(&self, line: &[Word], widest: f32) -> Option<Vec<Range<usize>>> {
+    /// Cuts a line into rows, each as long as it can be. A word that is too long alone has a row too.
+    fn breaks(&self, line: &[Word], widest: f32) -> Vec<Range<usize>> {
         let fits = |row: &[Word]| self.width(row) <= widest && self.row(row).is_some();
         let mut rows = Vec::new();
         let mut start = 0;
-        for end in 1..=line.len() {
-            if fits(&line[start..end]) {
-                continue;
+        for end in 2..=line.len() {
+            let row = &line[start..end];
+            if row.len() > 1 && !fits(row) {
+                rows.push(start..end - 1);
+                start = end - 1;
             }
-            // The last word begins a row of its own.
-            if start + 1 == end || !fits(&line[end - 1..end]) {
-                return None;
-            }
-            rows.push(start..end - 1);
-            start = end - 1;
         }
         rows.push(start..line.len());
-        Some(rows)
+        rows
     }
 
     /// As many rows, about as long as each other: a single word below a long row looks like a mistake.
@@ -168,9 +164,11 @@ impl Try<'_> {
         let (mut low, mut high) = (0.0, self.width(line));
         for _ in 0..12 {
             let middle = (low + high) / 2.0;
-            match self.breaks(line, middle) {
-                Some(rows) if rows.len() <= best.len() => (best, high) = (rows, middle),
-                _ => low = middle,
+            let rows = self.breaks(line, middle);
+            if rows.len() <= best.len() {
+                (best, high) = (rows, middle);
+            } else {
+                low = middle;
             }
         }
         best
@@ -310,6 +308,57 @@ mod tests {
     }
 
     #[test]
+    fn a_long_word_does_not_make_the_other_rows_uneven() {
+        let line = words(&[6.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]);
+        let set = set(&[line], &HEIGHTS, &frame(65.0, 100.0)).unwrap();
+        let rows: Vec<f32> = set.words.iter().map(|[_, y]| *y).collect();
+        assert_eq!(rows, [10.0, 25.0, 25.0, 25.0, 40.0, 40.0, 40.0]);
+    }
+
+    #[test]
+    fn rows_stand_around_the_middle_and_the_outline_has_its_room() {
+        let lines = vec![vec![ONE]; 3];
+        for (down, first) in [
+            (Down::Top, 23.0),
+            (Down::Middle, 49.0),
+            (Down::Bottom, 75.0),
+        ] {
+            let frame = Frame {
+                top: 10.0,
+                outline: 3.0,
+                down,
+                ..frame(100.0, 110.0)
+            };
+            let set = set(&lines, &HEIGHTS, &frame).unwrap();
+            let rows = set.words.iter().map(|[_, y]| *y);
+            assert_eq!(
+                rows.collect::<Vec<_>>(),
+                [first, first + 15.0, first + 30.0]
+            );
+        }
+        // A letter and its accent and tail have just the room that they need.
+        let set = set(&[vec![ONE]], &HEIGHTS, &frame(100.0, 12.0)).unwrap();
+        assert_eq!((set.size, set.words), (10.0, vec![[0.0, 10.0]]));
+    }
+
+    #[test]
+    fn a_box_may_begin_anywhere() {
+        for (across, x) in [
+            (Across::Left, 20.0),
+            (Across::Middle, 50.0),
+            (Across::Right, 80.0),
+        ] {
+            let frame = Frame {
+                left: 20.0,
+                across,
+                ..frame(100.0, 100.0)
+            };
+            let set = set(&[vec![ONE]], &HEIGHTS, &frame).unwrap();
+            assert_eq!(set.words, [[x, 10.0]], "{across:?}");
+        }
+    }
+
+    #[test]
     fn lines_of_the_writer_stay_also_an_empty_one() {
         let lines = [vec![ONE], vec![], vec![ONE]];
         let set = set(&lines, &HEIGHTS, &frame(100.0, 100.0)).unwrap();
@@ -393,6 +442,29 @@ mod tests {
             ..middle
         };
         assert_eq!(starts(&middle), [24.0, 52.5]);
+    }
+
+    #[test]
+    fn many_words_move_less_gladly_than_one() {
+        // Two words from 27.5 to 72.5. Both could go 8.5 to the left, or the second one 12 to the right.
+        let frame = Frame {
+            gaps: vec![[64.0, 64.5]],
+            across: Across::Middle,
+            ..frame(100.0, 100.0)
+        };
+        let set = set(&[vec![ONE, ONE]], &HEIGHTS, &frame).unwrap();
+        assert_eq!([set.words[0][0], set.words[1][0]], [27.5, 64.5]);
+    }
+
+    #[test]
+    fn a_word_in_the_middle_of_an_edge_goes_to_the_left() {
+        let frame = Frame {
+            gaps: vec![[48.0, 52.0]],
+            across: Across::Middle,
+            ..frame(100.0, 100.0)
+        };
+        let set = set(&[vec![ONE]], &HEIGHTS, &frame).unwrap();
+        assert_eq!(set.words, [[28.0, 10.0]]);
     }
 
     #[test]

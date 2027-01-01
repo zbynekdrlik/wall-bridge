@@ -2,9 +2,10 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 use wall_core::{Colour, Day, Source, Style};
-use wall_server::store::{Kept, SaveError, Store};
+use wall_server::store::{Book, Kept, SaveError, Store, Trouble};
 
 const LOOK: &str = "seam = 10\n[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
 const UVITANIE: &str = "name = \"Uvítanie\"\norder = 20\n\
@@ -203,6 +204,54 @@ fn the_file_before_is_kept_and_thirty_of_them() {
                 .is_none_or(|end| end != "toml")
         })
     );
+}
+
+#[test]
+fn two_versions_of_the_same_moment_are_both_kept() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    choose(&store, "nadpis", "PRVÝ", None).unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    for at in now.as_millis()..now.as_millis() + 900 {
+        let name = format!("old/days-2027-01-03.{at:013}.toml");
+        fs::write(dir.path().join(name), "").unwrap();
+    }
+    choose(&store, "nadpis", "DRUHÝ", Some("PRVÝ")).unwrap();
+    let kept = old(dir.path(), "days-2027-01-03.");
+    let text = fs::read_to_string(dir.path().join("old").join(&kept[29])).unwrap();
+    assert!(text.contains("PRVÝ"), "{text:?}");
+}
+
+#[test]
+fn only_what_is_newly_wrong_is_news() {
+    let trouble = |file: &str| Trouble {
+        file: file.into(),
+        what: "zle".into(),
+    };
+    let book = |files: &[&str]| Book {
+        troubles: files.iter().map(|file| trouble(file)).collect(),
+        ..Default::default()
+    };
+    let now = book(&["a", "b"]);
+    let news: Vec<_> = now.news(&book(&["a", "c"])).cloned().collect();
+    assert_eq!(news, [trouble("b")]);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_told_and_one_that_is_gone_is_not() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    // No text at all.
+    fs::write(dir.path().join("look.toml"), [0xff, 0xfe, 0x00]).unwrap();
+    store.look_again();
+    let book = store.now();
+    assert!(book.troubles.iter().any(|one| one.file == "look.toml"));
+    assert_eq!(book.look.styles.len(), 1);
+    fs::remove_file(dir.path().join("look.toml")).unwrap();
+    store.look_again();
+    let book = store.now();
+    assert!(!book.troubles.iter().any(|one| one.file == "look.toml"));
+    assert_eq!(book.look.styles.len(), 0);
 }
 
 #[test]

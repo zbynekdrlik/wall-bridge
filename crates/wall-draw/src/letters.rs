@@ -150,7 +150,7 @@ impl Letters {
         if rgba.is_empty() {
             return State::Is(None, trouble);
         }
-        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST);
         let texture = (self.card).target("letters", crate::FORMAT, [width, height], usage);
         let layout = wgpu::TexelCopyBufferLayout {
             offset: 0,
@@ -263,12 +263,7 @@ fn frame(job: &Job) -> Option<Frame> {
     let mut gaps = Vec::new();
     // A text that is turned goes through them in any case.
     if place.turn == 0.0 {
-        let edges = [SCREEN, 2.0 * SCREEN].map(|edge| [edge - job.seam, edge + job.seam]);
-        gaps.extend(
-            edges
-                .into_iter()
-                .filter(|[from, to]| *from < right && *to > left),
-        );
+        gaps.extend([SCREEN, 2.0 * SCREEN].map(|edge| [edge - job.seam, edge + job.seam]));
     }
     (left < right && top < bottom).then(|| Frame {
         left,
@@ -310,7 +305,7 @@ impl Font {
 
     fn shape(&mut self, word: &str) -> Shape {
         let (glyphs, width) = self.face.shape(word);
-        let mut ink = [f32::INFINITY, f32::NEG_INFINITY];
+        let mut ink = None;
         for glyph in &glyphs {
             let face = &self.face;
             let measured = self.fields.entry(glyph.glyph);
@@ -319,11 +314,11 @@ impl Font {
             };
             let middle = glyph.x + field.centre[0] / EM;
             let half = (field.width as f32 / 2.0 - MARGIN) / EM;
-            ink = [ink[0].min(middle - half), ink[1].max(middle + half)];
+            let [from, to] = ink.unwrap_or([f32::INFINITY, f32::NEG_INFINITY]);
+            ink = Some([from.min(middle - half), to.max(middle + half)]);
         }
-        if ink[0] > ink[1] {
-            ink = [0.0, width];
-        }
+        // Nothing is seen of some characters.
+        let ink = ink.unwrap_or([0.0, width]);
         Shape {
             glyphs,
             word: Word { width, ink },
@@ -349,56 +344,42 @@ impl Font {
         // One point of a field on the wall.
         let unit = set.size / EM;
         let outline = frame.outline;
-        // So far something is seen around the edge of a letter, and it has its soft edge.
-        let around = outline + 1.0;
         let mut glyphs = Vec::new();
-        let mut ends = [
-            f32::INFINITY,
-            f32::INFINITY,
-            f32::NEG_INFINITY,
-            f32::NEG_INFINITY,
-        ];
         for (shape, [x, line]) in lines.iter().flatten().zip(&set.words) {
             for glyph in &shape.glyphs {
                 let Some(Some(field)) = self.fields.get(&glyph.glyph) else {
                     continue;
                 };
-                let middle = [
-                    x + glyph.x * set.size + field.centre[0] * unit,
-                    line - glyph.y * set.size - field.centre[1] * unit,
-                ];
+                let middle = middle(glyph, field.centre, [*x, *line], set.size);
                 let size = [field.width as f32, field.height as f32];
-                let half = size.map(|size| (size / 2.0 - MARGIN) * unit + around);
-                let own = [
-                    middle[0] - half[0],
-                    middle[1] - half[1],
-                    middle[0] + half[0],
-                    middle[1] + half[1],
-                ];
-                for side in 0..2 {
-                    ends[side] = ends[side].min(own[side]);
-                    ends[side + 2] = ends[side + 2].max(own[side + 2]);
-                }
+                // The points of the wall on which something of it is seen.
+                let half = size.map(|size| (size / 2.0 - MARGIN) * unit + outline);
+                let from = [0, 1].map(|side| (middle[side] - half[side]).floor() as usize);
+                let to = [0, 1].map(|side| {
+                    let to = (middle[side] + half[side]).ceil();
+                    to.min(CANVAS[side]) as usize
+                });
                 let corner = [0, 1].map(|side| middle[side] - size[side] / 2.0 * unit);
-                glyphs.push((field, own, corner));
+                glyphs.push((field, from, to, corner));
             }
         }
-        if glyphs.is_empty() {
+        let first = |side: usize| glyphs.iter().map(|(_, from, ..)| from[side]).min();
+        let last = |side: usize| glyphs.iter().map(|(_, _, to, _)| to[side]).max();
+        let (Some(left), Some(top), Some(right), Some(bottom)) =
+            (first(0), first(1), last(0), last(1))
+        else {
             return Some(Painted::default());
-        }
-        let [left, top] = [ends[0].floor(), ends[1].floor()];
-        let size = [ends[2].ceil() - left, ends[3].ceil() - top].map(|size| size as usize);
+        };
+        let [width, height] = [right - left, bottom - top];
         // How deep each point is inside of the nearest letter, in points of the wall.
-        let mut depths = vec![f32::NEG_INFINITY; size[0] * size[1]];
-        for (field, own, corner) in glyphs {
-            let rows = (own[1] - top) as usize..(own[3] - top).ceil() as usize;
-            let columns = (own[0] - left) as usize..(own[2] - left).ceil() as usize;
-            for y in rows {
-                let down = (top + y as f32 + 0.5 - corner[1]) / unit;
-                for x in columns.clone() {
-                    let along = (left + x as f32 + 0.5 - corner[0]) / unit;
-                    let depth = &mut depths[y * size[0] + x];
-                    *depth = depth.max(between(field, [along, down]) * unit);
+        let mut depths = vec![f32::NEG_INFINITY; width * height];
+        for (field, from, to, corner) in glyphs {
+            for y in from[1]..to[1] {
+                for x in from[0]..to[0] {
+                    let middle = [x as f32 + 0.5, y as f32 + 0.5];
+                    let at = [0, 1].map(|side| (middle[side] - corner[side]) / unit);
+                    let depth = &mut depths[(y - top) * width + (x - left)];
+                    *depth = depth.max(between(field, at) * unit);
                 }
             }
         }
@@ -416,10 +397,10 @@ impl Font {
             [red, green, blue, 255.0 * (inside + around)].map(|number| number.round() as u8)
         });
         Some(Painted {
-            left,
-            top,
+            left: left as f32,
+            top: top as f32,
             rgba: rgba.collect(),
-            size: size.map(|size| size as u32),
+            size: [width as u32, height as u32],
             trouble: None,
         })
     }
@@ -427,6 +408,15 @@ impl Font {
 
 fn number(Colour(colour): Colour) -> [f32; 3] {
     colour.map(f32::from)
+}
+
+/// Where the middle of a letter's field lies on the wall, when its word begins at `word`.
+fn middle(glyph: &Shaped, centre: [f32; 2], word: [f32; 2], size: f32) -> [f32; 2] {
+    let unit = size / EM;
+    [
+        word[0] + glyph.x * size + centre[0] * unit,
+        word[1] - glyph.y * size - centre[1] * unit,
+    ]
 }
 
 /// The distance to the edge of a letter, between the four points of the field around it.
@@ -588,6 +578,9 @@ mod tests {
             job("", [0.0, 0.0, 800.0, 300.0]),
             job(" \n ", [0.0, 0.0, 800.0, 300.0]),
             job("A", [2600.0, 0.0, 800.0, 300.0]),
+            // Only its edge is there.
+            job("A", [2580.0, 0.0, 800.0, 300.0]),
+            job("A", [0.0, 360.0, 800.0, 300.0]),
         ] {
             assert_eq!(painter.paint(&job), Painted::default());
         }
@@ -612,5 +605,102 @@ mod tests {
         assert!(strange.trouble.unwrap().contains("nemá znaky 漢"));
         let full = painter.paint(&job(&"slovo ".repeat(300), [0.0, 0.0, 100.0, 30.0]));
         assert!(full.trouble.unwrap().contains("nezmestí"));
+    }
+
+    /// How much of a point is covered by a rectangle with soft edges, which is so far away.
+    fn covered(depth: f32) -> f32 {
+        (depth + 0.5).clamp(0.0, 1.0)
+    }
+
+    #[test]
+    fn every_point_of_a_letter_is_as_deep_as_it_should_be() {
+        // Anton's "I" is a rectangle, here in parts of the size.
+        let [from, to, height] = [0.030273438, 0.19628906, 0.859375];
+        let size = 240.0;
+        for (width, from_left, seen) in [(0.0, 56.0, [42, 208]), (6.0, 50.0, [54, 220])] {
+            let mut job = job("I", [50.3, 10.0, 400.0, 340.0]);
+            job.style.size = size;
+            job.style.across = Across::Left;
+            job.style.down = Down::Top;
+            job.style.outline = (width > 0.0).then_some(Outline {
+                width,
+                colour: Colour([0, 0, 200]),
+            });
+            let painted = Painter::new(&fonts()).paint(&job);
+            assert_eq!([painted.left, painted.top], [from_left, 67.0]);
+            assert_eq!(painted.size, seen);
+
+            let line = 10.0 + 1.1005859 * size + width;
+            let (left, right) = (50.3 + from * size, 50.3 + to * size);
+            let top = line - height * size;
+            for (at, found) in painted.rgba.as_chunks::<4>().0.iter().enumerate() {
+                let x = painted.left + (at % seen[0] as usize) as f32 + 0.5;
+                let y = painted.top + (at / seen[0] as usize) as f32 + 0.5;
+                let (across, down) = ((x - left).min(right - x), (y - top).min(line - y));
+                let depth = if across.min(down) > 0.0 {
+                    across.min(down)
+                } else {
+                    -across.min(0.0).hypot(down.min(0.0))
+                };
+                let inside = covered(depth);
+                let around = match job.style.outline {
+                    Some(_) => covered(depth + width) * (1.0 - inside),
+                    None => 0.0,
+                };
+                let wanted = [
+                    255.0 * inside,
+                    200.0 * inside,
+                    200.0 * around,
+                    255.0 * (inside + around),
+                ];
+                // The field knows an edge to a third of its points, and each is 1.25 here.
+                let is_near =
+                    (found.iter().zip(wanted)).all(|(a, b)| (f32::from(*a) - b).abs() < 70.0);
+                assert!(is_near, "{x} {y}: {found:?} and not {wanted:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_letter_lies_where_its_word_and_its_font_say() {
+        let glyph = Shaped {
+            glyph: 1,
+            x: 0.5,
+            // Above the line, as an accent.
+            y: 0.25,
+            advance: 0.0,
+            at: 0,
+        };
+        let middle = middle(&glyph, [19.2, 38.4], [1000.0, 300.0], 100.0);
+        assert!((middle[0] - 1060.0).abs() < 1e-3 && (middle[1] - 255.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_character_without_a_shape_changes_nothing() {
+        let mut painter = Painter::new(&fonts());
+        let place = [0.0, 0.0, 800.0, 300.0];
+        // A place where a word may be broken.
+        let plain = painter.paint(&job("A", place));
+        let with = painter.paint(&job("A\u{200b}", place));
+        assert_eq!(with.rgba, plain.rgba);
+        assert_eq!(painter.paint(&job("\u{200b}", place)), Painted::default());
+    }
+
+    #[test]
+    fn texts_that_nobody_asks_for_are_given_up() {
+        let card = gpu_card::Card::with(wgpu::Features::empty()).expect("a card");
+        let mut letters = Letters::new(&card, &fonts());
+        let mut ask = |text: &str| {
+            let job = job(text, [0.0, 0.0, 800.0, 300.0]);
+            letters.text(text, &job.style, &job.place, job.seam);
+            letters.texts.len()
+        };
+        assert_eq!([ask("A"), ask("B"), ask("A")], [1, 2, 2]);
+        letters.forget();
+        let job = job("B", [0.0, 0.0, 800.0, 300.0]);
+        letters.text("B", &job.style, &job.place, job.seam);
+        letters.forget();
+        let texts: Vec<_> = letters.texts.iter().map(|one| &one.job.text).collect();
+        assert_eq!(texts, ["B"]);
     }
 }

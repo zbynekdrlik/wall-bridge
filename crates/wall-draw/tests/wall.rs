@@ -353,7 +353,7 @@ fn a_film_runs_since_it_came_and_goes_on_in_the_next_scene() {
     let media = media();
     let mut live = Live::new(&card, media.path());
     let turns = film("film", "turns.mov", ALL);
-    live.go(scene(std::slice::from_ref(&turns)), 10.0);
+    live.go(scene(std::slice::from_ref(&turns)), 10.5);
     // A picture a second: red, blue, red.
     let colour = |live: &mut Live, at: f64| {
         let end = Instant::now() + Duration::from_secs(20);
@@ -367,13 +367,13 @@ fn a_film_runs_since_it_came_and_goes_on_in_the_next_scene() {
             }
         }
     };
-    near(colour(&mut live, 11.1), BLUE, 0);
+    near(colour(&mut live, 11.6), BLUE, 0);
     live.go(
         scene(&[turns, text("nadpis", "A", [0.0, 0.0, 800.0, 360.0])]),
-        11.5,
+        12.0,
     );
-    near(live.draw(11.9).pixel(2000, 300), BLUE, 0);
-    near(colour(&mut live, 12.6), RED, 0);
+    near(live.draw(12.4).pixel(2000, 300), BLUE, 0);
+    near(colour(&mut live, 13.1), RED, 0);
 }
 
 #[test]
@@ -394,4 +394,20 @@ fn two_changes_at_once_do_not_mix() {
     let middle = live.draw(2.25);
     near(middle.pixel(600, 100), [191, 64, 0, 255], 2);
     near(middle.pixel(1900, 100), [64, 191, 0, 255], 2);
+}
+
+#[test]
+fn a_still_waits_only_for_what_is_not_there() {
+    let (_one, card) = card();
+    let media = media();
+    let mut stills = Stills::new(&card, media.path(), &fonts()).unwrap();
+    let scene = scene(&[film("film", "red.mov", ALL)]);
+    stills.take(&scene, &look()).unwrap();
+    let begin = Instant::now();
+    stills.take(&scene, &look()).unwrap();
+    assert!(
+        begin.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        begin.elapsed()
+    );
 }

@@ -161,7 +161,7 @@ fn room(card: &Card, facts: Facts) -> Result<(wgpu::Texture, Facts, Frame), Stri
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST),
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
@@ -170,4 +170,40 @@ fn room(card: &Card, facts: Facts) -> Result<(wgpu::Texture, Facts, Frame), Stri
         size: facts.size.map(|side| side as f32),
     };
     Ok((texture, facts, frame))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn films_that_nobody_asks_for_are_given_up() {
+        let card = Card::with(wgpu::Features::empty()).expect("a card");
+        let mut reels = Reels::new(&card, Path::new("nowhere"));
+        let place = Place {
+            left: 0.0,
+            top: 0.0,
+            width: 100.0,
+            height: 100.0,
+            turn: 0.0,
+        };
+        let ask = |reels: &mut Reels, file: &str| {
+            let which = Which {
+                element: "film",
+                file,
+                since: Some(1.0),
+            };
+            // It is not there, which is told when it was looked for.
+            let _ = reels.at(which, &place, 2.0);
+            reels.reels.len()
+        };
+        assert_eq!(ask(&mut reels, "a.mov"), 1);
+        assert_eq!(ask(&mut reels, "b.mov"), 2);
+        assert_eq!(ask(&mut reels, "a.mov"), 2);
+        reels.forget();
+        ask(&mut reels, "b.mov");
+        reels.forget();
+        let files: Vec<_> = reels.reels.iter().map(|reel| &reel.file).collect();
+        assert_eq!(files, ["b.mov"]);
+    }
 }
