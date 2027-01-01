@@ -1,6 +1,6 @@
 //! A scene: a name, and what is on the wall in it.
 
-use crate::{Colour, Look, Shadow};
+use crate::{Colour, Layout, Look, Shadow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
@@ -41,7 +41,14 @@ pub struct Element {
     /// turns into the other, and goes on as it is when nothing about it is different.
     pub name: String,
     pub source: Source,
-    pub place: Place,
+    /// On the stage. Without one it fills the box around what it is on.
+    pub place: Option<Place>,
+    /// Its place is in the map of films, see [`crate::Panel::map`].
+    pub mapped: bool,
+    /// The panels, spots and groups of the stage that show it. Empty: all panels.
+    pub on: Vec<String>,
+    /// It is whole in each of those, and not one picture over all of them.
+    pub each: bool,
     pub fit: Fit,
     /// Of the look, for words.
     pub style: Option<String>,
@@ -55,6 +62,27 @@ pub struct Element {
     /// It does not mix with the one before it on its spot: that one goes first. Each of them is larger
     /// the less it is seen.
     pub swells: bool,
+}
+
+impl Element {
+    /// On every panel, as it is.
+    pub fn new(name: impl Into<String>, source: Source, place: Place) -> Element {
+        Element {
+            name: name.into(),
+            source,
+            place: Some(place),
+            mapped: false,
+            on: Vec::new(),
+            each: false,
+            fit: Fit::default(),
+            style: None,
+            paint: Paint::default(),
+            prepared: false,
+            gives_way: false,
+            fade: None,
+            swells: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +126,52 @@ pub struct Place {
     pub height: f32,
     /// In degrees, with the clock, around its middle.
     pub turn: f32,
+}
+
+/// Left, top, width, height.
+impl From<[f32; 4]> for Place {
+    fn from([left, top, width, height]: [f32; 4]) -> Place {
+        Place {
+            left,
+            top,
+            width,
+            height,
+            turn: 0.0,
+        }
+    }
+}
+
+impl Place {
+    pub(crate) fn has_size(&self) -> bool {
+        let Place {
+            left,
+            top,
+            width,
+            height,
+            turn,
+        } = *self;
+        let mut all = [left, top, width, height, turn].into_iter();
+        all.all(f32::is_finite) && width > 0.0 && height > 0.0
+    }
+
+    /// Its edges on the nearest whole points.
+    pub(crate) fn on_points(&self) -> Place {
+        let [left, top] = [self.left, self.top].map(f32::round);
+        let right = (self.left + self.width).round();
+        let bottom = (self.top + self.height).round();
+        Place::from([left, top, right - left, bottom - top])
+    }
+
+    /// The box around both, without their turns.
+    pub(crate) fn around(&self, other: &Place) -> Place {
+        let side = |from: f32, long: f32, other: f32, its: f32| {
+            let first = from.min(other);
+            [first, (from + long).max(other + its) - first]
+        };
+        let [left, width] = side(self.left, self.width, other.left, other.width);
+        let [top, height] = side(self.top, self.height, other.top, other.height);
+        Place::from([left, top, width, height])
+    }
 }
 
 /// What is done with a picture that has another shape than its place.
@@ -198,8 +272,16 @@ struct Written {
     words: Option<Words>,
     #[serde(skip_serializing_if = "Option::is_none")]
     style: Option<String>,
-    /// Left, top, width, height.
-    place: [f32; 4],
+    /// Left, top, width, height on the stage. Without it the element fills the box around what it is `on`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    place: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    mapped: bool,
+    /// Panels, spots and groups of the stage. Without them every panel shows it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    on: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    each: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     turn: f32,
     #[serde(default, skip_serializing_if = "is_usual")]
@@ -249,17 +331,24 @@ impl TryFrom<Written> for Element {
                 return Err(format!("prvok „{}“ má naraz: {names}", is.name));
             }
         };
-        let [left, top, width, height] = is.place;
+        if is.place.is_none() && is.on.is_empty() {
+            return Err(format!("prvku „{}“ chýba place alebo on", is.name));
+        }
+        // Without a place there is nothing to turn: it would leave what it has to fill.
+        if is.place.is_none() && is.turn != 0.0 {
+            return Err(format!("prvok „{}“ má turn, ale nemá place", is.name));
+        }
+        let turned = |place| Place {
+            turn: is.turn,
+            ..Place::from(place)
+        };
         Ok(Element {
             name: is.name,
             source,
-            place: Place {
-                left,
-                top,
-                width,
-                height,
-                turn: is.turn,
-            },
+            place: is.place.map(turned),
+            mapped: is.mapped,
+            on: is.on,
+            each: is.each,
             fit: is.fit,
             style: is.style,
             paint: is.paint,
@@ -282,8 +371,11 @@ impl From<Element> for Written {
             live: None,
             words: None,
             style: is.style,
-            place: [is.place.left, is.place.top, is.place.width, is.place.height],
-            turn: is.place.turn,
+            place: (is.place).map(|is| [is.left, is.top, is.width, is.height]),
+            mapped: is.mapped,
+            on: is.on,
+            each: is.each,
+            turn: is.place.map_or(0.0, |is| is.turn),
             fit: is.fit,
             prepared: is.prepared,
             gives_way: is.gives_way,
@@ -309,6 +401,10 @@ pub enum Wrong {
     Twice(String),
     /// It has no size, or something in it is no number.
     Place(String),
+    /// It is to be on this, which the stage has not.
+    On(String, String),
+    /// It is to be whole in each of several, and has a place of its own.
+    Each(String),
     NoStyle(String),
     Style(String, String),
     /// Nobody can choose anything for it.
@@ -325,6 +421,13 @@ impl fmt::Display for Wrong {
         match self {
             Wrong::Twice(name) => write!(f, "dva prvky sa volajú „{name}“"),
             Wrong::Place(name) => write!(f, "prvok „{name}“ nemá miesto na stene"),
+            Wrong::On(name, on) => {
+                write!(f, "prvok „{name}“ má byť na „{on}“, čo na pódiu nie je")
+            }
+            Wrong::Each(name) => write!(
+                f,
+                "prvok „{name}“ má byť na každom paneli zvlášť, tak nemôže mať svoje miesto"
+            ),
             Wrong::NoStyle(name) => write!(f, "prvku „{name}“ chýba štýl písma"),
             Wrong::Style(name, style) => {
                 write!(
@@ -365,7 +468,7 @@ impl Scene {
     }
 
     /// All that cannot be right in it.
-    pub fn check(&self, look: &Look) -> Vec<Wrong> {
+    pub fn check(&self, look: &Look, layout: &Layout) -> Vec<Wrong> {
         let in_time = |fade: f32| (0.0..=LONGEST).contains(&fade);
         let mut wrong = Vec::new();
         if !in_time(self.fade) {
@@ -377,19 +480,17 @@ impl Scene {
             if !names.insert(&element.name) {
                 wrong.push(Wrong::Twice(name()));
             }
-            let Place {
-                left,
-                top,
-                width,
-                height,
-                turn,
-            } = element.place;
-            let are_numbers = [left, top, width, height, turn]
-                .iter()
-                .all(|n| n.is_finite());
-            if !(are_numbers && width > 0.0 && height > 0.0) {
-                wrong.push(Wrong::Place(name()));
+            let missing = element.on.iter().filter(|on| !layout.has(on));
+            let missing: Vec<_> = missing.map(|on| Wrong::On(name(), on.clone())).collect();
+            if element.each && element.place.is_some() {
+                wrong.push(Wrong::Each(name()));
+            } else if missing.is_empty() {
+                let laid = layout.put(element);
+                if laid.is_empty() || !laid.iter().all(|one| one.place.has_size()) {
+                    wrong.push(Wrong::Place(name()));
+                }
             }
+            wrong.extend(missing);
             let has_letters = matches!(element.source, Source::Text(_) | Source::Words(_));
             match &element.style {
                 None if has_letters => wrong.push(Wrong::NoStyle(name())),

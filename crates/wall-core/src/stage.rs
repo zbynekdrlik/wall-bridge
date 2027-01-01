@@ -1,6 +1,6 @@
 //! What is on the wall at a moment: how scenes come, go and turn into each other.
 
-use crate::{Element, Look, Said, Scene, Source, Style, Words};
+use crate::{Element, Laid, Layout, Look, Said, Scene, Source, Style, Words};
 use std::sync::Arc;
 
 /// How much larger than it is meant an element is that swells, when nothing of it is seen any more.
@@ -15,12 +15,15 @@ pub struct Stage {
     /// From back to front. Those of one name lie beside each other: they turn into one another.
     ones: Vec<One>,
     said: Said,
+    layout: Arc<Layout>,
+    /// The scene that came last, and its look.
+    last: Option<(Scene, Arc<Look>)>,
 }
 
 /// An element that is there now.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shown<'a> {
-    pub element: &'a Element,
+    pub laid: &'a Laid,
     /// As it was when the element came. A change of it waits for the next scene, like every other.
     pub look: &'a Look,
     /// What it says, when it is one of words.
@@ -39,7 +42,7 @@ pub struct Shown<'a> {
 
 #[derive(Debug, Clone)]
 struct One {
-    element: Element,
+    laid: Laid,
     look: Arc<Look>,
     since: f64,
     /// How long a change of it takes.
@@ -102,7 +105,7 @@ impl Ramp {
 
 impl One {
     fn share(&self, at: f64) -> f32 {
-        let veil = match self.element.gives_way {
+        let veil = match self.laid.element.gives_way {
             true => self.veil.at(at),
             false => 1.0,
         };
@@ -112,7 +115,11 @@ impl One {
     fn size(&self, at: f64) -> f32 {
         let hidden = 1.0 - self.share.at(at);
         // Slower the nearer it is to the size that is meant.
-        let more = if self.element.swells { SWOLLEN } else { 0.0 };
+        let more = if self.laid.element.swells {
+            SWOLLEN
+        } else {
+            0.0
+        };
         1.0 + more * hidden * hidden
     }
 
@@ -140,7 +147,7 @@ impl One {
     /// Its text turns into this one.
     fn say(&mut self, text: &str, at: f64) {
         // The digits of a clock do not turn into each other.
-        let is_clock = self.element.source == Source::Words(Words::Countdown);
+        let is_clock = self.laid.element.source == Source::Words(Words::Countdown);
         let time = if is_clock { 0.0 } else { self.time };
         let mut is_there = false;
         for say in &mut self.says {
@@ -164,7 +171,8 @@ impl One {
 
 /// Nobody can see a difference between the two, each in its look.
 pub fn is_alike(one: &Element, its: &Look, other: &Element, look: &Look) -> bool {
-    (one.source == other.source && one.place == other.place && one.fit == other.fit)
+    let place = |one: &Element| (one.place, one.mapped, one.each, one.fit);
+    (one.source == other.source && place(one) == place(other) && one.on == other.on)
         && one.paint == other.paint
         && letters(one, its) == letters(other, look)
 }
@@ -177,25 +185,53 @@ fn letters<'a>(element: &Element, look: &'a Look) -> Option<(f32, Option<&'a Sty
 }
 
 impl Stage {
+    /// The stage is another one from now on. What is there goes on at its new place; what came onto other
+    /// panels by that comes as in a change of the scene.
+    pub fn stand(&mut self, layout: &Arc<Layout>, at: f64) {
+        self.layout = layout.clone();
+        let Some((scene, look)) = self.last.clone() else {
+            return;
+        };
+        let laid = layout.lay(&scene);
+        // What leaves does it where it was.
+        self.ones.retain_mut(|one| {
+            let name = &one.laid.element.name;
+            let new = laid.iter().find(|new| new.element.name == *name);
+            match new {
+                _ if one.is_leaving() => true,
+                Some(new) => {
+                    one.laid = new.clone();
+                    true
+                }
+                None => false,
+            }
+        });
+        self.go(scene, &look, at);
+    }
+
     /// This scene comes now, written in this look.
     pub fn go(&mut self, scene: Scene, look: &Arc<Look>, at: f64) {
         let mut old = std::mem::take(&mut self.ones);
         old.retain(|one| !one.share.is_gone(at));
-        let names: Vec<String> = old.iter().map(|one| one.element.name.clone()).collect();
+        let names: Vec<String> = old
+            .iter()
+            .map(|one| one.laid.element.name.clone())
+            .collect();
         let veil = if self.is_covered() { 0.0 } else { 1.0 };
-        for element in scene.elements {
+        for laid in self.layout.lay(&scene) {
+            let element = &laid.element;
             let time = element.fade.unwrap_or(scene.fade);
-            let is_namesake = |one: &mut One| one.element.name == element.name;
+            let is_namesake = |one: &mut One| one.laid.element.name == element.name;
             let mut others: Vec<One> = old.extract_if(.., is_namesake).collect();
             // Nobody can read one that swells through another one, so they come one after the other.
-            let is_apart = element.swells || others.iter().any(|one| one.element.swells);
-            let is_it = |one: &One| is_alike(&one.element, &one.look, &element, look);
+            let is_apart = element.swells || others.iter().any(|one| one.laid.element.swells);
+            let is_it = |one: &One| is_alike(&one.laid.element, &one.look, element, look);
             let same = others.iter().position(is_it);
             // It comes already, and the others make room for it since then.
             let goes_on = same.is_some_and(|index| !others[index].is_leaving());
             for (index, one) in others.iter_mut().enumerate() {
                 if Some(index) == same {
-                    (one.element, one.time) = (element.clone(), time);
+                    (one.laid, one.time) = (laid.clone(), time);
                     one.look = look.clone();
                 }
                 match Some(index) == same {
@@ -216,7 +252,7 @@ impl Stage {
                     share: Ramp::stays(1.0),
                 });
                 let mut one = One {
-                    element,
+                    laid,
                     look: look.clone(),
                     since: at,
                     time,
@@ -231,39 +267,41 @@ impl Stage {
         // What the new scene does not have goes where it was: above the one that it lay on.
         for mut one in old {
             if !one.is_leaving() {
-                let time = if one.element.swells {
+                let time = if one.laid.element.swells {
                     one.time
                 } else {
                     scene.fade
                 };
-                one.leave(at, time, one.element.swells);
+                one.leave(at, time, one.laid.element.swells);
             }
-            let name = &one.element.name;
+            let name = &one.laid.element.name;
             let under = names.iter().take_while(|other| *other != name).last();
             let place = under.and_then(|under| {
-                let is_under = |other: &One| other.element.name == *under;
+                let is_under = |other: &One| other.laid.element.name == *under;
                 self.ones.iter().rposition(is_under)
             });
             let own = self
                 .ones
                 .iter()
-                .rposition(|other| other.element.name == *name);
+                .rposition(|other| other.laid.element.name == *name);
             let index = own.or(place).map_or(0, |index| index + 1);
             self.ones.insert(index, one);
         }
+        self.last = Some((scene, look.clone()));
     }
 
     /// What of this scene is not on the wall now. Its films have to be open before the scene can come.
-    pub fn lacks<'a>(&self, scene: &'a Scene, look: &Look, at: f64) -> Vec<&'a Element> {
-        let is_there = |element: &&Element| {
+    pub fn lacks(&self, scene: &Scene, look: &Look, at: f64) -> Vec<Laid> {
+        let is_there = |laid: &Laid| {
+            let element = &laid.element;
             let mut ones = self.ones.iter().filter(|one| !one.share.is_gone(at));
             ones.any(|one| {
-                one.element.name == element.name && is_alike(&one.element, &one.look, element, look)
+                let its = &one.laid.element;
+                its.name == element.name && is_alike(its, &one.look, element, look)
             })
         };
-        (scene.elements.iter())
-            .filter(|element| !is_there(element))
-            .collect()
+        let laid = self.layout.lay(scene).into_iter();
+        laid.filter(|laid| !is_there(laid)).collect()
     }
 
     /// The other programs say this now.
@@ -273,7 +311,7 @@ impl Stage {
         let is_covered = self.is_covered();
         let to = if is_covered { 0.0 } else { 1.0 };
         for one in &mut self.ones {
-            if let Source::Words(which) = one.element.source {
+            if let Source::Words(which) = one.laid.element.source {
                 one.say(said.get(which), at);
             }
             if was_covered != is_covered {
@@ -290,10 +328,10 @@ impl Stage {
     }
 
     /// What of it says words of other programs, and in which look.
-    pub fn listeners(&self) -> impl Iterator<Item = (&Element, &Look)> {
+    pub fn listeners(&self) -> impl Iterator<Item = (&Laid, &Look)> {
         let ones = self.ones.iter().filter(|one| !one.is_leaving());
-        let ones = ones.filter(|one| matches!(one.element.source, Source::Words(_)));
-        ones.map(|one| (&one.element, &*one.look))
+        let ones = ones.filter(|one| matches!(one.laid.element.source, Source::Words(_)));
+        ones.map(|one| (&one.laid, &*one.look))
     }
 
     /// All that is there at this moment, from back to front.
@@ -304,16 +342,17 @@ impl Stage {
             let mut show = |text, share| {
                 let before = shown.last();
                 shown.push(Shown {
-                    element: &one.element,
+                    laid: &one.laid,
                     look: &one.look,
                     text,
                     share,
-                    adds: before.is_some_and(|other| other.element.name == one.element.name),
+                    adds: before
+                        .is_some_and(|other| other.laid.element.name == one.laid.element.name),
                     size,
                     since: one.since,
                 });
             };
-            match one.element.source {
+            match one.laid.element.source {
                 Source::Words(_) => {
                     for say in one.says.iter().filter(|say| !say.share.is_gone(at)) {
                         show(&say.text, share * say.share.at(at));
@@ -336,24 +375,9 @@ mod tests {
     fn what_is_gone_is_forgotten() {
         let mut stage = Stage::default();
         for round in 0..100 {
-            let element = Element {
-                name: round.to_string(),
-                source: Source::Colour(Colour([0; 3])),
-                place: Place {
-                    left: 0.0,
-                    top: 0.0,
-                    width: 1.0,
-                    height: 1.0,
-                    turn: 0.0,
-                },
-                fit: Default::default(),
-                style: None,
-                paint: Default::default(),
-                prepared: false,
-                gives_way: false,
-                fade: None,
-                swells: false,
-            };
+            let black = Source::Colour(Colour([0; 3]));
+            let place = Place::from([0.0, 0.0, 1.0, 1.0]);
+            let element = Element::new(round.to_string(), black, place);
             let scene = Scene {
                 name: String::new(),
                 fade: 1.0,

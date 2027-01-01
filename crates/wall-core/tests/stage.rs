@@ -1,9 +1,7 @@
 //! What is on the wall at a moment: scenes come, go and turn into each other.
 
 use std::sync::Arc;
-use wall_core::{
-    Colour, Element, Look, Paint, Place, Said, Scene, Shown, Source, Stage, Style, Words,
-};
+use wall_core::{Colour, Element, Look, Place, Said, Scene, Shown, Source, Stage, Style, Words};
 
 fn file(name: &str, file: &str) -> Element {
     Element {
@@ -13,24 +11,8 @@ fn file(name: &str, file: &str) -> Element {
 }
 
 fn colour(name: &str) -> Element {
-    Element {
-        name: name.into(),
-        source: Source::Colour(Colour([1, 2, 3])),
-        place: Place {
-            left: 0.0,
-            top: 0.0,
-            width: 10.0,
-            height: 10.0,
-            turn: 0.0,
-        },
-        fit: Default::default(),
-        style: None,
-        paint: Paint::default(),
-        prepared: false,
-        gives_way: false,
-        fade: None,
-        swells: false,
-    }
+    let colour = Source::Colour(Colour([1, 2, 3]));
+    Element::new(name, colour, Place::from([0.0, 0.0, 10.0, 10.0]))
 }
 
 fn scene(fade: f32, elements: &[Element]) -> Scene {
@@ -62,10 +44,10 @@ fn words(name: &str, which: Words) -> Element {
 
 /// What is seen: the name, the film or the text when it has one, the share, and whether it is added.
 fn seen(stage: &Stage, at: f64) -> Vec<(String, f32, bool)> {
-    let name = |shown: &Shown| match &shown.element.source {
-        Source::File(file) => format!("{}:{file}", shown.element.name),
-        Source::Words(_) => format!("{}:{}", shown.element.name, shown.text),
-        _ => shown.element.name.clone(),
+    let name = |shown: &Shown| match &shown.laid.element.source {
+        Source::File(file) => format!("{}:{file}", shown.laid.element.name),
+        Source::Words(_) => format!("{}:{}", shown.laid.element.name, shown.text),
+        _ => shown.laid.element.name.clone(),
     };
     (stage.at(at).iter().filter(is_seen))
         .map(|shown| (name(shown), shown.share, shown.adds))
@@ -167,7 +149,7 @@ fn one_film_turns_into_another_without_a_dark_middle() {
 #[test]
 fn another_place_or_another_look_is_something_else() {
     let (mut moved, mut dark) = (file("film", "a"), file("film", "a"));
-    moved.place.left = 5.0;
+    moved.place.as_mut().unwrap().left = 5.0;
     dark.paint.brightness = 0.5;
     for other in [moved, dark] {
         let mut stage = Stage::default();
@@ -178,7 +160,7 @@ fn another_place_or_another_look_is_something_else() {
             5.25,
             &[("film:a", 0.75, false), ("film:a", 0.25, true)],
         );
-        assert_eq!(stage.at(5.25)[1].element, &other);
+        assert_eq!(stage.at(5.25)[1].laid.element, other);
     }
 }
 
@@ -345,12 +327,12 @@ fn a_scene_lacks_what_is_not_there_just_like_it() {
         0.0,
     );
     let mut moved = colour("logo");
-    moved.place.top = 1.0;
+    moved.place.as_mut().unwrap().top = 1.0;
     let next = scene(1.0, &[file("film", "a"), file("other", "a"), moved]);
     let lacks: Vec<_> = stage
         .lacks(&next, &Look::default(), 0.5)
         .iter()
-        .map(|one| &*one.name)
+        .map(|one| one.element.name.clone())
         .collect();
     assert_eq!(lacks, ["other", "logo"]);
 }
@@ -400,7 +382,7 @@ fn a_changed_look_waits_for_the_next_scene_and_then_fades_in() {
         (20.0, look(12.0, 80.0, 60.0)),
     ] {
         let names: Vec<_> = (stage.lacks(&both, &new, at).iter())
-            .map(|one| one.name.clone())
+            .map(|one| one.element.name.clone())
             .collect();
         assert_eq!(names, ["title"]);
         let before = stage.at(at)[1].look.clone();
@@ -486,7 +468,7 @@ fn the_same_words_go_on_through_a_change_of_the_scene() {
     is(&stage, 10.5, &[("line:a", 1.0, false)]);
     // In another place they are something else, and both follow what is said.
     let mut moved = line.clone();
-    moved.place.top = 5.0;
+    moved.place.as_mut().unwrap().top = 5.0;
     go(&mut stage, scene(1.0, std::slice::from_ref(&moved)), 20.0);
     let names: Vec<_> = stage.listeners().map(|(one, _)| one.place.top).collect();
     assert_eq!(names, [5.0]);
@@ -638,7 +620,7 @@ fn what_waits_is_there_with_no_share() {
         let shown = stage.at(at);
         let shares = shown
             .iter()
-            .map(|one| (one.element.name.clone(), one.share));
+            .map(|one| (one.laid.element.name.clone(), one.share));
         shares.collect()
     };
     let mut title = swelling(colour("title"), 1.0);

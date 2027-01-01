@@ -1,7 +1,7 @@
 //! Scenes, the look and the days as people write them.
 
 use wall_core::{
-    Across, CANVAS, Colour, Day, Days, Down, Element, Fit, Look, Paint, Place, Prepared, Scene,
+    Across, CANVAS, Colour, Day, Days, Down, Element, Fit, Layout, Look, Place, Prepared, Scene,
     Shadow, Source, Style, Words, Wrong,
 };
 
@@ -86,25 +86,13 @@ fn a_scene_is_read_as_it_is_written() {
     let [film, dark, title, clip, verse] = &scene.elements[..] else {
         panic!("{scene:?}")
     };
+    let botanical = Source::File("Botanical Intensity Calm.mov".into());
+    let all = Place::from([-630.0, -900.0, 3840.0, 2160.0]);
     assert_eq!(
         *film,
         Element {
-            name: "pozadie".into(),
-            source: Source::File("Botanical Intensity Calm.mov".into()),
-            place: Place {
-                left: -630.0,
-                top: -900.0,
-                width: 3840.0,
-                height: 2160.0,
-                turn: 0.0,
-            },
-            fit: Fit::Cover,
-            style: None,
-            paint: Paint::default(),
             prepared: true,
-            gives_way: false,
-            fade: None,
-            swells: false,
+            ..Element::new("pozadie", botanical, all)
         }
     );
     assert_eq!(dark.source, Source::Colour(Colour([0, 0, 0])));
@@ -114,7 +102,7 @@ fn a_scene_is_read_as_it_is_written() {
         Source::Text("POMAZANIE, KTORÉ SME DOSTALI".into())
     );
     assert_eq!(
-        (title.style.as_deref(), title.place.turn),
+        (title.style.as_deref(), title.place.unwrap().turn),
         (Some("nadpis"), -0.5)
     );
     assert_eq!((title.gives_way, title.fade), (true, Some(0.5)));
@@ -131,7 +119,7 @@ fn a_scene_is_read_as_it_is_written() {
         (&Source::Live("songplayer".into()), Fit::Whole)
     );
     assert_eq!(verse.source, Source::Words(Words::Verse));
-    assert_eq!(scene.check(&look()), []);
+    assert_eq!(scene.check(&look(), &Layout::default()), []);
 }
 
 #[test]
@@ -223,7 +211,12 @@ fn a_slip_of_the_pen_is_refused_and_named() {
 fn wrong(change: impl FnOnce(&mut Scene)) -> Vec<Wrong> {
     let mut scene = kazen();
     change(&mut scene);
-    scene.check(&look())
+    scene.check(&look(), &Layout::default())
+}
+
+/// Where its first element is.
+fn place(scene: &mut Scene) -> &mut Place {
+    scene.elements[0].place.as_mut().unwrap()
 }
 
 #[test]
@@ -232,9 +225,9 @@ fn what_cannot_be_right_is_named_with_its_element() {
     let two = wrong(|s| s.elements[1].name = "pozadie".into());
     assert_eq!(two, [Wrong::Twice(at("pozadie"))]);
     for side in [0.0, -1.0, f32::NAN, f32::INFINITY] {
-        let flat = wrong(|s| s.elements[0].place.width = side);
+        let flat = wrong(|s| place(s).width = side);
         assert_eq!(flat, [Wrong::Place(at("pozadie"))], "{side}");
-        let flat = wrong(|s| s.elements[0].place.height = side);
+        let flat = wrong(|s| place(s).height = side);
         assert_eq!(flat, [Wrong::Place(at("pozadie"))], "{side}");
     }
     let nowhere: [fn(&mut Place); 3] = [
@@ -243,7 +236,7 @@ fn what_cannot_be_right_is_named_with_its_element() {
         |p| p.turn = f32::NAN,
     ];
     for change in nowhere {
-        let found = wrong(|s| change(&mut s.elements[0].place));
+        let found = wrong(|s| change(place(s)));
         assert_eq!(found, [Wrong::Place(at("pozadie"))]);
     }
     let strange = wrong(|s| s.elements[2].style = Some("iny".into()));
@@ -368,7 +361,7 @@ fn a_scene_gets_what_was_chosen_and_stays_what_it_is() {
 fn the_film_of_another_element_is_the_one_that_was_chosen_for_it() {
     let mut twice = kazen();
     twice.elements[1].source = Source::FilmOf("pozadie".into());
-    assert_eq!(twice.check(&look()), []);
+    assert_eq!(twice.check(&look(), &Layout::default()), []);
     let scene = days().resolve(day("2027-01-03"), "kazen", &twice);
     assert_eq!(scene.elements[1].source, Source::File("a.mov".into()));
     // Nothing was chosen: the one that the scene has.
@@ -490,7 +483,7 @@ fn the_scenes_that_come_with_the_program_are_right() {
         let file = file.unwrap().path();
         let scene = std::fs::read_to_string(&file).unwrap();
         let scene: Scene = toml::from_str(&scene).unwrap_or_else(|why| panic!("{file:?}: {why}"));
-        assert_eq!(scene.check(&look), [], "{file:?}");
+        assert_eq!(scene.check(&look, &Layout::default()), [], "{file:?}");
         names.push((scene.order, scene.name));
     }
     names.sort();

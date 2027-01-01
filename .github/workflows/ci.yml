@@ -13,7 +13,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # All but the page, which is a program of the browser. What is only for Windows the job there checks.
-  CRATES: -p wall-api -p wall-core -p wall-draw -p wall-server -p wall-tray
+  CRATES: -p wall-api -p wall-arena -p wall-core -p wall-draw -p wall-server -p wall-tray
 
 jobs:
   fmt:
