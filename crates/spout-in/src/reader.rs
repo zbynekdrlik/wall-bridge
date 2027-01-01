@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use windows::Win32::Foundation::{CloseHandle, E_FAIL, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D11::*;
+#[cfg(feature = "wgpu")]
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 use windows::Win32::System::Memory::*;
@@ -244,6 +246,15 @@ impl Reader {
     /// Handle of the open texture.
     pub fn open_handle(&self) -> Option<u32> {
         self.open.as_ref().map(|o| o.handle)
+    }
+
+    /// The size and the format of what is read: of `dst`, when it shall get all of it.
+    #[cfg(feature = "wgpu")]
+    pub(crate) fn kind(&self) -> Option<(u32, u32, DXGI_FORMAT)> {
+        let (width, height) = self.size()?;
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { self.open.as_ref()?.tex.GetDesc(&mut desc) };
+        Some((width, height, desc.Format))
     }
 
     /// Size of what is read: the slice as far as it lies in the open texture, or all of it.

@@ -2,4 +2,5 @@
 
 mod gate;
 mod seen;
+mod slots;
 mod wire;

@@ -4,13 +4,19 @@
 //! texture on the graphics card. [`Reader`] opens that texture, copies what is in it, and says
 //! whether it is a new picture.
 //!
-//! What is decided is in [`wire`], [`gate`] and [`seen`], which call nothing of Windows, so every
-//! system tests them.
+//! With the feature `wgpu` there is [`Live`], which gives the pictures as textures of wgpu, without a
+//! way through memory.
+//!
+//! What is decided is in [`wire`], [`gate`], [`seen`] and [`slots`], which call nothing of Windows,
+//! so every system tests them.
 
 pub mod gate;
 pub mod seen;
+pub mod slots;
 pub mod wire;
 
+#[cfg(all(windows, feature = "wgpu"))]
+mod live;
 #[cfg(windows)]
 pub mod look;
 #[cfg(windows)]
@@ -18,6 +24,8 @@ mod reader;
 #[cfg(windows)]
 pub mod shader;
 
+#[cfg(all(windows, feature = "wgpu"))]
+pub use live::{Live, LiveError, Seen};
 #[cfg(windows)]
 pub use reader::{Probe, Reader, list_senders, read_info};
 pub use seen::{Crop, Look, PollSteps, SenderSeen};

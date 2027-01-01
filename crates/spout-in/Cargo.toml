@@ -7,9 +7,17 @@ edition = "2024"
 # It stands alone: vstack takes it over, beside its sender (vstack#223).
 [features]
 serde = ["dep:serde"]
+# The pictures as textures of wgpu on Direct3D 12.
+wgpu = ["dep:wgpu", "windows/Win32_Graphics_Direct3D12"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"], optional = true }
+
+[target.'cfg(windows)'.dependencies.wgpu]
+version = "31"
+optional = true
+default-features = false
+features = ["std", "dx12"]
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
@@ -25,3 +33,12 @@ features = [
   "Win32_System_Memory",
   "Win32_System_Threading",
 ]
+
+# The tests draw the pictures, and wait for the card.
+[target.'cfg(windows)'.dev-dependencies]
+pollster = "0.4"
+wgpu = { version = "31", default-features = false, features = ["std", "dx12", "wgsl"] }
+
+[[test]]
+name = "live"
+required-features = ["wgpu"]
