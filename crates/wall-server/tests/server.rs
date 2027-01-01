@@ -508,6 +508,12 @@ fn a_film_that_is_damaged_further_on_is_told_and_stays_where_it_was() {
     server.end();
 }
 
+/// Nobody can choose a film that is not there, but it can be taken away afterwards.
+fn missing_film(dir: &Path) {
+    let day = "[kazen]\nfilm = \"nie.mov\"\n";
+    fs::write(dir.join("days/2027-01-02.toml"), day).unwrap();
+}
+
 /// The film may still be on its way into the folder. A browser would keep what it got for a day.
 #[test]
 fn only_a_still_that_has_everything_is_kept_by_the_browser() {
@@ -519,7 +525,8 @@ fn only_a_still_that_has_everything_is_kept_by_the_browser() {
         headers["cache-control"].to_str().unwrap().to_owned()
     };
     assert!(kept().contains("max-age=86400"), "{}", kept());
-    server.choose("2027-01-02", "film", "nie.mov", None);
+    missing_film(dir.path());
+    server.until(|state| state["days"]["2027-01-02"]["kazen"]["film"] == "nie.mov");
     assert_eq!(kept(), "no-store");
     server.end();
 }
@@ -630,7 +637,7 @@ fn a_change_is_told_to_who_listens_and_nothing_else_is() {
     let next_rev = change["rev"].as_u64().unwrap();
     assert!((rev + 1..=rev + 2).contains(&next_rev), "{rev} {next_rev}");
     // A film that is not there is told with its element.
-    server.choose("2027-01-02", "film", "nie.mov", None);
+    missing_film(dir.path());
     assert_eq!(
         next()["set"]["days"]["2027-01-02"]["kazen"]["film"],
         "nie.mov"

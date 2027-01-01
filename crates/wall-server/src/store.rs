@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use tracing::{info, warn};
-use wall_core::{Day, Days, Look, Prepared, Scene, Style};
+use wall_core::{Day, Days, Look, Prepared, Scene, Source, Style};
 
 /// So many old versions of each file are kept.
 const KEPT: usize = 30;
@@ -58,6 +58,23 @@ pub struct Trouble {
 }
 
 impl Book {
+    /// Whether people can prepare this element of a scene, and with this value.
+    pub fn allows(&self, scene: &str, element: &str, value: &str) -> Result<(), SaveError> {
+        let nothing = |what| Err(SaveError::Nothing(what));
+        let Some(of) = self.scenes.get(scene) else {
+            return nothing(format!("there is no scene {scene:?}"));
+        };
+        let mut elements = of.elements.iter().filter(|one| one.prepared);
+        let Some(is) = elements.find(|one| one.name == element) else {
+            let what = format!("nothing of {scene:?} that is called {element:?} can be chosen");
+            return nothing(what);
+        };
+        if matches!(is.source, Source::File(_)) && !self.media.iter().any(|file| file == value) {
+            return nothing(format!("there is no film {value:?}"));
+        }
+        Ok(())
+    }
+
     /// What is wrong now and was not before.
     pub fn news(&self, last: &Book) -> impl Iterator<Item = &Trouble> {
         let is_new = |one: &&Trouble| !last.troubles.contains(one);
@@ -77,7 +94,7 @@ pub enum SaveError {
     /// Something else is there than what the writer saw.
     #[error("somebody has changed it meanwhile to {0:?}")]
     Changed(String),
-    #[error("nothing like that can be prepared: {0}")]
+    #[error("{0}")]
     Nothing(String),
     #[error("the file {0} could not be saved: {1}")]
     File(String, io::Error),
@@ -145,13 +162,7 @@ impl Store {
     ) -> Result<(), SaveError> {
         let _at_work = self.at_work.lock().unwrap_or_else(PoisonError::into_inner);
         let book = self.now();
-        let can_be = book.scenes.get(scene).is_some_and(|scene| {
-            let mut elements = scene.elements.iter();
-            elements.any(|one| one.prepared && one.name == element)
-        });
-        if !can_be {
-            return Err(SaveError::Nothing(format!("{scene} / {element}")));
-        }
+        book.allows(scene, element, value)?;
         let mut prepared = book.days.0.get(&day).cloned().unwrap_or_default();
         let of_scene = prepared.0.entry(scene.into()).or_default();
         if of_scene.get(element).is_some_and(|now| now == value) {
@@ -171,7 +182,7 @@ impl Store {
         let _at_work = self.at_work.lock().unwrap_or_else(PoisonError::into_inner);
         let book = self.now();
         let Some(now) = book.look.styles.get(name) else {
-            return Err(SaveError::Nothing(name.into()));
+            return Err(SaveError::Nothing(format!("there is no style {name:?}")));
         };
         if *now == style {
             return Ok(());

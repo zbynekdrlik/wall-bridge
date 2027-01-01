@@ -708,7 +708,7 @@ fn what_waits_to_come_is_ready_when_it_is_seen() {
     wall.go(scene(&[square, word]), 0.0);
     for at in [0.5, 1.0] {
         let waits = wall.draw(at);
-        assert!(waits.rgba.chunks_exact(4).all(|point| point == BLACK));
+        assert_eq!(count(&waits, [0, 0, 2580, 360], BLACK), 2580 * 360);
     }
     let half = wall.draw(2.25);
     near(half.pixel(200, 100), [128, 0, 0, 255], 2);

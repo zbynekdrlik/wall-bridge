@@ -30,6 +30,7 @@ impl Stills {
     /// The scene when all of it is there. This waits for the disk.
     pub fn take(&mut self, scene: &Scene, look: &Look) -> Result<(Still, Vec<Trouble>), GpuError> {
         let elements = scene.elements.iter().map(|element| (element, look));
+        self.wall.try_again();
         // What others will say nobody knows before.
         let said = Said::default();
         let end = Instant::now() + PATIENCE;

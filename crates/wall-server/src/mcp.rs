@@ -197,7 +197,8 @@ impl Tools {
             *is.ok_or_else(|| format!("there is no style {name:?}"))? = style;
         }
         for (element, value) in draw.values {
-            can_be(&book, &draw.scene, &element, &value)?;
+            let can_be = book.allows(&draw.scene, &element, &value);
+            can_be.map_err(|why| why.to_string())?;
             let prepared = book.days.0.entry(day).or_default();
             let scene = prepared.0.entry(draw.scene.clone()).or_default();
             scene.insert(element, value);
@@ -211,12 +212,6 @@ impl Tools {
     #[tool(annotations(destructive_hint = true))]
     async fn choose(&self, Parameters(choose): Parameters<Choose>) -> Result<String, String> {
         let day = day_of(&choose.day)?;
-        can_be(
-            &self.store.now(),
-            &choose.scene,
-            &choose.element,
-            &choose.value,
-        )?;
         let command = Command::Choose {
             day,
             scene: choose.scene,
@@ -286,20 +281,6 @@ fn day_of(day: &str) -> Result<Day, String> {
 
 fn style_of(style: Value) -> Result<Style, String> {
     serde_json::from_value(style).map_err(|why| format!("this is no style: {why}"))
-}
-
-/// The page offers only what there is; here anything can come.
-fn can_be(book: &Book, scene: &str, element: &str, value: &str) -> Result<(), String> {
-    let of = book.scenes.get(scene);
-    let of = of.ok_or_else(|| format!("there is no scene {scene:?}"))?;
-    let mut elements = of.elements.iter().filter(|one| one.prepared);
-    let is = elements.find(|one| one.name == element);
-    let is =
-        is.ok_or_else(|| format!("nothing of {scene:?} that is called {element:?} can be chosen"))?;
-    if matches!(is.source, Source::File(_)) && !book.media.iter().any(|file| file == value) {
-        return Err(format!("there is no film {value:?}"));
-    }
-    Ok(())
 }
 
 fn said(why: Failed<Code>) -> String {

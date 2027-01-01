@@ -153,6 +153,8 @@ impl Wall {
                 tell(why);
                 None
             });
+            // What is not seen yet was only to be looked for.
+            let layer = layer.filter(|_| one.share > 0.0);
             match groups.last_mut().filter(|_| one.adds) {
                 Some(group) => group.extend(layer),
                 None => groups.push(layer.into_iter().collect()),

@@ -17,7 +17,7 @@ pub struct Stage {
     said: Said,
 }
 
-/// An element that is seen now.
+/// An element that is there now.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shown<'a> {
     pub element: &'a Element,
@@ -25,7 +25,8 @@ pub struct Shown<'a> {
     pub look: &'a Look,
     /// What it says, when it is one of words.
     pub text: &'a str,
-    /// How much of it is seen: more than 0, at most 1.
+    /// How much of it is seen, at most 1. It is 0 while it waits to come, and while a verse hides it:
+    /// who draws has to keep its film and its letters for then.
     pub share: f32,
     /// It turns into the one before it, or that one into it. Such a group is put together by adding, and
     /// then laid over what is under it, so nothing under it is seen through a change.
@@ -115,19 +116,15 @@ impl One {
         1.0 + more * hidden * hidden
     }
 
-    /// It goes, in a change that takes this long.
-    fn leave(&mut self, at: f64, time: f32) {
-        let time = if self.element.swells {
-            time * GONE
-        } else {
-            time
-        };
+    /// It goes, in a change that takes this long. With `is_first` it has gone before the other one comes.
+    fn leave(&mut self, at: f64, time: f32, is_first: bool) {
+        let time = if is_first { time * GONE } else { time };
         self.share.turn(0.0, at, time);
     }
 
-    /// It comes, or comes back.
-    fn come(&mut self, at: f64) {
-        let (wait, time) = match self.element.swells {
+    /// It comes, or comes back. With `is_second` it waits until the other one has gone.
+    fn come(&mut self, at: f64, is_second: bool) {
+        let (wait, time) = match is_second {
             true => (self.time * COMES, self.time * (1.0 - COMES)),
             false => (0.0, self.time),
         };
@@ -189,21 +186,26 @@ impl Stage {
         for element in scene.elements {
             let time = element.fade.unwrap_or(scene.fade);
             let is_namesake = |one: &mut One| one.element.name == element.name;
-            let mut is_there = false;
-            for mut one in old.extract_if(.., is_namesake) {
-                if !is_there && is_alike(&one.element, &one.look, &element, look) {
-                    is_there = true;
+            let mut others: Vec<One> = old.extract_if(.., is_namesake).collect();
+            // Nobody can read one that swells through another one, so they come one after the other.
+            let is_apart = element.swells || others.iter().any(|one| one.element.swells);
+            let is_it = |one: &One| is_alike(&one.element, &one.look, &element, look);
+            let same = others.iter().position(is_it);
+            // It comes already, and the others make room for it since then.
+            let goes_on = same.is_some_and(|index| !others[index].is_leaving());
+            for (index, one) in others.iter_mut().enumerate() {
+                if Some(index) == same {
                     (one.element, one.time) = (element.clone(), time);
                     one.look = look.clone();
-                    if one.is_leaving() {
-                        one.come(at);
-                    }
-                } else {
-                    one.leave(at, time);
                 }
-                self.ones.push(one);
+                match goes_on {
+                    true => {}
+                    false if Some(index) == same => one.come(at, is_apart),
+                    false => one.leave(at, time, is_apart),
+                }
             }
-            if !is_there {
+            self.ones.append(&mut others);
+            if same.is_none() {
                 let text = match element.source {
                     Source::Words(which) => self.said.get(which),
                     _ => "",
@@ -221,7 +223,7 @@ impl Stage {
                     veil: Ramp::stays(veil),
                     says: says.into_iter().collect(),
                 };
-                one.come(at);
+                one.come(at, is_apart);
                 self.ones.push(one);
             }
         }
@@ -233,7 +235,7 @@ impl Stage {
                 } else {
                     scene.fade
                 };
-                one.leave(at, time);
+                one.leave(at, time, one.element.swells);
             }
             let name = &one.element.name;
             let under = names.iter().take_while(|other| *other != name).last();
@@ -251,9 +253,9 @@ impl Stage {
     }
 
     /// What of this scene is not on the wall now. Its films have to be open before the scene can come.
-    pub fn lacks<'a>(&self, scene: &'a Scene, look: &Look, _at: f64) -> Vec<&'a Element> {
+    pub fn lacks<'a>(&self, scene: &'a Scene, look: &Look, at: f64) -> Vec<&'a Element> {
         let is_there = |element: &&Element| {
-            let mut ones = self.ones.iter();
+            let mut ones = self.ones.iter().filter(|one| !one.share.is_gone(at));
             ones.any(|one| {
                 one.element.name == element.name && is_alike(&one.element, &one.look, element, look)
             })
@@ -293,28 +295,26 @@ impl Stage {
         ones.map(|one| (&one.element, &*one.look))
     }
 
-    /// All that is seen at this moment, from back to front.
+    /// All that is there at this moment, from back to front.
     pub fn at(&self, at: f64) -> Vec<Shown<'_>> {
         let mut shown: Vec<Shown<'_>> = Vec::with_capacity(self.ones.len());
-        for one in &self.ones {
+        for one in self.ones.iter().filter(|one| !one.share.is_gone(at)) {
             let (share, size) = (one.share(at), one.size(at));
             let mut show = |text, share| {
-                if share > 0.0 {
-                    let before = shown.last();
-                    shown.push(Shown {
-                        element: &one.element,
-                        look: &one.look,
-                        text,
-                        share,
-                        adds: before.is_some_and(|other| other.element.name == one.element.name),
-                        size,
-                        since: one.since,
-                    });
-                }
+                let before = shown.last();
+                shown.push(Shown {
+                    element: &one.element,
+                    look: &one.look,
+                    text,
+                    share,
+                    adds: before.is_some_and(|other| other.element.name == one.element.name),
+                    size,
+                    since: one.since,
+                });
             };
             match one.element.source {
                 Source::Words(_) => {
-                    for say in &one.says {
+                    for say in one.says.iter().filter(|say| !say.share.is_gone(at)) {
                         show(&say.text, share * say.share.at(at));
                     }
                 }

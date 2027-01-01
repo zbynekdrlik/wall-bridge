@@ -44,6 +44,8 @@ struct Text {
     state: State,
     /// Somebody asked for it since the last [`Letters::forget`].
     is_used: bool,
+    /// It is painted once more.
+    is_again: bool,
 }
 
 /// The texts that are on the wall or will be there next.
@@ -91,6 +93,7 @@ impl Letters {
             let waits = self.texts.iter().position(|text| text.number == number);
             if let Some(index) = waits {
                 self.texts[index].state = self.show(painted);
+                self.texts[index].is_again = false;
             }
         }
         let is_it = |one: &Text| {
@@ -114,6 +117,7 @@ impl Letters {
                     Err(_) => State::Is(None, Some("písmo sa prestalo kresliť".into())),
                 },
                 is_used: true,
+                is_again: false,
             });
             self.texts.len() - 1
         });
@@ -127,7 +131,7 @@ impl Letters {
             },
             State::Is(picture, trouble) => Written {
                 picture: picture.as_ref(),
-                is_done: true,
+                is_done: !text.is_again,
                 trouble: trouble.as_deref(),
             },
         }
@@ -136,10 +140,11 @@ impl Letters {
     /// Paints the texts anew that were not as they should be: their font may be there now. Until then
     /// they stay as they are.
     pub fn try_again(&mut self) {
-        for text in &self.texts {
+        for text in &mut self.texts {
             if matches!(text.state, State::Is(_, Some(_))) {
+                let sent = self.jobs.send((text.number, text.job.clone()));
                 // Without a painter they stay so.
-                let _ = self.jobs.send((text.number, text.job.clone()));
+                text.is_again = sent.is_ok();
             }
         }
     }
