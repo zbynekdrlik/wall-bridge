@@ -1,22 +1,29 @@
 //! The page of the wall. In the preparation nothing touches the wall; live, every scene is a button.
 
+mod board;
 mod bring;
 mod draft;
+mod edit;
 mod field;
+mod keys;
 mod live;
+mod make;
 mod prepare;
 mod stage;
 mod words;
 
 use bring::Waiting;
 use draft::{Drafts, Letters, Spot};
+use edit::Edit;
 use gloo_timers::callback::Interval;
 use leptos::prelude::*;
 use live::Live;
+use make::{Drawn, Make, Making};
 use prepare::Prepare;
-use stage::{Edit, Stage};
+use stage::Stage;
 use wall_api::{Code, Command, Named, State, Wall};
 use wall_core::{Day, Layout, Place};
+
 use wstack_look::page::{How, Message, Said, look};
 use wstack_state::page::{Notice, Page as Start, Remote};
 
@@ -28,6 +35,7 @@ const MINUTE: u32 = 60_000;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Prepare,
+    Make,
     Stage,
     Live,
 }
@@ -40,10 +48,13 @@ pub struct Page {
     pub styles: Drafts<Letters>,
     pub waiting: Waiting,
     pub mode: RwSignal<Mode>,
-    pub stage: Edit,
+    pub making: Edit<Making>,
+    /// Scenes that are drawn as they are made here.
+    pub drawn: Drawn,
+    pub stage: Edit<Layout>,
     /// That is prepared for.
     pub day: RwSignal<Day>,
-    /// The scene that somebody prepares, when they have chosen one.
+    /// The scene that somebody prepares or makes, when they have chosen one.
     pub chosen: RwSignal<Option<String>>,
 }
 
@@ -95,7 +106,7 @@ fn words(notice: Notice<'_, Wall>) -> String {
             Code::Changed => "",
             Code::NotFound => "To už tu nie je, niekto to medzitým zmenil",
             Code::NotSaved => "Nedá sa to uložiť, disk počítača so stenou odmieta zápis",
-            Code::Unfit => "Takto sa pódium uložiť nedá",
+            Code::Unfit => "Takto sa to uložiť nedá",
             Code::Off => "Stena je vypnutá, najprv ju zapni",
             Code::Unavailable => "Program steny neodpovedá, skús to znova",
             _ => "Nepodarilo sa to",
@@ -148,42 +159,68 @@ pub fn Picture(
 }
 
 /// How a scene will be, or is.
-pub fn still(page: Page, key: String) -> Signal<String> {
-    let address = page.of(move |state| {
-        let named = named(state, &key)?;
-        let day = page.day_of(state, &key);
-        let scene = js_sys::encode_uri_component(&key);
-        let mark = words::mark(state, day, named);
-        Some(format!("/api/v1/still/{day}/{scene}?v={mark}"))
-    });
-    Signal::derive(move || address.get().unwrap_or_default())
+fn still(page: Page, state: &State, named: &Named) -> String {
+    let day = page.day_of(state, &named.key);
+    let scene = js_sys::encode_uri_component(&named.key);
+    let mark = words::mark(state, day, named);
+    format!("/api/v1/still/{day}/{scene}?v={mark}")
 }
 
-/// All scenes as buttons. `beside` says what stands beside the name, and whether it warns.
+/// A scene as people see it among the others.
+#[derive(Clone, PartialEq, Default)]
+pub struct Card {
+    pub key: String,
+    pub name: String,
+    /// Of its picture.
+    pub address: String,
+    /// Stands beside the name.
+    pub beside: &'static str,
+    /// Somebody should look at it.
+    pub warns: bool,
+}
+
+/// The scenes that the server has. `beside` says what stands beside the name, and whether it warns.
+pub fn cards(
+    page: Page,
+    beside: impl Fn(&State, &Named) -> (&'static str, bool) + Copy + Send + Sync + 'static,
+) -> Memo<Vec<Card>> {
+    Memo::new(move |_| {
+        page.remote.state.with(|state| {
+            let state = state.as_deref().into_iter();
+            let cards = state.flat_map(|state| {
+                let scenes = state.scenes.iter();
+                scenes.map(move |named| {
+                    let (beside, warns) = beside(state, named);
+                    Card {
+                        key: named.key.clone(),
+                        name: named.scene.name.clone(),
+                        address: still(page, state, named),
+                        beside,
+                        warns,
+                    }
+                })
+            });
+            cards.collect()
+        })
+    })
+}
+
+/// All scenes as buttons.
 #[component]
 pub fn Scenes(
+    #[prop(into)] cards: Signal<Vec<Card>>,
     press: impl Fn(String) + Copy + Send + Sync + 'static,
     is_current: impl Fn(&str) -> bool + Copy + Send + Sync + 'static,
-    beside: impl Fn(&State, &Named) -> (&'static str, bool) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let page = expect_context::<Page>();
-    let keys = page.of(|state| {
-        Some(
-            state
-                .scenes
-                .iter()
-                .map(|one| one.key.clone())
-                .collect::<Vec<_>>(),
-        )
-    });
+    let keys = move || cards.with(|cards| cards.iter().map(|one| one.key.clone()).collect());
+    let keys: Memo<Vec<String>> = Memo::new(move |_| keys());
     let card = move |key: String| {
         let of = StoredValue::new(key.clone());
-        let shown = page.of(move |state| {
-            let named = of.with_value(|key| named(state, key).cloned())?;
-            Some((named.scene.name.clone(), beside(state, &named)))
+        let card = Memo::new(move |_| {
+            let card = cards.with(|cards| cards.iter().find(|one| one.key == key).cloned());
+            card.unwrap_or_default()
         });
-        let name = Memo::new(move |_| shown.get().unwrap_or_default().0);
-        let beside = Memo::new(move |_| shown.get().unwrap_or_default().1);
         let is_on = page.of(move |state| {
             Some(of.with_value(|key| state.on.as_ref().is_some_and(|on| on.scene == *key)))
         });
@@ -196,17 +233,20 @@ pub fn Scenes(
                 on:click=move |_| press(of.get_value())
             >
                 // The name stands under it.
-                <Picture name=Signal::stored(String::new()) address=still(page, key) />
+                <Picture
+                    name=Signal::stored(String::new())
+                    address=Signal::derive(move || card.get().address)
+                />
                 <span>
-                    <span>{name}</span>
-                    <i class:old=move || beside.get().1>{move || beside.get().0}</i>
+                    <span>{move || card.get().name}</span>
+                    <i class:old=move || card.get().warns>{move || card.get().beside}</i>
                 </span>
             </button>
         }
     };
     view! {
         <div class="scenes">
-            <For each=move || keys.get().unwrap_or_default() key=String::clone children=card />
+            <For each=move || keys.get() key=String::clone children=card />
         </div>
     }
 }
@@ -245,6 +285,8 @@ fn App() -> impl IntoView {
         styles: Drafts::new(remote, said),
         waiting: Waiting::new(),
         mode: RwSignal::new(Mode::Prepare),
+        making: Edit::new(remote, said),
+        drawn: Drawn::new(),
         stage: Edit::new(remote, said),
         day: RwSignal::new(today().to_prepare()),
         chosen: RwSignal::new(None),
@@ -292,6 +334,7 @@ fn App() -> impl IntoView {
             <h1>"wall-bridge "<small id="version">{move || format!("v{}", server())}</small></h1>
             <div class="ws-modes" role="group" aria-label="Režim">
                 {mode(Mode::Prepare, "Príprava")}
+                {mode(Mode::Make, "Scény")}
                 {mode(Mode::Stage, "Pódium")}
                 {mode(Mode::Live, "Naživo")}
             </div>
@@ -318,6 +361,7 @@ fn App() -> impl IntoView {
             <main class:old=move || remote.is_away.get() style=move || shape.get()>
                 {move || match page.mode.get() {
                     Mode::Prepare => view! { <Prepare /> }.into_any(),
+                    Mode::Make => view! { <Make /> }.into_any(),
                     Mode::Stage => view! { <Stage /> }.into_any(),
                     Mode::Live => view! { <Live /> }.into_any(),
                 }}

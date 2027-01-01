@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use wall_core::{
     Change, Colour, Days, Element, Layout, Look, Paint, Prepared, Scene, Shadow, Show, Source,
-    Style, Swap, Vignette, Words, Wrong, is_key, key_for,
+    Style, Swap, Vignette, Words, Wrong, in_order, is_key, key_for,
 };
 
 const LOOK: &str = "[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
@@ -75,6 +75,18 @@ fn what_is_different_makes_the_other_show_again() {
         serde_json::from_str::<Change>("{}").unwrap(),
         Change::default()
     );
+}
+
+#[test]
+fn scenes_come_in_their_order_and_then_by_their_keys() {
+    let of = |order| Scene {
+        order,
+        ..scene("x", vec![])
+    };
+    let scenes = [("b", 5), ("c", 1), ("a", 5)].map(|(key, order)| (key.into(), of(order)));
+    let scenes = BTreeMap::from(scenes);
+    let keys = in_order(&scenes).into_iter().map(|(key, _)| key);
+    assert_eq!(keys.collect::<Vec<_>>(), ["c", "a", "b"]);
 }
 
 #[test]
@@ -313,22 +325,17 @@ fn a_picture_while_somebody_changes_it_has_what_is_there_at_the_same_time() {
     let sample = all.sample(Some("čas"));
     assert_eq!(sample.elements[2].source, Source::Text("05:00".into()));
     assert_eq!(sample.elements[2].style.as_deref(), Some("nadpis"));
+    let mut empty = all.clone();
+    empty.elements[2].source = Source::Text(" ".into());
+    empty.elements[3].source = Source::Text(String::new());
+    let shown = empty.sample(Some("nazov")).elements;
+    assert_eq!(shown[0].source, Source::Text("nazov".into()));
+    assert_eq!(shown[1].source, Source::Text(String::new()));
     let field = &all.sample(Some("klip")).elements[0];
     assert!(matches!(field.source, Source::Colour(_)), "{field:?}");
-    let every = [
-        Words::Title,
-        Words::Line,
-        Words::NextLine,
-        Words::LineSk,
-        Words::NextLineSk,
-        Words::Verse,
-        Words::VersePlace,
-        Words::VerseEn,
-        Words::VersePlaceEn,
-        Words::Countdown,
-    ];
-    let samples: std::collections::BTreeSet<_> = every.iter().map(|one| one.sample()).collect();
-    assert_eq!(samples.len(), every.len());
+    let samples: std::collections::BTreeSet<_> =
+        Words::ALL.iter().map(|one| one.sample()).collect();
+    assert_eq!(samples.len(), Words::ALL.len());
     assert!(!samples.contains(""));
 }
 

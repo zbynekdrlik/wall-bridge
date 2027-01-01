@@ -1,61 +1,12 @@
-import { test as base, expect, Locator, Page } from "@playwright/test";
+import { expect, Page } from "@playwright/test";
 import { execFileSync } from "child_process";
 import { readFileSync, writeFileSync } from "fs";
+import { BLUE, GREEN, RED, card, colour, drag, expectColour, onTheWall, preview, standAsInTheHall, state, test } from "./tools";
 
 // The workspace version, as the page must show it (v<semver>).
 const version = /\[workspace\.package\][^[]*?version\s*=\s*"([^"]+)"/s.exec(
   readFileSync(`${__dirname}/../../Cargo.toml`, "utf8"),
 )![1];
-
-/** Whatever the browser complains of fails the test. What a test expects it takes away. */
-const test = base.extend<{ complaints: string[] }>({
-  complaints: [
-    async ({ page }, use) => {
-      const complaints: string[] = [];
-      page.on("console", (m) => {
-        if (m.type() === "error" || m.type() === "warning") complaints.push(`${m.type()}: ${m.text()}`);
-      });
-      page.on("pageerror", (e) => complaints.push(`pageerror: ${e.message}`));
-      await use(complaints);
-      expect(complaints).toEqual([]);
-    },
-    { auto: true },
-  ],
-});
-
-type Colour = [number, number, number];
-const RED: Colour = [255, 0, 0];
-const GREEN: Colour = [0, 255, 0];
-const BLUE: Colour = [0, 0, 255];
-
-/** The colour of a picture at its left edge. */
-async function colour(page: Page, address: string): Promise<Colour> {
-  return page.evaluate(async (address) => {
-    const picture = await createImageBitmap(await (await fetch(address)).blob());
-    const canvas = new OffscreenCanvas(picture.width, picture.height);
-    const context = canvas.getContext("2d")!;
-    context.drawImage(picture, 0, 0);
-    const at = context.getImageData(10, 10, 1, 1).data;
-    return [at[0], at[1], at[2]] as [number, number, number];
-  }, address);
-}
-
-async function expectColour(page: Page, address: () => Promise<string>, wanted: Colour) {
-  const isIt = async () => {
-    const found = await colour(page, await address());
-    return found.every((channel, n) => Math.abs(channel - wanted[n]) < 12);
-  };
-  await expect.poll(isIt, { timeout: 15_000 }).toBe(true);
-}
-
-const onTheWall = async () => "/api/v1/wall.jpg";
-const preview = (page: Page) => async () =>
-  (await page.getByAltText("Náhľad steny").getAttribute("src"))!;
-
-const state = (page: Page) =>
-  page.evaluate(async () => (await fetch("/api/v1/state")).json());
-
-const card = (page: Page, name: string) => page.locator(".scene", { hasText: name });
 
 /** Every test prepares for days of its own, far away from each other. */
 async function prepareFor(page: Page, day: string) {
@@ -330,25 +281,6 @@ test("it fits a phone", async ({ page }) => {
   await expect(page.getByText("Obrazov za sekundu")).toBeVisible();
   expect(await wide()).toBe(375);
 });
-
-/** The stage of the hall is there for every other test. */
-async function standAsInTheHall(page: Page, hall: unknown) {
-  const was = (await state(page)).stage;
-  const back = await page.request.post("/api/v1/command", { data: { name: "stage", args: { to: hall, was } } });
-  expect(back.ok()).toBe(true);
-}
-
-/** Drags from one place on a picture to another, both in its own points. */
-async function drag(page: Page, board: Locator, size: number[], from: number[], to: number[]) {
-  await board.scrollIntoViewIfNeeded();
-  const box = (await board.boundingBox())!;
-  const at = ([x, y]: number[]) => [box.x + (x * box.width) / size[0], box.y + (y * box.height) / size[1]] as const;
-  await page.mouse.move(...at(from));
-  await page.mouse.down();
-  await page.mouse.move(...at([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]));
-  await page.mouse.move(...at(to));
-  await page.mouse.up();
-}
 
 test("a stage is laid out with the mouse and by numbers, and is on the wall when it is saved", async ({ page }) => {
   await page.goto("/");

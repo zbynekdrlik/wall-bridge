@@ -702,6 +702,8 @@ fn what_people_chose_stays_with_an_element_that_is_called_otherwise() {
     )]
     .into();
     store.change(&change).unwrap();
+    // The same once more, as when its answer was lost.
+    store.change(&change).unwrap();
     let days = Store::open(dir.path()).unwrap().now().days.clone();
     let chosen = |element| days.chosen(day("2027-01-03"), "uvitanie", element);
     assert_eq!(chosen("titulok").map(|one| one.value), Some("MIER"));

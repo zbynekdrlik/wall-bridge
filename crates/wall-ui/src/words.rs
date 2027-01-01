@@ -13,6 +13,15 @@ pub fn day(day: Day) -> String {
     format!("{name} {}. {}.", day.day(), day.month())
 }
 
+/// This name, or with a number behind it when there is such a one.
+pub fn free(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let numbered = (2..).map(|number| format!("{name} {number}"));
+    let mut names = std::iter::once(name.to_owned()).chain(numbered);
+    names
+        .find(|name| !is_taken(name))
+        .expect("numbers do not end")
+}
+
 /// The name of a file without its end.
 pub fn title(file: &str) -> &str {
     file.rsplit_once('.').map_or(file, |(title, _)| title)
@@ -179,6 +188,12 @@ mod tests {
         assert_eq!(day(at("2027-01-03")), "nedeľa 3. 1.");
         assert_eq!(day(at("2026-12-26")), "sobota 26. 12.");
         assert_eq!((title("a.b.mov"), title("a")), ("a.b", "a"));
+    }
+
+    #[test]
+    fn a_name_that_somebody_has_gets_a_number() {
+        let of = |name| free(name, |name| ["Panel", "Panel 2"].contains(&name));
+        assert_eq!([of("Panel"), of("Pás")], ["Panel 3", "Pás"]);
     }
 
     #[test]

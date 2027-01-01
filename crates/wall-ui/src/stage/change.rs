@@ -1,6 +1,43 @@
 //! What somebody does to a stage, without the page around it.
 
+use crate::edit::Work;
+use crate::words::free;
+use wall_api::{Command, State};
 use wall_core::{Layout, Output, Panel, Place, Spot, To, Turn};
+
+/// It has no parts: two people who lay it out at the same time have to agree.
+impl Work for Layout {
+    type Id = Id;
+    const CHANGED: &'static str = "Pódium medzitým zmenil niekto iný";
+
+    fn told(state: &State) -> Layout {
+        state.stage.clone()
+    }
+
+    fn ask(&self, was: &Layout) -> Command {
+        Command::Stage {
+            to: Box::new(self.clone()),
+            was: Box::new(was.clone()),
+        }
+    }
+
+    fn wrong(&self, _: &Layout, _: &State) -> Vec<String> {
+        self.check().iter().map(ToString::to_string).collect()
+    }
+
+    /// While the panels show their test picture people look at them.
+    fn is_at_once(state: &State) -> bool {
+        state.is_test
+    }
+
+    fn take(&mut self, from: &Layout, one: &Layout, other: &Layout) {
+        if one == other {
+            self.clone_from(from);
+        }
+    }
+
+    fn go_on(&mut self, _: &Layout) {}
+}
 
 /// Something on a picture of the stage or of an output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,15 +120,6 @@ fn is_taken(stage: &Layout, name: &str) -> bool {
     stage.groups.contains_key(name)
         || stage.panels.iter().any(|panel| panel.name == name)
         || stage.spots.iter().any(|spot| spot.name == name)
-}
-
-/// This name, or with a number behind it when there is such a one.
-fn free(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
-    let numbered = (2..).map(|number| format!("{name} {number}"));
-    let mut names = std::iter::once(name.to_owned()).chain(numbered);
-    names
-        .find(|name| !is_taken(name))
-        .expect("numbers do not end")
 }
 
 /// The groups know it by its new name too. False when the name is none, or another one has it.
@@ -288,92 +316,6 @@ pub fn remove_output(stage: &mut Layout, output: usize) {
     }
 }
 
-/// Which of these is meant by a press on this spot. The one that is chosen stays so; of several the
-/// smallest, which could not be reached otherwise; and beside all of them the nearest within `reach`.
-pub fn hit(parts: &[(Id, Place)], chosen: Option<Id>, [x, y]: [f32; 2], reach: f32) -> Option<Id> {
-    let away = |place: &Place| {
-        let across = (place.left - x).max(x - place.left - place.width);
-        let down = (place.top - y).max(y - place.top - place.height);
-        across.max(down).max(0.0)
-    };
-    let within = || parts.iter().filter(|(_, place)| away(place) == 0.0);
-    let same = within().find(|(id, _)| Some(*id) == chosen);
-    let area = |place: &Place| place.width * place.height;
-    let smallest = || within().min_by(|(_, one), (_, other)| area(one).total_cmp(&area(other)));
-    let near = || {
-        let near = parts.iter().filter(|(_, place)| away(place) <= reach);
-        near.min_by(|(_, one), (_, other)| away(one).total_cmp(&away(other)))
-    };
-    same.or_else(smallest).or_else(near).map(|(id, _)| *id)
-}
-
-/// How far from here one of these `sides` meets one of the `lines`, when that is not farther than `reach`.
-fn nearest(sides: &[f32], lines: &[f32], reach: f32) -> Option<f32> {
-    let ways = sides
-        .iter()
-        .flat_map(|side| lines.iter().map(move |line| line - side));
-    let near = ways.filter(|way| way.abs() <= reach);
-    near.min_by(|one, other| one.abs().total_cmp(&other.abs()))
-}
-
-/// The lines that others make on the picture, across and down.
-fn lines(others: &[Place], size: [f32; 2]) -> [Vec<f32>; 2] {
-    let across = others
-        .iter()
-        .flat_map(|one| [one.left, one.left + one.width]);
-    let down = others
-        .iter()
-        .flat_map(|one| [one.top, one.top + one.height]);
-    [
-        across.chain([0.0, size[0]]).collect(),
-        down.chain([0.0, size[1]]).collect(),
-    ]
-}
-
-/// It goes by so much, on whole points, keeps within the picture and holds on to the edges of others.
-pub fn moved(
-    was: Place,
-    [by_x, by_y]: [f32; 2],
-    others: &[Place],
-    size: [f32; 2],
-    reach: f32,
-) -> Place {
-    let [across, down] = lines(others, size);
-    let go = |from: f32, long: f32, by: f32, lines: &[f32], end: f32| {
-        let to = from + by;
-        let held = nearest(&[to, to + long], lines, reach).map(|way| to + way);
-        let to = held.unwrap_or_else(|| to.round());
-        to.min(end - long).max(0.0)
-    };
-    Place {
-        left: go(was.left, was.width, by_x, &across, size[0]),
-        top: go(was.top, was.height, by_y, &down, size[1]),
-        ..was
-    }
-}
-
-/// Its right lower corner goes by so much.
-pub fn sized(
-    was: Place,
-    [by_x, by_y]: [f32; 2],
-    others: &[Place],
-    size: [f32; 2],
-    reach: f32,
-) -> Place {
-    let [across, down] = lines(others, size);
-    let go = |from: f32, long: f32, by: f32, lines: &[f32], end: f32| {
-        let to = from + long + by;
-        let held = nearest(&[to], lines, reach).map(|way| to + way);
-        let to = held.unwrap_or_else(|| to.round());
-        (to.min(end.max(from + long)) - from).max(1.0)
-    };
-    Place {
-        width: go(was.left, was.width, by_x, &across, size[0]),
-        height: go(was.top, was.height, by_y, &down, size[1]),
-        ..was
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,38 +449,5 @@ mod tests {
             assert_eq!(place(&stage, id), is_there.then_some(to), "{id:?}");
         }
         assert_eq!((stage.spots[1].place, stage.spots[1].map), (None, Some(to)));
-    }
-
-    #[test]
-    fn a_press_means_what_people_see_there() {
-        let all = [
-            (Id::Panel(0), Place::from([0.0, 0.0, 100.0, 100.0])),
-            (Id::Panel(1), Place::from([40.0, 40.0, 20.0, 20.0])),
-            (Id::Spot(0), Place::from([300.0, 0.0, 10.0, 10.0])),
-        ];
-        let hit = |chosen, at| hit(&all, chosen, at, 12.0);
-        assert_eq!(hit(None, [10.0, 10.0]), Some(Id::Panel(0)));
-        assert_eq!(hit(None, [50.0, 50.0]), Some(Id::Panel(1)));
-        assert_eq!(hit(Some(Id::Panel(0)), [50.0, 50.0]), Some(Id::Panel(0)));
-        assert_eq!(hit(None, [290.0, 15.0]), Some(Id::Spot(0)));
-        assert_eq!(hit(None, [200.0, 50.0]), None);
-    }
-
-    #[test]
-    fn a_panel_holds_on_to_the_edges_of_others_and_stays_on_the_stage() {
-        let (one, other) = (
-            Place::from([0.0, 0.0, 100.0, 50.0]),
-            Place::from([300.0, 20.0, 50.0, 50.0]),
-        );
-        let size = [1000.0, 200.0];
-        let go = |by| four(moved(one, by, &[other], size, 6.0));
-        // Its right side to the left one of the other, its upper side to the upper one.
-        assert_eq!(go([204.0, 16.0]), [200.0, 20.0, 100.0, 50.0]);
-        assert_eq!(go([150.4, 81.6]), [150.0, 82.0, 100.0, 50.0]);
-        assert_eq!(go([-50.0, 900.0]), [0.0, 150.0, 100.0, 50.0]);
-        let grow = |by| four(sized(one, by, &[other], size, 6.0));
-        assert_eq!(grow([197.0, 24.0]), [0.0, 0.0, 300.0, 70.0]);
-        assert_eq!(grow([20.3, 40.0]), [0.0, 0.0, 120.0, 90.0]);
-        assert_eq!(grow([-500.0, 5000.0]), [0.0, 0.0, 1.0, 200.0]);
     }
 }

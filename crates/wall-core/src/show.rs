@@ -1,6 +1,6 @@
 //! What people make: scenes and styles of letters, which are changed together.
 
-use crate::{Colour, Days, Layout, Look, Scene, Source, Style, Words, Wrong};
+use crate::{Colour, Days, Element, Layout, Look, Scene, Source, Style, Words, Wrong};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -75,6 +75,14 @@ fn change<T: Clone + PartialEq>(
         }
     }
     Ok(())
+}
+
+/// The scenes as they come in a service.
+pub fn in_order(scenes: &BTreeMap<String, Scene>) -> Vec<(&str, &Scene)> {
+    let mut scenes: Vec<_> = scenes.iter().collect();
+    scenes.sort_by_key(|(key, scene)| (scene.order, *key));
+    let scenes = scenes.into_iter().map(|(key, scene)| (key.as_str(), scene));
+    scenes.collect()
 }
 
 impl Show {
@@ -175,6 +183,19 @@ pub fn key_for(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
 }
 
 impl Words {
+    pub const ALL: [Words; 10] = [
+        Words::Title,
+        Words::Line,
+        Words::NextLine,
+        Words::LineSk,
+        Words::NextLineSk,
+        Words::Verse,
+        Words::VersePlace,
+        Words::VerseEn,
+        Words::VersePlaceEn,
+        Words::Countdown,
+    ];
+
     /// What stands for it in a picture while nobody says anything.
     pub fn sample(self) -> &'static str {
         match self {
@@ -214,13 +235,14 @@ const FIELD: Colour = Colour([52, 58, 92]);
 impl Scene {
     /// How it is while somebody changes this element: what other programs give has something in its place,
     /// but only what is there together with that element. The rest is left out, because nobody knows when
-    /// it will be there.
+    /// it will be there. A text that says nothing shows its name, or nobody could see where it is.
     pub fn sample(&self, chosen: Option<&str>) -> Scene {
         let chosen = self.elements.iter().find(|one| Some(&*one.name) == chosen);
         let words = chosen.and_then(|one| match one.source {
             Source::Words(words) => Some(words),
             _ => None,
         });
+        let is_chosen = |one: &Element| chosen.is_some_and(|chosen| chosen.name == one.name);
         let is_verse = words.is_some_and(|words| words.is_with(Words::Verse));
         let elements = self.elements.iter().filter_map(|one| {
             let source = match &one.source {
@@ -228,14 +250,15 @@ impl Scene {
                     Source::Text(other.sample().into())
                 }
                 Source::Words(_) => return None,
-                Source::Live(_) if chosen.is_some_and(|chosen| chosen.name == one.name) => {
-                    Source::Colour(FIELD)
-                }
+                Source::Live(_) if is_chosen(one) => Source::Colour(FIELD),
                 Source::Live(_) => return None,
                 _ if one.gives_way && is_verse => return None,
+                Source::Text(text) if text.trim().is_empty() && is_chosen(one) => {
+                    Source::Text(one.name.clone())
+                }
                 source => source.clone(),
             };
-            Some(crate::Element {
+            Some(Element {
                 source,
                 ..one.clone()
             })

@@ -4,6 +4,7 @@ use crate::Page;
 use crate::draft::Spot;
 use leptos::ev::KeyboardEvent;
 use leptos::prelude::*;
+use wall_core::Colour;
 use web_sys::{Event, HtmlInputElement};
 
 /// A text of a scene. It is saved while somebody writes. `usual` is what the scene has when nothing was ever chosen.
@@ -112,17 +113,160 @@ pub fn Number(
     }
 }
 
-/// Left, top, width and height. Nothing is smaller than a point.
+/// A number from nothing to `most`, which goes with the finger until it is let go.
+#[component]
+pub fn Slide(
+    name: &'static str,
+    #[prop(into)] value: Signal<f32>,
+    most: f32,
+    /// Stands behind the number.
+    unit: &'static str,
+    set: impl Fn(f32) + Copy + 'static,
+    end: impl Fn() + Copy + 'static,
+) -> impl IntoView {
+    view! {
+        <label class="slide">
+            <span>{name}</span>
+            <input
+                type="range"
+                min="0"
+                max=most
+                prop:value=move || value.get().to_string()
+                on:input=move |event| {
+                    event_target_value(&event).parse().into_iter().for_each(set);
+                }
+                on:change=move |_| end()
+            />
+            <output>{move || format!("{} {unit}", written(value.get()))}</output>
+        </label>
+    }
+}
+
+/// Something that is so, or not.
+#[component]
+pub fn Tick(
+    name: &'static str,
+    #[prop(into)] value: Signal<bool>,
+    set: impl Fn(bool) + Copy + 'static,
+) -> impl IntoView {
+    view! {
+        <label class="ws-tick">
+            <input
+                type="checkbox"
+                prop:checked=move || value.get()
+                on:change=move |event| set(event_target_checked(&event))
+            />
+            <span>{name}</span>
+        </label>
+    }
+}
+
+/// One of a few, all of which are seen.
+#[component]
+pub fn Choose<V>(
+    name: &'static str,
+    all: &'static [(V, &'static str)],
+    #[prop(into)] value: Signal<V>,
+    set: impl Fn(V) + Copy + 'static,
+) -> impl IntoView
+where
+    V: Copy + PartialEq + Send + Sync + 'static,
+{
+    let key = move |(one, words): (V, &'static str)| {
+        view! {
+            <button
+                type="button"
+                aria-pressed=move || (value.get() == one).to_string()
+                on:click=move |_| set(one)
+            >
+                {words}
+            </button>
+        }
+    };
+    view! {
+        <div class="ws-modes choose" role="group" aria-label=name>
+            {all.iter().copied().map(key).collect_view()}
+        </div>
+    }
+}
+
+/// One of many, each with what people read. One that is chosen and not among them is there all the same.
+#[component]
+pub fn Select(
+    name: &'static str,
+    #[prop(into)] all: Signal<Vec<(String, String)>>,
+    #[prop(into)] value: Signal<String>,
+    set: impl Fn(String) + Copy + 'static,
+) -> impl IntoView {
+    let choices = move || {
+        let (mut all, now) = (all.get(), value.get());
+        if !all.iter().any(|(one, _)| *one == now) {
+            all.push((now.clone(), now.clone()));
+        }
+        let choice = move |(one, words): (String, String)| {
+            let is_it = one == now;
+            view! { <option value=one selected=is_it>{words}</option> }
+        };
+        all.into_iter().map(choice).collect_view()
+    };
+    view! {
+        <div class="ws-select">
+            <select
+                class="ws-field"
+                aria-label=name
+                on:change=move |event| set(event_target_value(&event))
+            >
+                {choices}
+            </select>
+        </div>
+    }
+}
+
+/// A colour, which is seen while somebody looks for it. `end` is when they have it.
+#[component]
+pub fn Pick(
+    name: &'static str,
+    #[prop(into)] value: Signal<Colour>,
+    set: impl Fn(Colour) + Copy + 'static,
+    end: impl Fn() + Copy + 'static,
+) -> impl IntoView {
+    view! {
+        <label class="ws-tick">
+            <input
+                type="color"
+                prop:value=move || String::from(value.get())
+                on:input=move |event| {
+                    Colour::try_from(event_target_value(&event)).into_iter().for_each(set);
+                }
+                on:change=move |_| end()
+            />
+            <span>{name}</span>
+        </label>
+    }
+}
+
+/// The server takes no number that is farther from nothing.
+const MOST: f32 = 10_000.0;
+
+/// As near to this number as it can be taken.
+pub fn within(to: f32, least: f32) -> f32 {
+    to.clamp(least.max(-MOST), MOST)
+}
+
+/// Left, top, width and height, or something else of four sides.
 #[component]
 pub fn Four(
     names: [&'static str; 4],
     #[prop(into)] value: Signal<[f32; 4]>,
+    /// The last two are never smaller.
+    #[prop(default = 1.0)]
+    least: f32,
     set: impl Fn([f32; 4]) + Copy + 'static,
 ) -> impl IntoView {
     let one = move |which: usize| {
         let set = move |to: f32| {
             let mut all = value.get_untracked();
-            all[which] = if which < 2 { to } else { to.max(1.0) };
+            all[which] = if which < 2 { to } else { to.max(least) };
             set(all);
         };
         let value = Signal::derive(move || value.get()[which]);

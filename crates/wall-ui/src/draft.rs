@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::time::Duration;
 use wall_api::{Code, Command, State, Wall};
-use wall_core::{Day, Style};
+use wall_core::{Change, Day, Style, Swap};
 use wstack_look::page::{How, Said};
 use wstack_state::Outcome;
 use wstack_state::page::Remote;
@@ -72,12 +72,11 @@ impl Place for Letters {
     }
 
     fn ask(&self, to: Style, was: Option<Style>) -> Command {
-        Command::Style {
-            style: self.0.clone(),
-            // The server says it when there is no such style any more.
-            was: Box::new(was.unwrap_or_else(|| to.clone())),
-            to: Box::new(to),
-        }
+        let swap = Swap { to: Some(to), was };
+        Command::Change(Change {
+            styles: [(self.0.clone(), swap)].into(),
+            ..Change::default()
+        })
     }
 
     fn name(&self) -> &str {

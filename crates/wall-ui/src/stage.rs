@@ -1,15 +1,14 @@
 //! The stage: where its panels hang, where their points are in the outputs, and which of them belong
 //! together.
 
-mod board;
 mod change;
-mod edit;
 
 use crate::Page;
-use crate::field::{Four, Number, text};
-use board::{Board, Part};
+use crate::board::{Board, Hands, Part};
+use crate::edit;
+use crate::field::{Four, Number, Slide, Tick, text};
+use crate::keys::{Keys, Wrong, trouble};
 use change::Id;
-pub use edit::Edit;
 use gloo_net::http::Request;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -19,11 +18,39 @@ use web_sys::{Event, File, HtmlInputElement};
 use wstack_look::page::Careful;
 use wstack_state::Failed;
 
+pub type Edit = edit::Edit<Layout>;
+
 /// The numbers of a place.
 const STAGE: [&str; 4] = ["Zľava", "Zhora", "Šírka", "Výška"];
 
 fn as_four(place: Place) -> [f32; 4] {
     [place.left, place.top, place.width, place.height]
+}
+
+/// A panel that is chosen on the stage is so in the outputs, and the other way round.
+fn is_chosen(edit: Edit, id: Id) -> bool {
+    edit.chosen.with(|chosen| match (chosen, id) {
+        (Some(chosen), Id::Panel(panel)) => chosen.panel() == Some(panel),
+        (Some(Id::Panel(chosen)), Id::To(panel, _)) => *chosen == panel,
+        (chosen, id) => *chosen == Some(id),
+    })
+}
+
+/// A picture of the stage, or of an output.
+#[component]
+fn Picture(
+    #[prop(into)] name: Signal<String>,
+    #[prop(into)] size: Signal<[f32; 2]>,
+    #[prop(into)] parts: Signal<Vec<Part<Id>>>,
+) -> impl IntoView {
+    let edit = expect_context::<Edit>();
+    let hands = Hands {
+        is_chosen: move |id| is_chosen(edit, id),
+        choose: move |id| edit.chosen.set(id),
+        put: move |id, to| edit.touch(|stage| change::put(stage, id, to)),
+        end: move || edit.end(),
+    };
+    view! { <Board name size parts hands /> }
 }
 
 #[component]
@@ -40,6 +67,7 @@ pub fn Stage() -> impl IntoView {
             turn: Turn::NONE,
             colour: Some(shade(number)),
             shape: panel.shape.clone(),
+            is_held: false,
         });
         let spots = stage.spots.iter().enumerate();
         let spots = spots.filter_map(|(number, spot)| {
@@ -51,6 +79,7 @@ pub fn Stage() -> impl IntoView {
                 turn: Turn::NONE,
                 colour: None,
                 shape: Vec::new(),
+                is_held: false,
             })
         });
         panels.chain(spots).collect::<Vec<_>>()
@@ -68,10 +97,11 @@ pub fn Stage() -> impl IntoView {
     };
     view! {
         <div class="top">
-            <Keys />
-            <Board name="Pódium".to_owned() size parts />
+            <Top />
+            <Picture name="Pódium".to_owned() size parts />
         </div>
-        <Wrong />
+        <Wrong edit />
+        {move || trouble("Z Areny treba skontrolovať", edit.notes.get())}
         <crate::Troubles />
         <div class="parts">
             {chosen}
@@ -84,56 +114,27 @@ pub fn Stage() -> impl IntoView {
 
 /// What is done with all of it.
 #[component]
-fn Keys() -> impl IntoView {
+fn Top() -> impl IntoView {
     let page = expect_context::<Page>();
     let edit = page.stage;
-    let is_ours = Memo::new(move |_| edit.is_ours());
     let is_test = page.of(|state| Some(state.is_test));
     let is_test = move || is_test.get() == Some(true);
     let is_off = page.of(|state| Some(state.is_off));
-    let is_dark = move || is_ours.get() && is_off.get() == Some(false) && edit.has_other_outputs();
+    // With other outputs the wall is dark for a moment.
+    let has_others = edit.of_both(|now, was| now.outputs != was.outputs);
+    let is_dark = move || is_off.get() == Some(false) && has_others.get();
     view! {
-        <p class="caption">
-            <b>"Pódium"</b>
-            <Show when=move || is_ours.get()>
-                <span class="badge new">"Neuložené zmeny"</span>
-            </Show>
-            <span class="keys">
-                <button
-                    type="button"
-                    class="ws-button"
-                    disabled=move || !edit.can_go_back()
-                    on:click=move |_| edit.back()
-                >
-                    "Späť"
-                </button>
-                <button
-                    type="button"
-                    class="ws-button"
-                    disabled=move || !is_ours.get()
-                    on:click=move |_| edit.drop()
-                >
-                    "Zahodiť zmeny"
-                </button>
-                <button
-                    type="button"
-                    class="ws-button"
-                    aria-pressed=move || is_test().to_string()
-                    disabled=move || is_off.get() != Some(false)
-                    on:click=move |_| page.remote.send(Command::Test { on: !is_test() })
-                >
-                    "Testovací obraz"
-                </button>
-                <button
-                    type="button"
-                    class="ws-button ws-main"
-                    disabled=move || !is_ours.get() || !edit.wrong().is_empty()
-                    on:click=move |_| edit.save()
-                >
-                    "Uložiť"
-                </button>
-            </span>
-        </p>
+        <Keys edit name="Pódium".to_owned()>
+            <button
+                type="button"
+                class="ws-button"
+                aria-pressed=move || is_test().to_string()
+                disabled=move || is_off.get() != Some(false)
+                on:click=move |_| page.remote.send(Command::Test { on: !is_test() })
+            >
+                "Testovací obraz"
+            </button>
+        </Keys>
         <Show when=is_test>
             <p class="hint">
                 "Na každom paneli svieti jeho meno a počet bodov. Kým to tak je, každá zmena ide hneď na stenu."
@@ -142,31 +143,6 @@ fn Keys() -> impl IntoView {
         <Show when=is_dark>
             <p class="hint">"Zmenili sa výstupy, pri uložení stena na chvíľu zhasne."</p>
         </Show>
-    }
-}
-
-/// Why it cannot be saved, and what of a file from Arena needs a look.
-#[component]
-fn Wrong() -> impl IntoView {
-    let edit = expect_context::<Edit>();
-    let wrong = Memo::new(move |_| {
-        let wrong = edit.wrong().into_iter().map(|one| one.to_string());
-        wrong.collect::<Vec<_>>()
-    });
-    let part = |name: &'static str, lines: Vec<String>| {
-        (!lines.is_empty()).then(|| {
-            let lines = lines.into_iter().map(|line| view! { <li>{line}</li> });
-            view! {
-                <section class="part trouble" aria-label=name>
-                    <h2>{name}</h2>
-                    <ul>{lines.collect_view()}</ul>
-                </section>
-            }
-        })
-    };
-    view! {
-        {move || part("Takto sa to nedá uložiť", wrong.get())}
-        {move || part("Z Areny treba skontrolovať", edit.notes.get())}
     }
 }
 
@@ -244,7 +220,7 @@ fn Groups(id: Id) -> impl IntoView {
 fn OneSpot(spot: usize) -> impl IntoView {
     let edit = expect_context::<Edit>();
     let id = Id::Spot(spot);
-    let place = edit.place(id);
+    let place = edit.of(move |stage| change::place(stage, id));
     let in_map = edit.of(move |stage| stage.spots.get(spot).is_some_and(|spot| spot.map.is_some()));
     view! {
         <Show when=move || place.get().is_some()>
@@ -278,7 +254,7 @@ fn OneSpot(spot: usize) -> impl IntoView {
 #[component]
 fn Where(id: Id) -> impl IntoView {
     let edit = expect_context::<Edit>();
-    let place = edit.place(id);
+    let place = edit.of(move |stage| change::place(stage, id));
     let value = Signal::derive(move || place.get().map(as_four).unwrap_or_default());
     let set = move |to: [f32; 4]| edit.change(|stage| change::put(stage, id, Place::from(to)));
     view! { <Four names=STAGE value set /> }
@@ -336,22 +312,14 @@ fn OnePanel(panel: usize) -> impl IntoView {
                 <Name id />
                 <h3>"Kde visí na pódiu"</h3>
                 <Where id />
-                <label class="slide">
-                    <span>"Jas"</span>
-                    <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        prop:value=move || brightness.get().to_string()
-                        on:input=move |event| {
-                            if let Ok(to) = event_target_value(&event).parse::<f32>() {
-                                change(&|panel| panel.brightness = to / 100.0);
-                            }
-                        }
-                        on:change=move |_| edit.end()
-                    />
-                    <output>{move || format!("{} %", brightness.get())}</output>
-                </label>
+                <Slide
+                    name="Jas"
+                    value=brightness
+                    most=100.0
+                    unit="%"
+                    set=move |to| change(&|panel| panel.brightness = to / 100.0)
+                    end=move || edit.end()
+                />
                 <h3>"Kde sú jeho body vo výstupoch"</h3>
                 <For
                     each=move || 0..many.get()
@@ -363,18 +331,14 @@ fn OnePanel(panel: usize) -> impl IntoView {
                     {move || outputs.get().into_iter().map(feed).collect_view()}
                 </div>
                 <h3>"Filmy robené na mapu"</h3>
-                <label class="ws-tick">
-                    <input
-                        type="checkbox"
-                        prop:checked=move || has_map.get()
-                        on:change=move |event| {
-                            let on = event_target_checked(&event);
-                            let place = change::place(&edit.now(), id);
-                            set_map(place.filter(|_| on));
-                        }
-                    />
-                    <span>"Vo filme má iné miesto ako na pódiu"</span>
-                </label>
+                <Tick
+                    name="Vo filme má iné miesto ako na pódiu"
+                    value=has_map
+                    set=move |on| {
+                        let place = change::place(&edit.now(), id);
+                        set_map(place.filter(|_| on));
+                    }
+                />
                 <Show when=move || has_map.get()>
                     <Four
                         names=STAGE
@@ -577,6 +541,7 @@ fn OneOutput(output: usize) -> impl IntoView {
                 turn: one.turn,
                 colour: Some(shade(number)),
                 shape: panel.shape.clone(),
+                is_held: false,
             })
         });
         parts.collect::<Vec<_>>()
@@ -592,7 +557,7 @@ fn OneOutput(output: usize) -> impl IntoView {
                 when=move || !is_overview.get()
                 fallback=|| view! { <p class="hint">"Ukazuje celé pódium tak, ako visí, pre ľudí."</p> }
             >
-                <Board
+                <Picture
                     name=Signal::derive(move || format!("Body vo výstupe {}", name.get()))
                     size=Signal::derive(move || size.get().map(|side| side as f32))
                     parts
@@ -603,17 +568,11 @@ fn OneOutput(output: usize) -> impl IntoView {
                 {text(name, rename)}
             </label>
             <div class="numbers">{side(0)} {side(1)}</div>
-            <label class="ws-tick">
-                <input
-                    type="checkbox"
-                    prop:checked=move || is_overview.get()
-                    on:change=move |event| {
-                        let on = event_target_checked(&event);
-                        change(&|output| output.overview = on);
-                    }
-                />
-                <span>"Celé pódium na pohľad"</span>
-            </label>
+            <Tick
+                name="Celé pódium na pohľad"
+                value=is_overview
+                set=move |on| change(&|output| output.overview = on)
+            />
             <div class="ws-foot">
                 <Careful
                     label="Odstrániť výstup"

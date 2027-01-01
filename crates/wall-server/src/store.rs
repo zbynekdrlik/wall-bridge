@@ -14,7 +14,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use tracing::{info, warn};
-use wall_core::{Change, Day, Days, Layout, Look, Prepared, Scene, Show, Source, Style, is_key};
+use wall_core::{
+    Change, Day, Days, Layout, Look, Prepared, Scene, Show, Source, Style, in_order, is_key,
+};
 
 /// So many old versions of each file are kept.
 const KEPT: usize = 30;
@@ -136,9 +138,7 @@ impl Book {
 
     /// The scenes as they come in a service.
     pub fn in_order(&self) -> impl Iterator<Item = (&str, &Scene)> {
-        let mut scenes: Vec<_> = self.scenes.iter().collect();
-        scenes.sort_by_key(|(key, scene)| (scene.order, *key));
-        scenes.into_iter().map(|(key, scene)| (key.as_str(), scene))
+        in_order(&self.scenes).into_iter()
     }
 }
 
@@ -297,7 +297,9 @@ impl Store {
             files.push((format!("scenes/{key}.toml"), text));
         }
         let mut days = book.days.clone();
-        let renamed = by.renamed.iter();
+        // When the scene is so already, this was done before: once more would take the choices away.
+        let is_new = |key: &str| show.scenes.get(key) != book.scenes.get(key);
+        let renamed = by.renamed.iter().filter(|(key, _)| is_new(key));
         let renamed: BTreeSet<Day> = renamed
             .flat_map(|(key, names)| days.rename(key, names))
             .collect();

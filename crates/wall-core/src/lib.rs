@@ -18,7 +18,7 @@ pub use pattern::shade;
 pub use prepared::{Chosen, Days, Prepared};
 pub use said::Said;
 pub use scene::{Element, Fit, Paint, Place, Scene, Source, Vignette, Words, Wrong};
-pub use show::{Change, Show, Swap, is_key, key_for};
+pub use show::{Change, Show, Swap, in_order, is_key, key_for};
 pub use stage::{Shown, Stage, is_alike};
 
 /// A screen of the wall in the hall is this wide. Its lengths are in these points, from the top left corner.

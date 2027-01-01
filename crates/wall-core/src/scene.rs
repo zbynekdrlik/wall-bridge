@@ -191,7 +191,7 @@ impl Place {
     }
 
     /// The box around both, without their turns.
-    pub(crate) fn around(&self, other: &Place) -> Place {
+    pub fn around(&self, other: &Place) -> Place {
         let side = |from: f32, long: f32, other: f32, its: f32| {
             let first = from.min(other);
             [first, (from + long).max(other + its) - first]

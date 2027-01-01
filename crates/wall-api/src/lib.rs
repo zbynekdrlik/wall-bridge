@@ -50,6 +50,8 @@ pub struct State {
     pub media: Vec<String>,
     /// The files of letters that a style can have.
     pub fonts: Vec<String>,
+    /// What other programs give as pictures, by the names that these have in the scenes.
+    pub pictures: Vec<String>,
     /// What somebody sends to the page, until it can be chosen.
     pub arriving: Vec<Arriving>,
     /// What is not as it should be. Empty when all is well.

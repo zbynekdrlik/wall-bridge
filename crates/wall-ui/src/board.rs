@@ -1,11 +1,14 @@
-//! A picture of the stage, or of an output: boxes that go with the mouse, a finger or the arrow keys.
+//! A picture with boxes that go with the mouse, a finger or the arrow keys: panels on the stage or in an
+//! output, and the elements of a scene.
 
-use super::change::{self, Id};
-use super::edit::Edit;
+pub mod place;
+
 use leptos::ev::{KeyboardEvent, PointerEvent};
 use leptos::prelude::*;
 use leptos::svg::Svg;
 use leptos::wasm_bindgen::JsCast;
+use place::Ground;
+use std::hash::Hash;
 use wall_core::{Colour, Place, Turn};
 use web_sys::HtmlElement;
 
@@ -18,29 +21,34 @@ const PRESS: f32 = 4.0;
 
 /// What is seen of one of them.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Part {
-    pub id: Id,
+pub struct Part<I> {
+    pub id: I,
     pub name: String,
     pub place: Place,
     /// How the panel hangs, so that what is on it lies turned back here.
     pub turn: Turn,
-    /// A spot has none.
+    /// One without it is only a place, which may lie over others: its name is seen while it is chosen.
     pub colour: Option<Colour>,
     pub shape: Vec<Vec<[f32; 2]>>,
+    /// Something else says where it is, so it does not go with the mouse.
+    pub is_held: bool,
 }
 
 #[derive(Clone, Copy)]
-struct Drag {
-    id: Id,
+struct Drag<I> {
+    id: I,
     from: [f32; 2],
     was: Place,
     is_corner: bool,
+    /// Chosen when it was nothing more than a press.
+    press: I,
+    is_held: bool,
     /// More than a press.
     is_moving: bool,
 }
 
 /// Its outline, or the whole of it.
-fn outline(part: &Part) -> String {
+fn outline<I>(part: &Part<I>) -> String {
     let Place {
         left,
         top,
@@ -71,7 +79,7 @@ fn outline(part: &Part) -> String {
 }
 
 /// How large its name is written, and how it is turned. None when nobody could read it.
-fn letters(part: &Part, size: [f32; 2]) -> Option<(f32, f32)> {
+fn letters<I>(part: &Part<I>, size: [f32; 2]) -> Option<(f32, f32)> {
     let Place { width, height, .. } = part.place;
     let turn = match part.turn.quarters() {
         0 if height > 1.5 * width => -90.0,
@@ -90,33 +98,77 @@ fn letters(part: &Part, size: [f32; 2]) -> Option<(f32, f32)> {
     (large > size[0] / 170.0).then_some((large, turn))
 }
 
-/// `is_chosen` may be more than the one thing that somebody pressed: a panel is chosen in the outputs too.
+/// What is done with the boxes, and where that goes.
+#[derive(Clone, Copy)]
+pub struct Hands<Is, Choose, Put, End> {
+    /// It may be more than the one thing that somebody pressed: a panel is chosen in the outputs too.
+    pub is_chosen: Is,
+    pub choose: Choose,
+    /// A box is somewhere else now. It goes on until `end`.
+    pub put: Put,
+    pub end: End,
+}
+
+/// What lies under the boxes: a picture that is as large as all of it. Where no panel is it is darker,
+/// because nobody sees it there.
+#[derive(Clone, Copy)]
+pub struct Under {
+    pub picture: Signal<String>,
+    pub panels: Signal<Vec<Place>>,
+    /// So much is looked at: more than all of it, when a box is larger.
+    pub view: Signal<Place>,
+}
+
 #[component]
-pub fn Board(
+pub fn Board<I, Is, Choose, Put, End>(
     #[prop(into)] name: Signal<String>,
     #[prop(into)] size: Signal<[f32; 2]>,
-    #[prop(into)] parts: Signal<Vec<Part>>,
-) -> impl IntoView {
-    let edit = expect_context::<Edit>();
+    #[prop(into)] parts: Signal<Vec<Part<I>>>,
+    hands: Hands<Is, Choose, Put, End>,
+    /// With it a box may lie partly beside the picture.
+    #[prop(optional)]
+    under: Option<Under>,
+) -> impl IntoView
+where
+    I: Copy + Eq + Hash + Send + Sync + 'static,
+    Is: Fn(I) -> bool + Copy + Send + Sync + 'static,
+    Choose: Fn(Option<I>) + Copy + Send + Sync + 'static,
+    Put: Fn(I, Place) + Copy + Send + Sync + 'static,
+    End: Fn() + Copy + Send + Sync + 'static,
+{
+    let Hands {
+        is_chosen,
+        choose,
+        put,
+        end,
+    } = hands;
     let board = NodeRef::<Svg>::new();
-    let drag = StoredValue::new(None::<Drag>);
-    let is_chosen = move |id: Id| {
-        edit.chosen.with(|chosen| match (chosen, id) {
-            (Some(chosen), Id::Panel(panel)) => chosen.panel() == Some(panel),
-            (Some(Id::Panel(chosen)), Id::To(panel, _)) => *chosen == panel,
-            (chosen, id) => *chosen == Some(id),
-        })
+    let drag = StoredValue::new(None::<Drag<I>>);
+    let view = Signal::derive(move || match under {
+        Some(under) => under.view.get(),
+        None => {
+            let [width, height] = size.get();
+            Place::from([0.0, 0.0, width, height])
+        }
+    });
+    let ground = move || Ground {
+        size: size.get_untracked(),
+        is_open: under.is_some(),
     };
+    // What a box can hold on to beside the others.
+    let lines = move || under.map_or_else(Vec::new, |under| under.panels.get_untracked());
     // Where on it the event is, and how many of its points one of the screen is.
     let seen = move |event: &PointerEvent| {
         let on = board.get_untracked()?.get_bounding_client_rect();
-        let [width, height] = size.get_untracked();
-        let grain = (width / on.width() as f32).max(height / on.height() as f32);
+        let view = view.get_untracked();
+        let grain = (view.width / on.width() as f32).max(view.height / on.height() as f32);
         let at = [
             (event.client_x() as f32 - on.x() as f32 - on.width() as f32 / 2.0) * grain
-                + width / 2.0,
+                + view.left
+                + view.width / 2.0,
             (event.client_y() as f32 - on.y() as f32 - on.height() as f32 / 2.0) * grain
-                + height / 2.0,
+                + view.top
+                + view.height / 2.0,
         ];
         grain.is_finite().then_some((at, grain))
     };
@@ -131,28 +183,37 @@ pub fn Board(
         }
         let parts = parts.get_untracked();
         let reach = REACH * grain;
-        let is_at_corner = |part: &&Part| {
+        let is_at_corner = |part: &&Part<I>| {
             let place = part.place;
             let corner = [place.left + place.width, place.top + place.height];
-            untrack(|| is_chosen(part.id))
+            let at = place::upright(&place, at);
+            !part.is_held
+                && untrack(|| is_chosen(part.id))
                 && (0..2).all(|side| (corner[side] - at[side]).abs() < reach)
         };
         let corner = parts.iter().find(is_at_corner).map(|part| part.id);
         let places: Vec<_> = parts.iter().map(|part| (part.id, part.place)).collect();
         let chosen = places.iter().find(|(id, _)| untrack(|| is_chosen(*id)));
-        let hit = change::hit(&places, chosen.map(|(id, _)| *id), at, reach);
+        let hit = place::hit(&places, chosen.map(|(id, _)| *id), at, reach);
         let Some(id) = corner.or(hit) else {
-            edit.chosen.set(None);
+            choose(None);
             return;
         };
-        edit.chosen.set(Some(id));
+        choose(Some(id));
         let was = parts.iter().find(|part| part.id == id);
-        drag.set_value(was.map(|part| Drag {
-            id,
-            from: at,
-            was: part.place,
-            is_corner: corner.is_some(),
-            is_moving: false,
+        drag.set_value(was.map(|part| {
+            Drag {
+                id,
+                from: at,
+                was: part.place,
+                is_corner: corner.is_some(),
+                // The chosen one goes with the mouse also from under a smaller one, which only a press takes.
+                press: corner
+                    .or(place::hit(&places, None, at, reach))
+                    .unwrap_or(id),
+                is_held: part.is_held,
+                is_moving: false,
+            }
         }));
         if let Some(board) = board.get_untracked() {
             // Without it a mouse that leaves the picture would leave the panel behind.
@@ -165,34 +226,37 @@ pub fn Board(
         };
         let by = [0, 1].map(|side| at[side] - now.from[side]);
         let is_far = by.iter().any(|by| by.abs() > PRESS * grain);
-        if !now.is_moving && !is_far {
+        if now.is_held || !now.is_moving && !is_far {
             return;
         }
         now.is_moving = true;
         drag.set_value(Some(now));
         let others: Vec<_> = parts.with_untracked(|parts| {
             let others = parts.iter().filter(|part| part.id != now.id);
-            others.map(|part| part.place).collect()
+            others.map(|part| part.place).chain(lines()).collect()
         });
         let how = if now.is_corner {
-            change::sized
+            place::sized
         } else {
-            change::moved
+            place::moved
         };
-        let to = how(now.was, by, &others, size.get_untracked(), HOLD * grain);
-        edit.touch(|stage| change::put(stage, now.id, to));
+        let to = how(now.was, by, &others, ground(), HOLD * grain);
+        let to = match now.is_corner && event.shift_key() {
+            true => place::in_shape(now.was, to),
+            false => to,
+        };
+        put(now.id, to);
     };
-    let up = move |_| {
-        let last = drag.try_update_value(Option::take).flatten();
-        if last.is_some_and(|last| last.is_moving) {
-            edit.end();
-        }
+    let up = move |_| match drag.try_update_value(Option::take).flatten() {
+        Some(last) if last.is_moving => end(),
+        Some(last) => choose(Some(last.press)),
+        None => {}
     };
-    let part = move |id: Id| {
+    let part = move |id: I| {
         let part = Memo::new(move |_| {
             parts.with(|parts| parts.iter().find(|part| part.id == id).cloned())
         });
-        let of = move |what: fn(&Part) -> String| {
+        let of = move |what: fn(&Part<I>) -> String| {
             move || part.with(|part| part.as_ref().map(what).unwrap_or_default())
         };
         let key = move |event: KeyboardEvent| {
@@ -206,16 +270,19 @@ pub fn Board(
                 _ => return,
             };
             event.prevent_default();
-            edit.chosen.set(Some(id));
-            if let Some(part) = part.get_untracked() {
-                let to = change::moved(part.place, by, &[], size.get_untracked(), 0.0);
-                edit.change(|stage| change::put(stage, id, to));
+            choose(Some(id));
+            let part = part.get_untracked().filter(|part| !part.is_held);
+            if let Some(part) = part.filter(|_| by != [0.0; 2]) {
+                put(id, place::moved(part.place, by, &[], ground(), 0.0));
+                end();
             }
         };
+        let is_spot = Memo::new(move |_| {
+            part.with(|part| part.as_ref().is_some_and(|part| part.colour.is_none()))
+        });
         let words = move || {
             // Spots lie over the panels and over each other: their names would cover everything.
-            let is_written = !matches!(id, Id::Spot(_)) || is_chosen(id);
-            let part = part.get().filter(|_| is_written)?;
+            let part = part.get().filter(|_| !is_spot.get() || is_chosen(id))?;
             let (large, turn) = letters(&part, size.get())?;
             let Place {
                 left,
@@ -232,7 +299,7 @@ pub fn Board(
             })
         };
         let corner = move || {
-            let place = part.get()?.place;
+            let place = part.get().filter(|part| !part.is_held)?.place;
             let (x, y) = (place.left + place.width, place.top + place.height);
             // A line of no length is as large as its ends, however large the picture is.
             is_chosen(id).then(|| view! { <path class="corner" d=format!("M{x} {y}h0.001") /> })
@@ -241,14 +308,26 @@ pub fn Board(
             let colour = part.with(|part| part.as_ref()?.colour);
             colour.map_or("none".into(), String::from)
         };
+        let lies = of(|part| {
+            let Place {
+                left,
+                top,
+                width,
+                height,
+                turn,
+            } = part.place;
+            let (x, y) = (left + width / 2.0, top + height / 2.0);
+            format!("rotate({turn} {x} {y})")
+        });
         view! {
             <g
                 class:chosen=move || is_chosen(id)
-                class:spot=matches!(id, Id::Spot(_))
+                class:spot=is_spot
                 tabindex="0"
                 role="button"
                 aria-label=of(|part| part.name.clone())
                 aria-pressed=move || is_chosen(id).to_string()
+                transform=lies
                 on:keydown=key
             >
                 <title>{of(|part| part.name.clone())}</title>
@@ -264,15 +343,49 @@ pub fn Board(
         ids.sort_by_key(|id| is_chosen(*id));
         ids
     });
+    let below = under.map(
+        |Under {
+             picture, panels, ..
+         }| {
+            let beside = move || {
+                let [width, height] = size.get();
+                let whole = Place::from([0.0, 0.0, width, height]);
+                let all = panels.get().into_iter().chain([whole]);
+                let all = all.map(|one| {
+                    let Place {
+                        left,
+                        top,
+                        width,
+                        height,
+                        ..
+                    } = one;
+                    format!("M{left} {top}h{width}v{height}h-{width}z")
+                });
+                all.collect::<String>()
+            };
+            view! {
+                <Show when=move || !picture.with(String::is_empty)>
+                    <image
+                        href=picture
+                        width=move || size.get()[0]
+                        height=move || size.get()[1]
+                        preserveAspectRatio="none"
+                    />
+                </Show>
+                <path class="beside" d=beside fill-rule="evenodd" />
+            }
+        },
+    );
     view! {
         <svg
             node_ref=board
             class="board"
+            class:over=under.is_some()
             role="group"
             aria-label=name
             viewBox=move || {
-                let [width, height] = size.get();
-                format!("0 0 {width} {height}")
+                let Place { left, top, width, height, .. } = view.get();
+                format!("{left} {top} {width} {height}")
             }
             on:pointerdown=down
             on:pointermove=go
@@ -280,6 +393,7 @@ pub fn Board(
             on:pointercancel=up
         >
             <rect class="ground" width=move || size.get()[0] height=move || size.get()[1] />
+            {below}
             <For each=move || ids.get() key=|id| *id children=part />
         </svg>
     }
@@ -289,14 +403,15 @@ pub fn Board(
 mod tests {
     use super::*;
 
-    fn part(name: &str, place: [f32; 4]) -> Part {
+    fn part(name: &str, place: [f32; 4]) -> Part<()> {
         Part {
-            id: Id::Panel(0),
+            id: (),
             name: name.into(),
             place: Place::from(place),
             turn: Turn::NONE,
             colour: None,
             shape: Vec::new(),
+            is_held: false,
         }
     }
 

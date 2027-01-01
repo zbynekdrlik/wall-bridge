@@ -1,0 +1,548 @@
+//! Scenes and styles of letters as somebody makes them: seen at once, and saved only when they say so.
+
+mod change;
+mod drawn;
+mod element;
+mod letters;
+
+use crate::board::{Board, Hands, Part, Under};
+use crate::edit::Edit;
+use crate::field::{Number, text};
+use crate::keys::{Keys, Wrong};
+use crate::{Card, Page, Scenes, named, still, words};
+pub use change::Making;
+use change::{Kind, bounds, seen};
+pub use drawn::Drawn;
+use drawn::Wanted;
+use element::OneElement;
+use leptos::prelude::*;
+use letters::Styles;
+use wall_api::{Command, Draft, Named, State};
+use wall_core::{Element, Layout, Place, Scene, Source, Turn, in_order};
+use wstack_look::page::Careful;
+
+/// When more than the stage is looked at, there is so much of it around everything.
+const AROUND: f32 = 0.04;
+
+/// The scene that is made, and what is needed for it.
+#[derive(Clone, Copy)]
+pub struct Here {
+    pub page: Page,
+    pub edit: Edit<Making>,
+    /// The one that somebody chose, or else the first.
+    pub scene: Memo<Option<String>>,
+    pub stage: Memo<Layout>,
+}
+
+impl Here {
+    fn new() -> Here {
+        let page = expect_context::<Page>();
+        let edit = page.making;
+        let scene = Memo::new(move |_| {
+            let keys = edit.with(Making::keys);
+            let chosen = page.chosen.get().filter(|key| keys.contains(key));
+            chosen.or_else(|| keys.into_iter().next())
+        });
+        let stage = page.of(|state| Some(state.stage.clone()));
+        Here {
+            page,
+            edit,
+            scene,
+            stage: Memo::new(move |_| stage.get().unwrap_or_default()),
+        }
+    }
+
+    /// Something of the scene.
+    fn of<V>(self, what: impl Fn(&Scene) -> V + Send + Sync + 'static) -> Memo<V>
+    where
+        V: Default + PartialEq + Send + Sync + 'static,
+    {
+        Memo::new(move |_| {
+            self.scene.with(|key| {
+                let of = |now: &Making| Some(what(now.scene(key.as_deref()?)?));
+                self.edit.with(of).unwrap_or_default()
+            })
+        })
+    }
+
+    /// Does something with the scene, which is one step.
+    fn change<V>(self, how: impl FnOnce(&mut Making, &str) -> V) -> Option<V> {
+        let key = self.scene.try_get_untracked().flatten()?;
+        let mut done = None;
+        self.edit.change(|now| done = Some(how(now, &key)));
+        done
+    }
+
+    fn change_scene(self, how: impl FnOnce(&mut Scene)) {
+        self.change(|now, key| now.show.scenes.get_mut(key).map(how));
+    }
+
+    /// Another scene, with nothing of it chosen.
+    fn take(self, key: String) {
+        self.page.chosen.set(Some(key));
+        self.edit.chosen.set(None);
+    }
+
+    /// Something of what the server has.
+    fn told<V>(self, what: impl FnOnce(&State) -> V) -> Option<V> {
+        let state = self.page.remote.state;
+        state.with_untracked(|state| state.as_deref().map(what))
+    }
+
+    /// A scene that is there no more may be on the wall still, or have left what was chosen for it.
+    fn is_taken(self, key: &str) -> bool {
+        let is_taken = self.told(|state| {
+            let mut days = state.days.0.values();
+            named(state, key).is_some()
+                || state.on.as_ref().is_some_and(|on| on.scene == key)
+                || days.any(|day| day.0.contains_key(key))
+        });
+        is_taken == Some(true)
+    }
+
+    /// The picture of it: with what is chosen for the day, and with something in the place of what other
+    /// programs give.
+    fn wanted(self) -> Memo<Option<Wanted>> {
+        let days = self.page.of(|state| Some(state.days.clone()));
+        let what = Memo::new(move |_| {
+            let (key, day) = (self.scene.get()?, self.page.day.get());
+            let chosen = self.edit.chosen.get();
+            days.with(|days| {
+                let days = days.as_ref()?;
+                self.edit.with(|now| {
+                    let scene = now.scene(&key)?;
+                    let scene = now.days(days).resolve(day, &key, scene);
+                    let chosen = chosen.and_then(|at| Some(&*scene.elements.get(at)?.name));
+                    let draft = Draft {
+                        scene: scene.sample(chosen),
+                        look: now.show.look.clone(),
+                    };
+                    Some((key.clone(), draft))
+                })
+            })
+        });
+        let mark = self.page.of(move |state| {
+            let (_, draft) = what.get()?;
+            // What was chosen for a day is in it already.
+            let named = Named {
+                key: String::new(),
+                scene: draft.scene,
+            };
+            Some(words::mark(state, self.page.day.get(), &named))
+        });
+        Memo::new(move |_| {
+            let (scene, draft) = what.get()?;
+            let mark = mark.get()?;
+            Some(Wanted { scene, draft, mark })
+        })
+    }
+}
+
+/// What an element is, in a word.
+fn kind(source: &Source) -> &'static str {
+    match source {
+        Source::File(_) => "film",
+        Source::FilmOf(_) => "ten istý film",
+        Source::Text(_) => "text",
+        Source::Colour(_) => "farba",
+        Source::Live(_) => "živý obraz",
+        Source::Words(_) => "živé slová",
+    }
+}
+
+#[component]
+pub fn Make() -> impl IntoView {
+    let here = Here::new();
+    provide_context(here);
+    let Here {
+        page, edit, scene, ..
+    } = here;
+    edit.chosen.set(None);
+    page.drawn.follow(here.wanted());
+    let press = move |key| here.take(key);
+    let is_current = move |key: &str| scene.with(|now| now.as_deref() == Some(key));
+    let chosen = Memo::new(move |_| {
+        let (scene, at) = (scene.get()?, edit.chosen.get()?);
+        let is_there = edit.with(|now| now.element(&scene, at).is_some());
+        is_there.then_some((scene, at))
+    });
+    let add = move |_| {
+        let mut key = String::new();
+        edit.change(|now| key = now.add_scene(|key| here.is_taken(key)));
+        here.take(key);
+    };
+    view! {
+        <div class="top">
+            <Top />
+            <Picture />
+        </div>
+        <Wrong edit />
+        <Scenes cards=cards(here) press is_current />
+        <div class="keys new">
+            <button type="button" class="ws-button" on:click=add>"+ Nová scéna"</button>
+        </div>
+        <crate::Troubles />
+        <div class="parts">
+            <Elements />
+            {move || chosen.get().map(|(scene, at)| view! { <OneElement scene at /> })}
+            <OneScene />
+            <Styles />
+            <crate::bring::NewFilm />
+        </div>
+    }
+}
+
+/// All scenes as they are here. One that is not saved has the last picture that was drawn of it.
+fn cards(here: Here) -> Memo<Vec<Card>> {
+    let Here { page, edit, .. } = here;
+    let card = move |state: &State, now: &Making, key: &str, scene: &Scene| {
+        let saved = named(state, key);
+        let is_same = saved.is_some_and(|saved| {
+            let styles = scene.elements.iter().filter_map(|one| one.style.as_ref());
+            let of = |style| now.show.look.styles.get(style) == state.look.styles.get(style);
+            saved.scene == *scene && { styles }.all(of)
+        });
+        let still = || saved.map(|saved| still(page, state, saved));
+        let address = match is_same {
+            true => still(),
+            false => page.drawn.address(key).or_else(still),
+        };
+        let is_on = state.on.as_ref().is_some_and(|on| on.scene == key);
+        let (beside, warns) = match saved {
+            None => ("nová", true),
+            Some(_) if !is_same => ("neuložená", true),
+            Some(_) if is_on => ("na stene", false),
+            Some(_) => ("", false),
+        };
+        Card {
+            key: key.into(),
+            name: scene.name.clone(),
+            address: address.unwrap_or_default(),
+            beside,
+            warns,
+        }
+    };
+    Memo::new(move |_| {
+        page.remote.state.with(|state| {
+            let Some(state) = state.as_deref() else {
+                return Vec::new();
+            };
+            edit.with(|now| {
+                let scenes = in_order(&now.show.scenes).into_iter();
+                let cards = scenes.map(|(key, scene)| card(state, now, key, scene));
+                cards.collect()
+            })
+        })
+    })
+}
+
+/// What is done with all of it, and how it comes onto the wall.
+#[component]
+fn Top() -> impl IntoView {
+    let here = expect_context::<Here>();
+    let Here {
+        page, edit, scene, ..
+    } = here;
+    let name = here.of(|scene| scene.name.clone());
+    let is_ours = Memo::new(move |_| edit.is_ours());
+    let is_off = page.of(|state| Some(state.is_off));
+    let on = page.of(|state| state.on.clone());
+    // Whether the wall shows this scene, and whether it was changed since.
+    let on = Memo::new(move |_| {
+        let on = on
+            .get()
+            .filter(|on| scene.get().as_ref() == Some(&on.scene));
+        on.map(|on| on.is_behind)
+    });
+    let can_show = move || !is_ours.get() && is_off.get() == Some(false) && on.get() != Some(false);
+    let show = move |_| {
+        let Some(scene) = scene.get_untracked() else {
+            return;
+        };
+        page.remote.send(match on.get_untracked() {
+            Some(_) => Command::Again {},
+            None => Command::Start { scene, day: None },
+        });
+    };
+    let at_once = move |_| {
+        edit.at_once.update(|is| *is = !*is);
+        edit.save();
+    };
+    Effect::new(move || {
+        let is_at_once = edit.at_once.get();
+        match on.get() {
+            None if is_at_once => edit.at_once.set(false),
+            Some(true) if is_at_once => page.remote.send(Command::Again {}),
+            _ => {}
+        }
+    });
+    on_cleanup(move || edit.at_once.set(false));
+    view! {
+        <Keys edit name>
+            <button
+                type="button"
+                class="ws-button"
+                aria-pressed=move || edit.at_once.get().to_string()
+                disabled=move || on.get().is_none() || is_off.get() != Some(false)
+                on:click=at_once
+            >
+                "Meniť naživo"
+            </button>
+            <button type="button" class="ws-button" disabled=move || !can_show() on:click=show>
+                {move || if on.get().is_some() { "Ukázať zmeny na stene" } else { "Dať na stenu" }}
+            </button>
+        </Keys>
+        <Show when=move || edit.at_once.get()>
+            <p class="hint">"Táto scéna je na stene a každá zmena sa uloží a ukáže na nej hneď."</p>
+        </Show>
+    }
+}
+
+/// The scene with a box around each element.
+#[component]
+fn Picture() -> impl IntoView {
+    let here = expect_context::<Here>();
+    let Here {
+        page,
+        edit,
+        scene,
+        stage,
+    } = here;
+    let is_wide = RwSignal::new(false);
+    let size = Memo::new(move |_| stage.with(|stage| stage.size));
+    let elements = here.of(|scene| scene.elements.clone());
+    let parts = Memo::new(move |_| {
+        let (elements, stage) = (elements.read(), stage.read());
+        // Of two that are as large as each other the one in front is taken first.
+        let elements = elements.iter().enumerate().rev();
+        let parts = elements.filter_map(|(at, one)| {
+            Some(Part {
+                id: at,
+                name: one.name.clone(),
+                place: seen(one, &stage)?,
+                turn: Turn::NONE,
+                colour: None,
+                shape: Vec::new(),
+                is_held: one.place.is_none(),
+            })
+        });
+        parts.collect::<Vec<_>>()
+    });
+    let view = Signal::derive(move || {
+        let [width, height] = size.get();
+        let whole = Place::from([0.0, 0.0, width, height]);
+        if !is_wide.get() {
+            return whole;
+        }
+        let places = parts.with(|parts| parts.iter().map(|one| one.place).collect::<Vec<_>>());
+        let all = bounds(places.into_iter().chain([whole])).unwrap_or(whole);
+        let rim = all.width.max(all.height) * AROUND;
+        let sides = [
+            all.left - rim,
+            all.top - rim,
+            all.width + 2.0 * rim,
+            all.height + 2.0 * rim,
+        ];
+        Place::from(sides)
+    });
+    let under = Under {
+        picture: Signal::derive(move || {
+            let drawn = scene.get().and_then(|scene| page.drawn.address(&scene));
+            drawn.unwrap_or_default()
+        }),
+        panels: Signal::derive(move || {
+            stage.with(|stage| stage.panels.iter().map(|one| one.place).collect())
+        }),
+        view,
+    };
+    let hands = Hands {
+        is_chosen: move |at| edit.chosen.get() == Some(at),
+        choose: move |at| edit.chosen.set(at),
+        put: move |at, to| {
+            let Some(key) = scene.get_untracked() else {
+                return;
+            };
+            edit.touch(|now| {
+                if let Some(element) = now.element_mut(&key, at) {
+                    element.place = Some(to);
+                }
+            });
+        },
+        end: move || edit.end(),
+    };
+    view! {
+        <Board name="Scéna".to_owned() size parts hands under />
+        <p class="below">
+            <span>{move || format!("Náhľad s obsahom na deň: {}", words::day(page.day.get()))}</span>
+            <button
+                type="button"
+                class="ws-button ws-quiet"
+                aria-pressed=move || is_wide.get().to_string()
+                on:click=move |_| is_wide.update(|is| *is = !*is)
+            >
+                "Vidieť aj mimo steny"
+            </button>
+        </p>
+    }
+}
+
+/// Everything in the scene by its name, the front first.
+#[component]
+fn Elements() -> impl IntoView {
+    let here = expect_context::<Here>();
+    let edit = here.edit;
+    let rows = here.of(|scene| {
+        let rows = scene.elements.iter().enumerate().rev();
+        let rows =
+            rows.map(|(at, one): (usize, &Element)| (at, one.name.clone(), kind(&one.source)));
+        rows.collect::<Vec<_>>()
+    });
+    let row = move |(at, name, kind): (usize, String, &'static str)| {
+        view! {
+            <button
+                type="button"
+                class="ws-row"
+                aria-current=move || (edit.chosen.get() == Some(at)).to_string()
+                on:click=move |_| edit.chosen.set(Some(at))
+            >
+                <span>{name}</span>
+                <i>{kind}</i>
+            </button>
+        }
+    };
+    let add = move |words: &'static str, kind: Kind| {
+        let press = move |_| {
+            let Some(state) = here.told(State::clone) else {
+                return;
+            };
+            edit.chosen
+                .set(here.change(|now, key| now.add(key, kind, &state)));
+        };
+        view! { <button type="button" class="ws-button" on:click=press>{words}</button> }
+    };
+    let many = Memo::new(move |_| rows.with(Vec::len));
+    let go = move |is_up: bool| {
+        if let Some(at) = edit.chosen.get_untracked() {
+            edit.chosen
+                .set(here.change(|now, key| now.raise(key, at, is_up)));
+        }
+    };
+    let copy = move |_| {
+        if let Some(at) = edit.chosen.get_untracked() {
+            edit.chosen
+                .set(here.change(|now, key| now.copy(key, at)).flatten());
+        }
+    };
+    let remove = move |_| {
+        if let Some(at) = edit.chosen.get_untracked() {
+            here.change(|now, key| now.remove(key, at));
+            edit.chosen.set(None);
+        }
+    };
+    let is_none = move || edit.chosen.get().is_none();
+    let is_first = move || edit.chosen.get().is_none_or(|at| at + 1 >= many.get());
+    let is_last = move || edit.chosen.get().is_none_or(|at| at == 0);
+    view! {
+        <section class="part" aria-label="Prvky">
+            <h2>"Prvky "<small>"hore je to, čo je vpredu"</small></h2>
+            <div class="rows">{move || rows.get().into_iter().map(row).collect_view()}</div>
+            <Show when=move || many.get() == 0>
+                <p class="hint">"Scéna je prázdna, stena by bola čierna. Pridaj do nej film, text alebo farbu."</p>
+            </Show>
+            <div class="keys" role="group" aria-label="Vybraný prvok">
+                <button type="button" class="ws-button" disabled=is_first on:click=move |_| go(true)>
+                    "Dopredu"
+                </button>
+                <button type="button" class="ws-button" disabled=is_last on:click=move |_| go(false)>
+                    "Dozadu"
+                </button>
+                <button type="button" class="ws-button" disabled=is_none on:click=copy>"Kópia"</button>
+                <button type="button" class="ws-button" disabled=is_none on:click=remove>"Odstrániť"</button>
+            </div>
+            <h3>"Pridať"</h3>
+            <div class="keys" role="group" aria-label="Pridať">
+                {add("+ Film", Kind::Film)}
+                {add("+ Text", Kind::Text)}
+                {add("+ Farba", Kind::Colour)}
+                {add("+ Živý obraz", Kind::Live)}
+                {add("+ Živé slová", Kind::Words)}
+            </div>
+        </section>
+    }
+}
+
+#[component]
+fn OneScene() -> impl IntoView {
+    let here = expect_context::<Here>();
+    let name = here.of(|scene| scene.name.clone());
+    let fade = here.of(|scene| scene.fade);
+    let keys = Memo::new(move |_| here.edit.with(Making::keys));
+    let at = Memo::new(move |_| {
+        let scene = here.scene.get()?;
+        keys.with(|keys| keys.iter().position(|key| *key == scene))
+    });
+    let set_name = move |to: String| {
+        if !to.is_empty() {
+            here.change_scene(|scene| scene.name = to);
+        }
+    };
+    let copy = move |_| {
+        let (day, days) = (
+            here.page.day.get_untracked(),
+            here.told(|state| state.days.clone()),
+        );
+        let days = days.unwrap_or_default();
+        let new = here.change(|now, key| {
+            // It is what people see, and nobody has chosen anything for the new one.
+            let days = now.days(&days);
+            let usual = |scene: &Scene| days.usual(day, key, scene);
+            now.copy_scene(key, usual, |key| here.is_taken(key))
+        });
+        new.flatten().into_iter().for_each(|key| here.take(key));
+    };
+    let remove = move || {
+        here.change(|now, key| now.remove_scene(key));
+        here.edit.chosen.set(None);
+    };
+    let is_last = move || at.get().is_none_or(|at| at + 1 == keys.with(Vec::len));
+    view! {
+        <Show when=move || at.get().is_some()>
+            <section class="part" aria-label="Scéna">
+                <h2>"Scéna"</h2>
+                <label class="ws-named">
+                    <span>"Meno scény"</span>
+                    {text(name, set_name)}
+                </label>
+                <div class="numbers">
+                    <Number
+                        name="Prechod (sekundy)"
+                        value=fade
+                        set=move |to| here.change_scene(|scene| scene.fade = to)
+                    />
+                </div>
+                <div class="keys" role="group" aria-label="Poradie">
+                    <button
+                        type="button"
+                        class="ws-button"
+                        disabled=move || at.get() == Some(0)
+                        on:click=move |_| { here.change(|now, key| now.go(key, false)); }
+                    >
+                        "Skôr"
+                    </button>
+                    <button
+                        type="button"
+                        class="ws-button"
+                        disabled=is_last
+                        on:click=move |_| { here.change(|now, key| now.go(key, true)); }
+                    >
+                        "Neskôr"
+                    </button>
+                </div>
+                <div class="ws-foot">
+                    <Careful label="Odstrániť scénu" sure="Naozaj odstrániť" press=remove />
+                    <button type="button" class="ws-button" on:click=copy>"Kópia scény"</button>
+                </div>
+            </section>
+        </Show>
+    }
+}

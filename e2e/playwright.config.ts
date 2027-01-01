@@ -8,6 +8,11 @@ export default defineConfig({
   timeout: 60_000,
   // They share one wall.
   workers: 1,
+  // And one of the first tests needs one that was never used.
+  projects: [
+    { name: "wall", testMatch: "wall.spec.ts" },
+    { name: "scenes", testMatch: "scenes.spec.ts" },
+  ],
   use: { baseURL: `http://127.0.0.1:${port}`, timezoneId: "Europe/Bratislava" },
   webServer: {
     command: `../target/debug/examples/wall_fixture ${port}`,

@@ -1,9 +1,9 @@
 //! What is prepared for a day: films, texts, and the look of all scenes.
 
 use crate::draft::{self, Place, Spot};
-use crate::field::TextField;
+use crate::field::{Select, TextField};
 use crate::words::{self, Content};
-use crate::{Page, Picture, Scenes, named, still};
+use crate::{Page, Picture, Scenes, cards, named};
 use leptos::prelude::*;
 use wall_core::{Colour, Element, Source, Style};
 use wstack_look::page::Stepper;
@@ -34,9 +34,19 @@ pub fn Prepare() -> impl IntoView {
             page.day.set(day);
         }
     };
+    let cards = cards(page, move |state, named| {
+        let content = Content::of(state, page.day.get(), named);
+        let warns = matches!(content, Content::Old | Content::Never | Content::Gone);
+        (content.words(), warns)
+    });
+    let address = Memo::new(move |_| {
+        let current = current.get()?;
+        cards.with(|cards| Some(cards.iter().find(|one| one.key == current)?.address.clone()))
+    });
     let top = move || {
-        let address = current.get().map(|key| still(page, key));
-        address.map(|address| view! { <Picture name="Náhľad steny".to_owned() address /> })
+        let address = Signal::derive(move || address.get().unwrap_or_default());
+        let has_some = current.with(Option::is_some);
+        has_some.then(|| view! { <Picture name="Náhľad steny".to_owned() address /> })
     };
     let press = move |key| page.chosen.set(Some(key));
     let is_current = move |key: &str| current.with(|now| now.as_deref() == Some(key));
@@ -58,14 +68,7 @@ pub fn Prepare() -> impl IntoView {
             </p>
             {top}
         </div>
-        <Scenes
-            press
-            is_current
-            beside=move |state, named| {
-                let content = Content::of(state, page.day.get(), named);
-                (content.words(), matches!(content, Content::Old | Content::Never | Content::Gone))
-            }
-        />
+        <Scenes cards press is_current />
         <crate::Troubles />
         <div class="parts">
             {move || current.get().map(|scene| view! { <Parts scene /> })}
@@ -142,27 +145,43 @@ fn Parts(scene: String) -> impl IntoView {
 
 #[component]
 fn Films(spot: Spot, usual: String) -> impl IntoView {
-    let page = expect_context::<Page>();
-    let chosen = page.choices.shown(spot.clone());
     let name = spot.element.clone();
+    view! {
+        <section class="part" aria-label=name.clone()>
+            <h2>{name.clone()}</h2>
+            <FilmFor spot usual />
+        </section>
+    }
+}
+
+/// The film of an element for a day. `usual` is what the scene has when nothing was ever chosen.
+#[component]
+pub fn FilmFor(spot: Spot, usual: String) -> impl IntoView {
+    let choices = expect_context::<Page>().choices;
+    let chosen = choices.shown(spot.clone());
     let spot = StoredValue::new(spot);
+    let now = Signal::derive(move || chosen.get().unwrap_or_else(|| usual.clone()));
+    view! { <AllFilms now set=move |file| choices.set(spot.get_value(), file) /> }
+}
+
+/// Every film and photo that is there, to choose one.
+#[component]
+pub fn AllFilms(
+    now: Signal<String>,
+    set: impl Fn(String) + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let page = expect_context::<Page>();
     let media = page.of(|state| Some(state.media.clone()));
     let wall = page.of(|state| Some(words::wall(state)));
-    let usual = StoredValue::new(usual);
-    let is_it = move |file: &str| match chosen.get() {
-        Some(chosen) => chosen == file,
-        None => usual.with_value(|usual| usual == file),
-    };
     let film = move |file: String| {
         let of = StoredValue::new(file.clone());
-        let press = move |_| page.choices.set(spot.get_value(), of.get_value());
         let name = String::from(js_sys::encode_uri_component(&file));
         let address = move || format!("/api/v1/media/{name}?v={}", wall.get().unwrap_or_default());
         view! {
             <button
                 type="button"
-                aria-pressed=move || of.with_value(|file| is_it(file)).to_string()
-                on:click=press
+                aria-pressed=move || of.with_value(|file| now.with(|now| now == file)).to_string()
+                on:click=move |_| set(of.get_value())
             >
                 <span class="wall"><img src=address alt="" loading="lazy" /></span>
                 {words::title(&file).to_owned()}
@@ -170,13 +189,20 @@ fn Films(spot: Spot, usual: String) -> impl IntoView {
         }
     };
     view! {
-        <section class="part" aria-label=name.clone()>
-            <h2>{name.clone()}</h2>
-            <div class="films">
-                <For each=move || media.get().unwrap_or_default() key=String::clone children=film />
-            </div>
-        </section>
+        <div class="films">
+            <For each=move || media.get().unwrap_or_default() key=String::clone children=film />
+        </div>
     }
+}
+
+/// The files of letters, each with what people read.
+pub fn fonts(page: Page) -> Signal<Vec<(String, String)>> {
+    let fonts = page.of(|state| {
+        let fonts = state.fonts.iter();
+        let fonts = fonts.map(|file| (file.clone(), words::title(file).to_owned()));
+        Some(fonts.collect::<Vec<_>>())
+    });
+    Signal::derive(move || fonts.get().unwrap_or_default())
 }
 
 /// The styles of letters, which all scenes share.
@@ -209,21 +235,7 @@ fn Letters(name: String) -> impl IntoView {
     };
     let size = Signal::derive(move || style.get().map_or(10.0, |style| f64::from(style.size)));
     let colour = move || style.get().map(|style| String::from(style.colour));
-    let font = move || style.get().map(|style| style.font).unwrap_or_default();
-    let fonts = page.of(|state| Some(state.fonts.clone()));
-    let choices = move || {
-        let mut fonts = fonts.get().unwrap_or_default();
-        // One that is missing is chosen all the same.
-        if !fonts.contains(&font()) {
-            fonts.push(font());
-        }
-        let choice = move |file: String| {
-            let title = words::title(&file).to_owned();
-            let is_it = file == font();
-            view! { <option value=file selected=is_it>{title}</option> }
-        };
-        fonts.into_iter().map(choice).collect_view()
-    };
+    let font = Signal::derive(move || style.get().map(|style| style.font).unwrap_or_default());
     view! {
         <div class="style" role="group" aria-label=name.clone()>
             <b>{name.clone()}</b>
@@ -246,18 +258,12 @@ fn Letters(name: String) -> impl IntoView {
                     }
                 }
             />
-            <div class="ws-select">
-                <select
-                    class="ws-field"
-                    aria-label="Písmo"
-                    on:change=move |event| {
-                        let font = event_target_value(&event);
-                        change(&|style| style.font.clone_from(&font));
-                    }
-                >
-                    {choices}
-                </select>
-            </div>
+            <Select
+                name="Písmo"
+                all=fonts(page)
+                value=font
+                set=move |font| change(&|style| style.font.clone_from(&font))
+            />
         </div>
     }
 }

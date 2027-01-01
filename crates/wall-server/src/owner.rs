@@ -301,6 +301,7 @@ impl Owner {
         self.state.look = book.look.clone();
         self.state.media.clone_from(&book.media);
         self.state.fonts.clone_from(&book.fonts);
+        self.state.pictures = book.sources.pictures.keys().cloned().collect();
         let arriving = self.films.borrow_and_update();
         self.state.arriving = arriving.iter().map(|one| one.told.clone()).collect();
         drop(arriving);

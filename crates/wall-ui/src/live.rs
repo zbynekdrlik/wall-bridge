@@ -1,6 +1,6 @@
 //! What is on the wall, and the scenes that can be started.
 
-use crate::{Page, Scenes, Troubles, named, today, words};
+use crate::{Page, Scenes, Troubles, cards, named, today, words};
 use leptos::prelude::*;
 use std::time::Duration;
 use wall_api::Command;
@@ -32,6 +32,16 @@ pub fn Live() -> impl IntoView {
     let output = page.of(|state| Some(state.output));
     let output = move || output.get().unwrap_or_default();
     let press = move |scene| page.remote.send(Command::Start { scene, day: None });
+    let cards = cards(page, |state, named| {
+        let is_coming = state.coming.as_ref() == Some(&named.key);
+        let is_on = state.on.as_ref().is_some_and(|on| on.scene == named.key);
+        let words = match (is_coming, is_on) {
+            (true, _) => "prichádza",
+            (_, true) => "na stene",
+            _ => "",
+        };
+        (words, false)
+    });
     let is_on = move |key: &str| on.with(|on| on.as_ref().is_some_and(|on| on.scene == key));
     view! {
         <div class="top">
@@ -57,15 +67,7 @@ pub fn Live() -> impl IntoView {
                 </button>
             </section>
         </Show>
-        <Scenes
-            press
-            is_current=is_on
-            beside=|state, named| {
-                let is_coming = state.coming.as_ref() == Some(&named.key);
-                let is_on = state.on.as_ref().is_some_and(|on| on.scene == named.key);
-                (if is_coming { "prichádza" } else if is_on { "na stene" } else { "" }, false)
-            }
-        />
+        <Scenes cards press is_current=is_on />
         <Troubles />
         <div class="parts">
             <section class="part" aria-label="Obraz">
