@@ -1,0 +1,104 @@
+<!doctype html>
+<!-- Mockup for #69 (wall-bridge in the place of Resolume's composition Bridge). Made-up data, nothing here talks to an engine.
+     The real page is Leptos (crates/wb-ui) with wstack-look; the colours below are its turquoise theme. -->
+<html lang="sk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wall-bridge – návrh náhrady Resolume Bridge</title><link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;--bg:#090913;--bar:#0f0f19;--panel:#14131f;--hi:#1e1e2b;--line:#24242f;--text:#efeff5;--soft:#b5b6c7;--muted:#8e8ea3;--accent:#4bcfc4;--on-accent:#001917;--chosen:#0c3634;--live:#e31d2d;--warn:#ddb049;--ok:#4cc38a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 Inter,system-ui,sans-serif}
+button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0;touch-action:manipulation}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:10px 18px;background:var(--bar);border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0}h1 small{font-weight:400;font-size:13px;color:var(--muted);margin-left:8px}
+.modes{display:flex;padding:3px;border-radius:12px;background:var(--hi);margin-left:auto}
+.modes button{height:38px;padding:0 16px;border-radius:9px;background:none;color:var(--muted);font-weight:600;font-size:14px}
+.modes [aria-pressed=true]{background:var(--bg);color:var(--text)}.modes .l::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--muted);margin-right:8px}.modes .l[aria-pressed=true]::before{background:var(--live)}
+main{max-width:1400px;margin:0 auto;padding:16px 18px 40px}
+.cap{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin:0 0 8px;font-size:14px;color:var(--soft)}.cap b{font-size:18px;color:var(--text)}
+.badge{font-size:13px;font-weight:600;padding:2px 9px;border-radius:9px;background:var(--hi);color:var(--soft)}.badge.live{background:var(--live);color:#fff}
+.wall{position:relative;container-type:inline-size;width:100%;aspect-ratio:2580/360;background:#000;overflow:hidden;border-radius:6px}
+.wall::after{content:"";position:absolute;inset:0;z-index:9;pointer-events:none;background:linear-gradient(90deg,transparent calc(33.333% - 1.5px),#090913 0 calc(33.333% + 1.5px),transparent 0 calc(66.666% - 1.5px),#090913 0 calc(66.666% + 1.5px),transparent 0)}
+.lay{position:absolute;inset:0;transition:opacity var(--t,1.2s)}.film{background-size:220% 220%;animation:drift 18s ease-in-out infinite alternate}
+@keyframes drift{to{background-position:100% 100%}}
+@media(prefers-reduced-motion:reduce){.film{animation:none}}
+.el{position:absolute;transition:opacity .6s;white-space:pre-line}.el.mid{text-align:center}
+.u{font-size:1cqw}
+.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin:18px 0}
+.sc{display:block;text-align:left;padding:8px;border-radius:12px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);min-width:0}
+.sc:hover{background:var(--hi)}.sc[aria-current=true]{background:var(--chosen);box-shadow:inset 0 0 0 1px var(--accent)}.sc.on{box-shadow:inset 0 0 0 2px var(--live)}
+.sc .wall{border-radius:5px;pointer-events:none}.sc .film{animation:none}.sc .wall::after{background:linear-gradient(90deg,transparent calc(33.333% - .5px),#090913 0 calc(33.333% + .5px),transparent 0 calc(66.666% - .5px),#090913 0 calc(66.666% + .5px),transparent 0)}
+.sc span{display:flex;gap:8px;justify-content:space-between;align-items:baseline;margin-top:7px;font-weight:600;font-size:14px}.sc i{font-style:normal;font-weight:400;font-size:13px;color:var(--muted)}.sc i.old{color:var(--warn)}
+.edit{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.panel{background:var(--panel);border-radius:12px;padding:14px 16px;box-shadow:inset 0 0 0 1px var(--line);min-width:0}
+h2{font-size:16px;margin:0 0 10px}h2 small{font-weight:400;color:var(--muted);font-size:13px;margin-left:6px}
+.films{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.films button{padding:0;background:none;text-align:left;font-size:13px;color:var(--soft);min-width:0}
+.films div{aspect-ratio:16/7;border-radius:8px;margin-bottom:4px;background-size:180% 180%}.films [aria-pressed=true]{color:var(--text)}.films [aria-pressed=true] div{outline:2px solid var(--accent);outline-offset:2px}
+label{display:block;font-size:13px;color:var(--muted);margin-bottom:10px}label input,label textarea{display:block;width:100%;margin-top:5px;padding:9px 12px;border:0;border-radius:9px;background:var(--hi);color:var(--text);font-size:16px}textarea{min-height:92px;resize:vertical}
+.btn{height:40px;padding:0 15px;border-radius:9px;background:var(--hi);color:var(--soft);font-weight:600;font-size:14px}.btn.main{background:var(--accent);color:var(--on-accent)}.btn[aria-pressed=true]{background:var(--chosen);color:#85d5cd}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.hint{color:var(--muted);font-size:14px;margin:0 0 10px}.src{display:grid;gap:6px;font-size:14px;color:var(--soft)}.src div{display:flex;gap:9px;align-items:center}.src u{text-decoration:none;color:var(--muted);margin-left:auto;text-align:right}.dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--ok)}
+[hidden]{display:none!important}
+@media(max-width:700px){main{padding:12px 10px 40px}header{padding:10px}.modes{margin:0;width:100%}.modes button{flex:1}.stick{position:sticky;top:0;z-index:20;background:var(--bg);padding:8px 0}.list{grid-template-columns:1fr 1fr}}
+</style></head><body>
+<header><h1>wall-bridge<small>návrh v1, vymyslené dáta</small></h1>
+<div class="modes" role="group" aria-label="Režim"><button id="mp" aria-pressed="true">Príprava</button><button id="ml" class="l" aria-pressed="false">Naživo</button></div></header>
+<main>
+<div class="stick"><p class="cap"><b id="name"></b><span class="badge" id="what"></span><span id="note"></span></p><div class="wall" id="wall" aria-label="Náhľad steny"></div></div>
+<div class="list" id="list"></div>
+<div class="edit" id="edit">
+  <section class="panel"><h2>Film na pozadí</h2><div class="films" id="films"></div><div class="row" style="margin-top:12px"><button class="btn" id="add">Pridať film</button></div><p class="hint" id="addnote" style="margin:10px 0 0" hidden>Sem sa presunie video z počítača. wall-bridge si ho prerobí sám a ukáže ho v ponuke.</p></section>
+  <section class="panel" id="texts"></section>
+  <section class="panel"><h2>Vzhľad <small>platí naraz pre všetky scény</small></h2><div class="row" id="looks"></div><p class="hint" style="margin:12px 0 0">Písmo, farby a tiene sa menia na jednom mieste, nie v každej scéne zvlášť.</p></section>
+</div>
+<div class="edit" id="livebox" hidden>
+  <section class="panel"><h2>Čo posiela Presenter</h2><p class="hint">V skutočnosti príde samo. Tu si to vyskúšaš.</p><div class="row"><button class="btn" id="verse" aria-pressed="false">Verš</button><button class="btn" id="sub" aria-pressed="false">Titulky piesne</button></div></section>
+  <section class="panel"><h2>Odkiaľ je obraz</h2><div class="src"><div><span class="dot"></span>SongPlayer<u>klip, názov, titulky</u></div><div><span class="dot"></span>wall-songs<u>piesne kapely</u></div><div><span class="dot"></span>Presenter<u>verše, odpočet</u></div><div><span class="dot"></span>Stream Deck<u>spúšťa scény</u></div><div><span class="dot"></span>stena (cam3)<u>60 obrazov za sekundu</u></div></div></section>
+</div>
+</main>
+<script>
+const F={zlte:["Teplé svetlo","radial-gradient(circle at 20% 30%,#ffd27a,transparent 45%),radial-gradient(circle at 80% 70%,#c2571a,transparent 50%),linear-gradient(120deg,#5b2407,#a8501a)"],
+modre:["Modrá hmla","radial-gradient(circle at 25% 65%,#3f8cff,transparent 50%),radial-gradient(circle at 75% 25%,#6ce0ff,transparent 40%),linear-gradient(120deg,#071a45,#0d3a7a)"],
+zelene:["Listy","radial-gradient(circle at 30% 20%,#9fe08a,transparent 40%),radial-gradient(circle at 70% 80%,#2f7d4a,transparent 55%),linear-gradient(120deg,#0b2b1b,#1c5b38)"],
+fial:["Fialový prach","radial-gradient(circle at 15% 70%,#c77dff,transparent 42%),radial-gradient(circle at 85% 30%,#ff7ab8,transparent 40%),linear-gradient(120deg,#22083f,#4a1566)"],
+siva:["Textúra papier","radial-gradient(circle at 40% 30%,#e9dfcf,transparent 55%),radial-gradient(circle at 80% 80%,#a89478,transparent 50%),linear-gradient(120deg,#6d5f4c,#9b8a71)"],
+klip:["Klip zo SongPlayera","radial-gradient(circle at 50% 40%,#ff9d5c,transparent 35%),radial-gradient(circle at 20% 80%,#274b9f,transparent 50%),linear-gradient(120deg,#0a0d20,#2a1738)"],
+song:["Pozadie z wall-songs","radial-gradient(circle at 40% 60%,#1c8f86,transparent 50%),radial-gradient(circle at 10% 10%,#1f5cff,transparent 50%),linear-gradient(120deg,#07112e,#0b3b3a)"]};
+const L={Čisté:{h:"Inter,system-ui,sans-serif",w:800,c:"#fff",s:"0 .05em .35em #000a"},Slávnostné:{h:"Georgia,'Times New Roman',serif",w:600,c:"#fff3d6",s:"0 .04em .25em #000c"},Výrazné:{h:"Impact,'Arial Narrow',sans-serif",w:400,c:"#fff",s:"0 .08em 0 #0009"}};
+let look="Čisté";
+const logo={k:"logo",x:87.5,y:22,w:11,t:"NEW\nLEVEL",s:2.1};
+const S=[
+["5min","5 min",{film:"klip",lock:1,el:[logo,{k:"timer",x:1.5,y:58,w:20,t:"04:37",s:4}]}],
+["1min","1 min",{film:"klip",lock:1,el:[{k:"timer",x:33.4,y:20,w:33.3,t:"00:52",s:8,mid:1}]}],
+["uvit","Uvítanie",{film:"zlte",edit:["Nadpis"],el:[{k:"t0",x:2,y:10,w:31,t:"VITAJTE\nV CIRKVI",s:4.8},logo]}],
+["chvaly","Chvály",{film:"song",lock:1,el:[{k:"song",x:33.6,y:12,w:32.8,t:"VEĽKÁ JE\nTVOJA VERNOSŤ",s:3.9,mid:1}]}],
+["modl","Modlitba",{film:"modre",edit:["Text"],old:1,el:[{k:"t0",x:5,y:20,w:90,t:"Volaj ku mne\na odpoviem ti.\nJeremiáš 33:3",s:2.9,mid:1}]}],
+["ozn","Oznamy",{film:"siva",edit:["Oznamy"],el:[{k:"h",x:2,y:10,w:31,t:"OZNAMY",s:4.2},{k:"t0",x:35,y:12,w:63,t:"Streda 18:00 modlitby\nPiatok 19:00 mládež\nNedeľa 10:00 bohoslužba",s:2.35}]}],
+["zbierka","Zbierka",{film:"fial",edit:["Verš k zbierke"],el:[{k:"t0",x:4,y:22,w:92,t:"Radostného darcu\nmiluje Boh.\n2. Korinťanom 9:7",s:2.9,mid:1}]}],
+["kosik","Košík",{film:"fial",el:[{k:"h",x:34,y:36,w:32,t:"[ číslo účtu a QR kód ]",s:2.3,mid:1},logo]}],
+["kazen","Kázeň",{film:"modre",edit:["Názov kázne","Kto káže"],el:[{k:"t0",x:2,y:8,w:31,t:"POMAZANIE,\nKTORÉ SME\nDOSTALI",s:3.3,way:1},{k:"t1",x:35.5,y:68,w:30,t:"Kazateľ, nedeľa 10:00",s:1.7,way:1,thin:1},logo]}],
+["sved","Svedectvo",{film:"klip",lock:1,el:[]}],
+["slow","Yt Slow",{film:"klip",lock:1,el:[{k:"h",x:2,y:10,w:31,t:"GOD\nBLESS YOU",s:4.6},logo]}],
+["blank","Čierna",{film:null,lock:1,el:[]}]];
+let sel=2,live=3,mode="p",verse=false,sub=false;
+const $=i=>document.getElementById(i),pic=(sc,big)=>{const l=document.createElement("div"),st=L[look];l.className="lay";
+ if(sc.film){const f=document.createElement("div");f.className="lay film";f.style.backgroundImage=F[sc.film][1];l.append(f)}
+ const add=e=>{const d=document.createElement("div");d.className="el"+(e.mid?" mid":"");d.style.cssText=`left:${e.x}%;top:${e.y}%;width:${e.w}%;font:${e.thin?400:st.w} ${e.s}cqw/1.18 ${st.h};color:${st.c};text-shadow:${st.s}`;d.textContent=e.t;if(e.way&&big&&verse&&mode=="l")d.style.opacity=0;l.append(d)};
+ sc.el.forEach(add);
+ if(big&&mode=="l"){if(verse){add({x:34,y:8,w:32,t:"Hospodin je môj pastier,\nnič mi nebude chýbať.",s:2.5,mid:1});add({x:34,y:62,w:32,t:"Žalm 23:1 (SEB)",s:1.8,mid:1})}if(sub)add({x:34,y:72,w:32,t:"Večné sú tvoje pravdy",s:2.3,mid:1})}
+ return l};
+function wall(fade){const sc=S[mode=="l"?live:sel][2],w=$("wall"),n=pic(sc,true);if(fade&&w.lastChild){n.style.opacity=0;w.append(n);n.offsetWidth;n.style.opacity=1;setTimeout(()=>{while(w.childNodes.length>1)w.firstChild.remove()},1300)}else w.replaceChildren(n)}
+function draw(fade){const i=mode=="l"?live:sel,[,name,sc]=S[i];$("name").textContent=name;
+ $("what").textContent=mode=="l"?"Na stene":"Náhľad, stena sa nemení";$("what").className="badge"+(mode=="l"?" live":"");
+ $("note").textContent=mode=="l"?"Scénu spustíš tu alebo na Stream Decku.":sc.lock?"Táto scéna sa nepripravuje, obsah do nej príde sám.":"Zmeny sa na stenu dostanú až so scénou.";
+ wall(fade);
+ $("list").replaceChildren(...S.map(([,n,s],j)=>{const b=document.createElement("button");b.className="sc"+(j==live&&mode=="l"?" on":"");b.setAttribute("aria-current",j==i);const w=document.createElement("div");w.className="wall";w.append(pic(s));const t=document.createElement("span");t.append(n);const c=document.createElement("i");if(j==live&&mode=="l")c.textContent="na stene";else if(s.old){c.textContent="z minula";c.className="old"}else c.textContent=s.lock?"bez prípravy":"hotová";t.append(c);b.append(w,t);b.onclick=()=>{if(mode=="l")live=j;else sel=j;draw(true)};return b}));
+ $("edit").hidden=mode=="l";$("livebox").hidden=mode=="p";
+ if(mode=="p"){$("films").replaceChildren(...Object.entries(F).filter(([k])=>!["klip","song"].includes(k)).map(([k,[n,g]])=>{const b=document.createElement("button"),d=document.createElement("div");d.style.backgroundImage=g;b.append(d,n);b.disabled=!!sc.lock;b.style.opacity=sc.lock?.4:1;b.setAttribute("aria-pressed",sc.film==k);b.onclick=()=>{sc.film=k;sc.old=0;draw()};return b}));
+  const p=$("texts"),h=document.createElement("h2");h.textContent="Texty v scéne "+name;const ch=[h];
+  if(sc.edit)sc.edit.forEach((n,k)=>{const e=sc.el.find(e=>e.k=="t"+k),l=document.createElement("label"),f=document.createElement(e.t.includes("\n")?"textarea":"input");l.textContent=n;f.value=e.t;f.oninput=()=>{e.t=f.value;sc.old=0;wall()};f.onchange=()=>draw();l.append(f);ch.push(l)});
+  else{const x=document.createElement("p");x.className="hint";x.textContent=sc.lock?"Texty do tejto scény posiela Presenter, SongPlayer alebo wall-songs.":"Táto scéna má stály obsah.";ch.push(x)}
+  p.replaceChildren(...ch);
+  $("looks").replaceChildren(...Object.keys(L).map(n=>{const b=document.createElement("button");b.className="btn";b.textContent=n;b.setAttribute("aria-pressed",n==look);b.onclick=()=>{look=n;draw()};return b}))}
+ $("mp").setAttribute("aria-pressed",mode=="p");$("ml").setAttribute("aria-pressed",mode=="l");$("verse").setAttribute("aria-pressed",verse);$("sub").setAttribute("aria-pressed",sub)}
+$("mp").onclick=()=>{mode="p";draw()};$("ml").onclick=()=>{mode="l";draw()};$("verse").onclick=()=>{verse=!verse;draw(true)};$("sub").onclick=()=>{sub=!sub;draw(true)};$("add").onclick=()=>{$("addnote").hidden=!$("addnote").hidden};
+draw();
+</script></body></html>
