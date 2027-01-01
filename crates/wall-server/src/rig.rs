@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use wall_api::State;
+use wstack_https::Https;
 
 /// For people: no picture goes out any more.
 const STOPPED: &str = "obraz sa zastavil";
@@ -25,6 +26,7 @@ pub struct Rig {
     silent: watch::Receiver<BTreeSet<Program>>,
     pub is_on: watch::Receiver<bool>,
     pulse: Pulse,
+    https: watch::Receiver<Option<Https>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -43,6 +45,9 @@ pub struct Status {
     /// The key of the scene on the wall.
     scene: Option<String>,
     output: wall_api::Output,
+    /// The wall does not depend on it, so it is no problem here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    https: Option<Https>,
 }
 
 /// From or to another program.
@@ -65,6 +70,7 @@ impl Rig {
         silent: watch::Receiver<BTreeSet<Program>>,
         is_on: watch::Receiver<bool>,
         pulse: Pulse,
+        https: watch::Receiver<Option<Https>>,
     ) -> Rig {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
@@ -77,6 +83,7 @@ impl Rig {
             silent,
             is_on,
             pulse,
+            https,
         }
     }
 
@@ -147,6 +154,7 @@ impl Rig {
             problems,
             scene: state.on.map(|on| on.scene),
             output: state.output,
+            https: self.https.borrow().clone(),
         }
     }
 }
@@ -166,7 +174,14 @@ mod tests {
     use std::time::Duration;
     use wall_api::{On, Output, Trouble};
 
-    fn rig() -> (Rig, watch::Sender<BTreeSet<Program>>, watch::Sender<bool>) {
+    type Https = watch::Sender<Option<super::Https>>;
+
+    fn rig() -> (
+        Rig,
+        watch::Sender<BTreeSet<Program>>,
+        watch::Sender<bool>,
+        Https,
+    ) {
         let config = Config {
             ndi: Some(Ndi {
                 name: "wall".into(),
@@ -183,14 +198,22 @@ mod tests {
         let silent = watch::Sender::new(BTreeSet::new());
         let programs = vec![(Program::Presenter, "ws://presenter.lan:81/live?x=1".into())];
         let is_on = watch::Sender::new(true);
-        let silences = silent.subscribe();
-        let rig = Rig::new(&config, programs, silences, is_on.subscribe(), Pulse::new());
-        (rig, silent, is_on)
+        let (silences, on) = (silent.subscribe(), is_on.subscribe());
+        let https = watch::Sender::new(None);
+        let rig = Rig::new(
+            &config,
+            programs,
+            silences,
+            on,
+            Pulse::new(),
+            https.subscribe(),
+        );
+        (rig, silent, is_on, https)
     }
 
     #[test]
     fn the_rig_is_told_how_the_wall_is() {
-        let (rig, silent, is_on) = rig();
+        let (rig, silent, is_on, https) = rig();
         let mut state = State {
             on: Some(On {
                 scene: "kazen".into(),
@@ -231,6 +254,20 @@ mod tests {
             "output": {"pictures": 600, "missed": 0, "p99Ms": 0.0, "memoryMb": 0},
         });
         assert_eq!(told(Some(&state)), wanted);
+
+        let name = "wall.example.org";
+        https.send_replace(Some(super::Https {
+            name: name.into(),
+            until: None,
+            error: Some("there is no token".into()),
+        }));
+        let now = told(Some(&state));
+        assert_eq!(now["https"]["name"], name);
+        assert_eq!(now["https"]["error"], "there is no token");
+        assert_eq!(
+            (&now["health"], &now["problems"]),
+            (&json!("ok"), &json!([]))
+        );
 
         silent.send_replace(BTreeSet::from([Program::Presenter]));
         state.troubles = vec![Trouble {

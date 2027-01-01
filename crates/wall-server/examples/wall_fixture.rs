@@ -21,6 +21,7 @@ async fn main() -> anyhow::Result<()> {
     fs::copy(fonts.join("Anton-Regular.ttf"), fonts.join("Druhe.ttf"))?;
     let settings = Settings {
         data: dir.path().into(),
+        secrets: dir.path().join("tls"),
         config: Config {
             ffmpeg: folder::ffmpeg(),
             ..Config::default()

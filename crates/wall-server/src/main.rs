@@ -13,13 +13,17 @@ use tracing_appender::rolling::{Builder, Rotation};
 use wall_core::Day;
 use wall_server::config::Config;
 use wall_server::{Settings, run};
+use wstack_https::{Store, Token};
 
 const USAGE: &str = "\
-wall-bridge --root FOLDER | --version
+wall-bridge --root FOLDER [--cloudflare-token] | --version
 
 Draws the scenes of the wall from FOLDER/wall and sends them over NDI, as FOLDER/config.toml says. Its
 log is in FOLDER/logs, its page and its API are at the port. Do not kill it: POST /api/v1/stop from the
-same computer ends it.";
+same computer ends it.
+
+With --cloudflare-token it keeps the token that comes over the standard input in FOLDER/tls and ends. With
+it the program gets the certificate for the public name in FOLDER/config.toml.";
 
 /// Days of the log that are kept.
 const LOGS: usize = 14;
@@ -31,6 +35,7 @@ const BROKEN: &str = "broken.log";
 enum Asked {
     Version,
     Run(PathBuf),
+    KeepToken(PathBuf),
 }
 
 fn read(given: impl IntoIterator<Item = String>) -> anyhow::Result<Asked> {
@@ -39,6 +44,7 @@ fn read(given: impl IntoIterator<Item = String>) -> anyhow::Result<Asked> {
     match given[..] {
         ["--version"] => Ok(Asked::Version),
         ["--root", root] => Ok(Asked::Run(root.into())),
+        ["--root", root, "--cloudflare-token"] => Ok(Asked::KeepToken(root.into())),
         [] => bail!("--root is missing"),
         _ => bail!("{} is not known", given.join(" ")),
     }
@@ -55,6 +61,15 @@ fn main() -> ExitCode {
         Ok(Asked::Version) => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
+        }
+        Ok(Asked::KeepToken(root)) => {
+            return match keep_token(&root) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(why) => {
+                    eprintln!("{why}");
+                    ExitCode::FAILURE
+                }
+            };
         }
         Err(why) => {
             eprintln!("{why:#}\n\n{USAGE}");
@@ -79,6 +94,19 @@ fn main() -> ExitCode {
     }
 }
 
+/// What only the user of the program can read.
+fn secrets(root: &Path) -> PathBuf {
+    root.join("tls")
+}
+
+/// Not as an argument, which every user of the computer could see.
+fn keep_token(root: &Path) -> Result<(), String> {
+    let token = Token::read(std::io::stdin().lock())?;
+    Store::new(&secrets(root)).keep_token(&token)?;
+    println!("the token is kept");
+    Ok(())
+}
+
 fn serve(root: &Path) -> anyhow::Result<()> {
     let config = Config::read(root)?;
     if let Some(keep_off) = config.ndi.as_ref().and_then(|ndi| ndi.keep_off.as_ref()) {
@@ -97,6 +125,7 @@ fn serve(root: &Path) -> anyhow::Result<()> {
         };
         let settings = Settings {
             data: root.join("wall"),
+            secrets: secrets(root),
             config,
             today,
         };
@@ -171,6 +200,8 @@ mod tests {
         };
         assert_eq!(asked("--version"), Ok(Asked::Version));
         assert_eq!(asked("--root r"), Ok(Asked::Run("r".into())));
+        let token = asked("--root r --cloudflare-token");
+        assert_eq!(token, Ok(Asked::KeepToken("r".into())));
         for (line, what) in [
             ("", "--root is missing"),
             ("--root", "--root is not known"),

@@ -7,6 +7,7 @@ use serde::Deserialize;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use wall_api::PORT;
+use wstack_https::is_public;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -22,6 +23,22 @@ pub struct Config {
     pub ndi: Option<Ndi>,
     /// As the whole rig calls it, for dcontroller.
     pub machine: Option<Machine>,
+    /// Without it there is only the page on its own port.
+    pub tls: Option<Tls>,
+}
+
+/// The page over HTTPS under its public name.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tls {
+    pub name: String,
+    /// Other programs of the computer may have their pages there too, each under its own name.
+    #[serde(default = "https")]
+    pub port: u16,
+}
+
+fn https() -> u16 {
+    443
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -53,6 +70,7 @@ impl Default for Config {
             keep_free_gb: 20,
             ndi: None,
             machine: None,
+            tls: None,
         }
     }
 }
@@ -74,6 +92,16 @@ impl Config {
         if let Some(ndi) = &mut config.ndi {
             // Nobody looks for it anywhere else.
             ndi.library = std::path::absolute(root.join(&ndi.library)).with_context(name)?;
+        }
+        if let Some(Tls { name: of, port }) = &config.tls {
+            if !is_public(of) {
+                return Err(anyhow!("tls.name {of:?} is no name of the internet"))
+                    .with_context(name);
+            }
+            if *port == config.port {
+                return Err(anyhow!("tls.port: the page has {port} without HTTPS"))
+                    .with_context(name);
+            }
         }
         Ok(config)
     }
@@ -127,6 +155,10 @@ keep_off = "10.77.7.0/24"
 [machine]
 name = "songs-snv"
 addresses = ["10.77.9.26"]
+
+[tls]
+name = "wall.example.org"
+port = 8443
 "#;
         std::fs::write(dir.path().join("config.toml"), text).unwrap();
         let wanted = Config {
@@ -143,6 +175,10 @@ addresses = ["10.77.9.26"]
             machine: Some(Machine {
                 name: "songs-snv".into(),
                 addresses: vec!["10.77.9.26".into()],
+            }),
+            tls: Some(Tls {
+                name: "wall.example.org".into(),
+                port: 8443,
             }),
         };
         assert_eq!(Config::read(dir.path()).unwrap(), wanted);
@@ -169,6 +205,7 @@ addresses = ["10.77.9.26"]
         let ndi = all.ndi.unwrap();
         assert!(ndi.keep_off.is_some() && ndi.port == own_port());
         assert!(all.machine.is_some() && all.card.is_some());
+        assert_eq!(all.tls.unwrap().port, https());
         assert_eq!(all.port, PORT);
     }
 
@@ -178,6 +215,8 @@ addresses = ["10.77.9.26"]
             ("port = 1\nprot = 2", "prot"),
             ("\nport = \"x\"", "line 2"),
             ("[ndi]\nname = \"wall\"", "library"),
+            ("[tls]\nname = \"10.77.9.26\"", "no name of the internet"),
+            ("port = 443\n[tls]\nname = \"a.org\"", "the page has 443"),
         ] {
             let why = read(text).unwrap_err();
             assert!(why.contains(what) && why.contains("config.toml"), "{why}");

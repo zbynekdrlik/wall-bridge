@@ -6,6 +6,7 @@ mod ndi;
 
 use folder::{ffmpeg, folder};
 use std::fs;
+use std::io::Write;
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -102,6 +103,31 @@ fn a_mistake_in_the_settings_ends_the_start_and_is_in_the_log() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn the_token_of_cloudflare_is_kept_and_a_wrong_one_is_told() {
+    let root = tempfile::tempdir().unwrap();
+    let give = |token: &str| {
+        let mut command = program();
+        command.arg("--root").arg(root.path());
+        command.arg("--cloudflare-token").stdin(Stdio::piped());
+        let pipes = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut running = pipes.spawn().unwrap();
+        let mut to = running.stdin.take().unwrap();
+        writeln!(to, "{token}").unwrap();
+        drop(to);
+        let ended = running.wait_with_output().unwrap();
+        let said = [ended.stdout, ended.stderr].concat();
+        (ended.status.success(), String::from_utf8(said).unwrap())
+    };
+    let kept = root.path().join("tls/cloudflare-token.sealed");
+    let (is_kept, said) = give("two words");
+    assert!(!is_kept && !kept.exists(), "{said}");
+    assert!(!said.is_empty() && !said.contains("two words"), "{said}");
+    let (is_kept, said) = give(&"t".repeat(40));
+    assert!(is_kept && kept.exists(), "{said}");
+    assert!(said.contains("the token is kept"), "{said}");
 }
 
 #[test]

@@ -7,7 +7,8 @@
         @{ Task = 'icon'; Exe = 'wall-bridge-tray.exe'; Arguments = '--root "{root}"'; Always = $false; End = '--end' }
     )
     Port = @{ File = 'config.toml'; Default = 8930 }
-    Folders = @{ 'logs' = 'Users'; 'wall' = 'Users'; 'config.toml' = 'Users' }
+    # In tls: the certificate with its key and the token, sealed for the user who runs the program.
+    Folders = @{ 'logs' = 'Users'; 'wall' = 'Users'; 'tls' = 'User'; 'config.toml' = 'Users' }
     Files = @{ 'config.toml' = 'config.toml'; 'wall' = 'wall' }
     # ffmpeg 9. Before version 8 it writes films that cannot be read.
     Fetch = @(@{

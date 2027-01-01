@@ -39,8 +39,9 @@ wall-api = { path = "../wall-api", features = ["schema"] }
 wall-core = { path = "../wall-core" }
 wall-draw = { path = "../wall-draw" }
 wgpu = { version = "31", default-features = false, features = ["std"] }
-wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.30.1" }
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.30.1", features = ["serve"] }
+wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.31.0", features = ["serve"] }
+wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.31.0" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.31.0", features = ["serve"] }
 
 [target.'cfg(windows)'.dependencies]
 spout-in = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0" }
@@ -48,11 +49,13 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Proc
 
 [dev-dependencies]
 film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.18.0", features = ["write"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 tungstenite = "0.29"
 ureq = { version = "3", default-features = false, features = ["json"] }
-wstack-install = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.30.1" }
+wstack-install = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.31.0" }
 zune-jpeg = "0.5"
 
 [target.'cfg(windows)'.dev-dependencies]

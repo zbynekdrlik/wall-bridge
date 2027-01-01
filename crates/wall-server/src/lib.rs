@@ -29,7 +29,8 @@ pub mod store;
 mod views;
 
 use anyhow::Context;
-use config::Config;
+use axum::Router;
+use config::{Config, Tls};
 use draw::Tools;
 use films::Films;
 use gpu_card::{Card, Wanted};
@@ -38,8 +39,9 @@ use ndi_stream::Stream;
 use pulse::Pulse;
 use rig::Rig;
 use std::collections::BTreeSet;
-use std::future::Future;
-use std::net::SocketAddr;
+use std::convert::Infallible;
+use std::future::{Future, pending};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
@@ -51,6 +53,7 @@ use tokio::task::JoinSet;
 use tracing::{error, info};
 use views::Views;
 use wall_core::{Day, Said};
+use wstack_https::{Https, Site, Store as Secrets};
 use wstack_state::Link;
 
 /// The folder is looked at so often for what was changed by hand.
@@ -62,6 +65,8 @@ const SILENCE: Duration = Duration::from_secs(60);
 pub struct Settings {
     /// The folder with the scenes, films and everything else.
     pub data: PathBuf,
+    /// The folder with the certificate of the public name and what gets it.
+    pub secrets: PathBuf,
     pub config: Config,
     pub today: fn() -> Day,
 }
@@ -165,12 +170,21 @@ pub async fn run(
     info!(address = %listener.local_addr()?, "listens");
     let (end, ended) = oneshot::channel();
     let views = Views::new(pictures, stills);
-    let rig = Rig::new(&config, programs, lines.silent.subscribe(), is_on, pulse);
+    let (told, https) = watch::channel(None);
+    let silent = lines.silent.subscribe();
+    let rig = Rig::new(&config, programs, silent, is_on, pulse, https);
     let router = http::router(link, store, films.clone(), views, rig, end);
+    let public = public(
+        config.tls,
+        Secrets::new(&settings.secrets),
+        router.clone(),
+        told,
+    );
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     let done = tokio::select! {
         served = axum::serve(listener, service).into_future() => served.context("the network"),
         drawn = &mut broken => drawn.context("the wall broke down").and_then(|done| done),
+        never = public => match never {},
         () = stop => Ok(()),
         _ = ended => Ok(()),
     };
@@ -186,6 +200,30 @@ pub async fn run(
     let done = done.and(joined.context("the wall did not end well"));
     info!(?done, "the wall ends");
     done
+}
+
+/// The page under its public name too, when it has one.
+async fn public(
+    tls: Option<Tls>,
+    secrets: Secrets,
+    page: Router,
+    told: watch::Sender<Option<Https>>,
+) -> Infallible {
+    let (name, port) = match tls {
+        Some(Tls { name, port }) => (name, port),
+        None => pending().await,
+    };
+    let site = Site {
+        name,
+        address: (Ipv4Addr::UNSPECIFIED, port).into(),
+        app: "wall-bridge".into(),
+        no_token: "there is no token of Cloudflare: `--cloudflare-token` takes it".into(),
+    };
+    let tell = move |https: Https| {
+        info!(?https, "the public name");
+        told.send_replace(Some(https));
+    };
+    wstack_https::serve(site, secrets, page, tell).await
 }
 
 /// Listens to the programs as long as the wall is on.

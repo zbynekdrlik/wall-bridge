@@ -69,6 +69,12 @@ try {
     Invoke-RestMethod "$address/api/v1/media/new.mp4/0/$size" -Method Put -ContentType 'application/octet-stream' -InFile $film | Out-Null
     Wait-Until 'the program made it into its own kind' { (Invoke-RestMethod "$address/api/v1/state").media -contains 'new.mov' } 60
 
+    Write-Host '=== The token for the public name'
+    'x' * 40 | & "$root\app\$version\wall-bridge.exe" --root $root --cloudflare-token 2>&1 | Out-Host
+    Assert ($LASTEXITCODE -eq 0) 'the program without a console takes it'
+    Assert (Test-Path "$root\tls\cloudflare-token.sealed") 'it is kept'
+    Assert (-not ((Get-Acl "$root\tls").Access | Where-Object { "$($_.IdentityReference)" -match 'Users$' })) 'other users cannot open its folder'
+
     Write-Host '=== It ends by itself and comes back'
     $before = (Get-Status).run_id
     Stop-Process -InputObject (Get-Ours 'wall-bridge')[0] -Force

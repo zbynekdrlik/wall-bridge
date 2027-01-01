@@ -8,20 +8,24 @@ mod tools;
 use film_source::Kind;
 use film_source::write::{Loop, alike, plain};
 use folder::{SCENE, folder};
+use rcgen::{CertificateParams, KeyPair, date_time_ymd};
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde_json::{Value, json};
 use std::fs;
-use std::io::{BufRead, BufReader, ErrorKind, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::mpsc::{Sender, TryRecvError, channel};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use tokio::net::TcpListener as Listener;
 use tokio::sync::oneshot;
-use wall_server::config::{Config, Ndi};
+use wall_server::config::{Config, Ndi, Tls};
 use wall_server::{Settings, run};
+use wstack_https::{Certificate, Store};
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::bytestream::ZCursor;
 
@@ -45,14 +49,24 @@ impl Server {
     }
 
     fn with(folder: &Path, ndi: Option<Ndi>) -> Server {
+        Server::of(
+            folder,
+            Config {
+                ndi,
+                ..Config::default()
+            },
+        )
+    }
+
+    fn of(folder: &Path, config: Config) -> Server {
         static ONE: Mutex<()> = Mutex::new(());
         let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         let settings = Settings {
             data: folder.into(),
+            secrets: folder.join("tls"),
             config: Config {
                 ffmpeg: folder::ffmpeg(),
-                ndi,
-                ..Config::default()
+                ..config
             },
             today: || "2027-01-02".parse().unwrap(),
         };
@@ -695,7 +709,11 @@ fn it_ends_when_the_same_computer_asks_for_it() {
 
 /// The number of the answer when somebody opens the page under this name, and which page asks.
 fn answer(server: &Server, ask: &str, host: &str, page: Option<&str>) -> u16 {
-    let mut stream = TcpStream::connect(server.address).unwrap();
+    let stream = TcpStream::connect(server.address).unwrap();
+    answer_over(stream, ask, host, page)
+}
+
+fn answer_over(mut stream: impl Read + Write, ask: &str, host: &str, page: Option<&str>) -> u16 {
     let origin = page.map_or(String::new(), |page| format!("Origin: {page}\r\n"));
     write!(
         stream,
@@ -709,12 +727,13 @@ fn answer(server: &Server, ask: &str, host: &str, page: Option<&str>) -> u16 {
     line.split(' ').nth(1).unwrap().parse().unwrap()
 }
 
+const PUBLIC: &str = "wallsnv.newlevel.media";
+
 /// Over its public name the page comes through a tunnel, which ends on the same computer.
 #[test]
 fn under_its_public_name_there_is_only_what_the_page_needs() {
     let dir = folder();
     let server = Server::start(dir.path());
-    const PUBLIC: &str = "wallsnv.newlevel.media";
     let from = |page: &str| answer(&server, "GET /api/v1/ws", PUBLIC, Some(page));
     assert_eq!(from("https://wallsnv.newlevel.media"), 101);
     assert_eq!(from("https://example.com"), 403);
@@ -737,6 +756,66 @@ fn under_its_public_name_there_is_only_what_the_page_needs() {
         "[::1]:8930",
     ] {
         assert_ne!(answer(&server, "POST /mcp", host, None), 404, "{host}");
+    }
+    server.end();
+}
+
+/// In the hall it comes without the tunnel. The certificate is one of the test and is there before the
+/// start, so nobody is asked for one.
+#[test]
+fn the_page_is_there_over_https_under_its_public_name() {
+    let dir = folder();
+    let mut wanted = CertificateParams::new([PUBLIC.to_string()]).unwrap();
+    wanted.not_after = date_time_ymd(2090, 1, 1);
+    let key = KeyPair::generate().unwrap();
+    let made = wanted.self_signed(&key).unwrap();
+    let whole = format!("{}{}", made.pem(), key.serialize_pem());
+    Store::new(&dir.path().join("tls"))
+        .keep_certificate(&Certificate::read(whole, PUBLIC).unwrap())
+        .unwrap();
+    let free = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let tls = Some(Tls {
+        name: PUBLIC.into(),
+        port,
+    });
+    let config = Config {
+        tls,
+        ..Config::default()
+    };
+    let server = Server::of(dir.path(), config);
+    let end = Instant::now() + SOON;
+    // The first of January 2090.
+    while server.status()["https"]
+        != json!({"name": PUBLIC, "until": 3_786_912_000_u64, "error": null})
+    {
+        assert!(Instant::now() < end, "{}", server.status());
+        sleep(Duration::from_millis(50));
+    }
+
+    let mut trusted = RootCertStore::empty();
+    trusted.add(made.der().clone()).unwrap();
+    #[allow(deprecated)] // ring, as in the program
+    let provider = rustls::crypto::ring::default_provider();
+    let browser = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(trusted)
+        .with_no_client_auth();
+    let browser = Arc::new(browser);
+    let answer = |ask: &str, page: Option<&str>| {
+        let name = ServerName::try_from(PUBLIC).unwrap();
+        let session = ClientConnection::new(browser.clone(), name).unwrap();
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        answer_over(StreamOwned::new(session, stream), ask, PUBLIC, page)
+    };
+    assert_eq!(answer("GET /", None), 200);
+    let ours = format!("https://{PUBLIC}");
+    assert_eq!(answer("GET /api/v1/ws", Some(&ours)), 101);
+    assert_eq!(answer("GET /api/v1/ws", Some("https://example.com")), 403);
+    for ask in ["POST /mcp", "POST /api/v1/stop"] {
+        assert_eq!(answer(ask, None), 404, "{ask}");
     }
     server.end();
 }
