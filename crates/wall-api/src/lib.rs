@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use wall_core::{Day, Days, Look, Scene, Style};
 use wstack_state::{Api, Never};
 
+/// Of the page and of this interface, when the settings of the computer say nothing else.
+pub const PORT: u16 = 8930;
+
 /// The door of the wall, see `wstack_state`.
 pub enum Wall {}
 
@@ -28,6 +31,8 @@ pub struct State {
     pub rev: u64,
     /// Of the program.
     pub version: String,
+    /// Nothing is drawn or sent until somebody turns it on again.
+    pub is_off: bool,
     /// The scene on the wall. None when none was started yet.
     pub on: Option<On>,
     /// The key of a scene that was started and comes as soon as its films are open.
@@ -127,6 +132,8 @@ pub enum Command {
     Start { scene: String, day: Option<Day> },
     /// Puts on the wall what was changed since its scene came.
     Again {},
+    /// Turns the wall on or off. It stays so over a restart.
+    Turn { on: bool },
     /// Chooses a film or a text of a scene for a day. The wall stays as it is.
     Choose {
         day: Day,
@@ -154,6 +161,8 @@ pub enum Code {
     NotFound,
     NotSupported,
     Unavailable,
+    /// The wall is off.
+    Off,
     /// Somebody else has changed it meanwhile.
     Changed,
     /// The file could not be written.
@@ -170,7 +179,7 @@ impl wstack_state::Code for Code {
     fn status(self) -> u16 {
         match self {
             Code::NotFound => 404,
-            Code::Changed => 409,
+            Code::Changed | Code::Off => 409,
             _ => 500,
         }
     }

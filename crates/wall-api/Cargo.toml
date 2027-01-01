@@ -2,7 +2,7 @@
 name = "wall-api"
 description = "What the program of the wall says to its page and to other programs, and what they ask it for"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
 
 [features]
 # For who answers: the description of it all.

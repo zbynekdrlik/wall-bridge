@@ -2,7 +2,7 @@
 name = "wall-draw"
 description = "Draws what is on the wall at a moment: films, stills, colours and letters"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
 
 # Shared parts come from their stacks by a pinned commit, until the releases are out.
 [dependencies]

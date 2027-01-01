@@ -2,7 +2,7 @@
 name = "wall-ui"
 description = "The page of the wall: where scenes are prepared and started"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
 
 [dependencies]
 console_error_panic_hook = "0.1"

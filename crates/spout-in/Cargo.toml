@@ -2,7 +2,7 @@
 name = "spout-in"
 description = "Takes the pictures that other programs on the same Windows computer share over Spout"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
 
 # It stands alone: vstack takes it over, beside its sender (vstack#223).
 [features]

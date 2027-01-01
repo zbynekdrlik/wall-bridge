@@ -2,7 +2,7 @@
 name = "wall-core"
 description = "The rules of the wall: its scenes, its look, what is prepared for a day, and what is seen at a moment"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
 
 [features]
 # The description of these types, for who sends them to others.

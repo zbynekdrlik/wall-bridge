@@ -2,7 +2,7 @@
 name = "layers"
 description = "Puts several pictures on the graphics card together into one"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
 
 # It stands alone: vstack takes it over (vstack#223).
 [dependencies]

@@ -1,5 +1,4 @@
-//! Compiles shaders with the compiler that Windows brings, for the reader here and for the
-//! passes of wb-service.
+//! Compiles shaders with the compiler that Windows brings.
 
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCOMPILE_OPTIMIZATION_LEVEL3;

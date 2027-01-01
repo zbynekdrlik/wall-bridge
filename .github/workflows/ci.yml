@@ -12,10 +12,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Pure crates build and test on Linux; Windows-only crates are checked in the windows job.
-  PURE_CRATES: -p layers -p spout-in -p wall-api -p wall-core -p wall-draw -p wall-server -p wall-ui -p wb-core -p wb-service -p wb-tray -p wb-topology -p wb-ui
-  # Coverage floor applies to the pure logic crate; wb-service is mostly Windows glue.
-  COVERAGE_CRATES: -p layers -p spout-in -p wall-core -p wall-draw -p wall-server -p wb-core
+  # All but the page, which is a program of the browser. What is only for Windows the job there checks.
+  CRATES: -p layers -p spout-in -p wall-api -p wall-core -p wall-draw -p wall-server -p wall-tray
 
 jobs:
   fmt:
@@ -25,8 +23,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo fmt --all --check
 
-  # The Leptos dashboard (#31): built once to WASM by Trunk; every job that compiles wb-service
-  # downloads the dist (rust-embed fails the build without it).
+  # The page (Leptos), built once to WASM by Trunk. Every job that compiles wall-server needs it:
+  # the program has it in itself.
   ui:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -37,22 +35,12 @@ jobs:
       - uses: taiki-e/install-action@v2
         with: { tool: "trunk@0.22.2,wasm-bindgen-cli@0.2.130" }
       - name: Clippy (wasm32)
-        run: cargo clippy -p wall-ui -p wb-ui --all-targets --target wasm32-unknown-unknown -- -D warnings
-      - name: Build of both pages (Trunk)
-        run: |
-          (cd crates/wall-ui && trunk build --release)
-          (cd crates/wb-ui && trunk build --release)
-      - name: Component test in headless Chrome (wasm-bindgen-test)
-        run: |
-          export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner
-          export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver"
-          cargo test -p wb-ui --target wasm32-unknown-unknown --test dom
+        run: cargo clippy -p wall-ui --all-targets --target wasm32-unknown-unknown -- -D warnings
+      - name: Build of the page (Trunk)
+        working-directory: crates/wall-ui
+        run: trunk build --release
       - uses: actions/upload-artifact@v4
-        with:
-          name: ui-dist
-          path: |
-            crates/wall-ui/dist
-            crates/wb-ui/dist
+        with: { name: page, path: crates/wall-ui/dist }
 
   clippy-linux:
     needs: [ui]
@@ -60,11 +48,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: The built pages (from the ui job; the programs embed them)
+      - name: The built page
         uses: actions/download-artifact@v4
-        with: { name: ui-dist, path: crates }
+        with: { name: page, path: crates/wall-ui/dist }
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy $PURE_CRATES --all-targets -- -D warnings
+      - run: cargo clippy $CRATES --all-targets -- -D warnings
 
   test-linux:
     needs: [ui]
@@ -72,14 +60,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: The built pages (from the ui job; the programs embed them)
+      - name: The built page
         uses: actions/download-artifact@v4
-        with: { name: ui-dist, path: crates }
+        with: { name: page, path: crates/wall-ui/dist }
       - uses: Swatinem/rust-cache@v2
       - name: Software graphics card (lavapipe), the runner has none
         run: sudo apt-get update -q && sudo apt-get install -qy mesa-vulkan-drivers
       - uses: ./.github/actions/ffmpeg
-      - run: cargo test $PURE_CRATES
+      - run: cargo test $CRATES
       - name: ndi-watch gap logic and library binding
         working-directory: tools/ndi-watch
         run: python3 -m unittest -v test_gaps test_ndi
@@ -90,9 +78,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: The built pages (from the ui job; the programs embed them)
+      - name: The built page
         uses: actions/download-artifact@v4
-        with: { name: ui-dist, path: crates }
+        with: { name: page, path: crates/wall-ui/dist }
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with: { tool: cargo-llvm-cov }
@@ -100,7 +88,7 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -qy mesa-vulkan-drivers
       - uses: ./.github/actions/ffmpeg
       - name: Line coverage vs floor
-        run: cargo llvm-cov $COVERAGE_CRATES --fail-under-lines "$(cat .github/coverage-floor)"
+        run: cargo llvm-cov $CRATES --fail-under-lines "$(cat .github/coverage-floor)"
 
   mutants:
     needs: [test-linux]
@@ -116,24 +104,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - name: The built pages (from the ui job; the programs embed them)
+      - name: The built page
         uses: actions/download-artifact@v4
-        with: { name: ui-dist, path: crates }
+        with: { name: page, path: crates/wall-ui/dist }
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with: { tool: "cargo-mutants,cargo-nextest" }
       - name: Software graphics card (lavapipe), the runner has none
         run: sudo apt-get update -q && sudo apt-get install -qy mesa-vulkan-drivers
       - uses: ./.github/actions/ffmpeg
-      - name: Diff-scoped mutation gate (pure crates)
+      - name: Diff-scoped mutation gate
         env: { NEXTEST_PROFILE: mutants }
         run: |
-          git diff origin/main...HEAD -- crates/layers crates/spout-in crates/wall-core crates/wall-draw crates/wall-server crates/wb-core > pr.diff
-          if [ ! -s pr.diff ]; then echo "no changes of the pure crates vs main"; exit 0; fi
+          git diff origin/main...HEAD -- crates ':!crates/wall-ui' > pr.diff
+          if [ ! -s pr.diff ]; then echo "no changes of the crates"; exit 0; fi
           # The tests of a crate take 11 s at most; a change that hangs them costs 300 s without a limit.
           # The built page is not in git, and the copy for the mutants needs it.
           # ndi.rs needs the library of nstack, and goes when vstack sends NDI on Windows (vstack#223).
-          cargo mutants $COVERAGE_CRATES --exclude crates/wall-server/src/ndi.rs --gitignore=false --in-diff pr.diff --baseline=skip --timeout 60 --test-tool=nextest --jobs 2 --sharding round-robin --shard ${{ matrix.shard }}/16 -- --all-targets
+          # The program of the icon is for Windows only, what it has of its own is in lib.rs.
+          cargo mutants $CRATES --exclude crates/wall-server/src/ndi.rs --exclude crates/wall-tray/src/main.rs --gitignore=false --in-diff pr.diff --baseline=skip --timeout 60 --test-tool=nextest --jobs 2 --sharding round-robin --shard ${{ matrix.shard }}/16 -- --all-targets
 
   version:
     runs-on: ubuntu-latest
@@ -151,52 +140,37 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: The built pages (from the ui job; the programs embed them)
+      - name: The built page
         uses: actions/download-artifact@v4
-        with: { name: ui-dist, path: crates }
+        with: { name: page, path: crates/wall-ui/dist }
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/ffmpeg
       - run: cargo clippy --workspace --all-targets --features spout-in/wgpu -- -D warnings
       - run: cargo test --workspace --features spout-in/wgpu
       - run: cargo build --release --workspace
-      - name: Installer reads the GUI exe's version
+      - name: Bundle (the programs, the scenes, VERSION) and its SHA256SUMS
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Import-Module ./installer/WallBridge.Install.psm1 -Force
-          $want = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          $got = Get-ExeVersion target/release/wall-bridge.exe
-          if ($got -ne $want) { throw "Get-ExeVersion '$got', Cargo.toml '$want'" }
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          # It has no console of its own, so PowerShell itself does not get its words.
+          Start-Process -Wait -NoNewWindow -RedirectStandardOutput version.txt target/release/wall-bridge.exe --version
+          $said = Get-Content version.txt
+          if ($said -ne $v) { throw "the program says '$said', Cargo.toml '$v'" }
+          $d = "dist/wall-bridge-$v"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item target/release/wall-bridge.exe, target/release/wall-bridge-tray.exe, installer/config.toml $d
+          Copy-Item installer/wall "$d/wall" -Recurse
+          Set-Content "$d/VERSION" $v -NoNewline
+          Compress-Archive -Path "$d/*" -DestinationPath "dist/wall-bridge-$v.zip"
+          $h = (Get-FileHash "dist/wall-bridge-$v.zip" -Algorithm SHA256).Hash.ToLower()
+          Set-Content dist/SHA256SUMS "$h  wall-bridge-$v.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: wall-bridge-windows
-          path: target/release/*.exe
-
-  dashboard-e2e:
-    needs: [ui]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - name: The built pages (from the ui job; the programs embed them)
-        uses: actions/download-artifact@v4
-        with: { name: ui-dist, path: crates }
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
-        with: { node-version: 20 }
-      - run: cargo build -p wb-service --example dashboard_fixture
-      - name: Playwright (real browser on the real dashboard, fixed status)
-        working-directory: e2e
-        run: |
-          npm ci --no-audit --no-fund
-          npx playwright install --with-deps chromium
-          ../target/debug/examples/dashboard_fixture 18930 ok &
-          ../target/debug/examples/dashboard_fixture 18931 degraded &
-          sleep 2
-          npx playwright test
-          WB_URL=http://127.0.0.1:18931 WB_EXPECT_STATE="Stena beží, ale niečo nesedí — sender_lost" npx playwright test
-          # Opened by IP over plain http, as on SNV: an insecure context (no service worker API).
-          WB_URL="http://$(hostname -I | awk '{print $1}'):18930" npx playwright test
+          name: bundle
+          path: |
+            dist/wall-bridge-*.zip
+            dist/SHA256SUMS
 
   wall-e2e:
     needs: [ui]
@@ -204,9 +178,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: The built pages (from the ui job; the programs embed them)
+      - name: The built page
         uses: actions/download-artifact@v4
-        with: { name: ui-dist, path: crates }
+        with: { name: page, path: crates/wall-ui/dist }
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
@@ -219,24 +193,11 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium
-          npx playwright test -c wall.config.ts
-
-  installer-tests:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Pester (Windows PowerShell 5.1, as on SNV)
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Import-Module Pester -MinimumVersion 5.0
-          $r = Invoke-Pester -Path installer/tests -PassThru -Output Detailed
-          if ($r.FailedCount -gt 0 -or $r.PassedCount -eq 0) { exit 1 }
+          npx playwright test
 
   all-pass:
     if: always()
-    needs: [fmt, ui, clippy-linux, test-linux, coverage, mutants, version, windows-build, installer-tests, dashboard-e2e, wall-e2e]
+    needs: [fmt, ui, clippy-linux, test-linux, coverage, mutants, version, windows-build, wall-e2e]
     runs-on: ubuntu-latest
     steps:
       - name: Every job green
@@ -246,54 +207,25 @@ jobs:
   release:
     needs: [all-pass]
     if: github.event_name == 'push'
-    runs-on: windows-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: The built pages (from the ui job; the programs embed them)
-        uses: actions/download-artifact@v4
-        with: { name: ui-dist, path: crates }
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p wb-service -p wb-tray
-      - name: Bundle (wall-bridge.exe + installer + VERSION + SHA256SUMS)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Import-Module ./installer/WallBridge.Install.psm1 -Force
-          $v = Get-ExeVersion target/release/wall-bridge.exe
-          "VERSION=$v" >> $env:GITHUB_ENV
-          $d = "dist/wall-bridge-$v"
-          New-Item -ItemType Directory -Force $d | Out-Null
-          Copy-Item target/release/wall-bridge.exe, target/release/wall-bridge-tray.exe $d
-          Copy-Item installer/install.ps1, installer/WallBridge.Install.psm1, installer/autoupdate.ps1, installer/WallBridge.Update.psm1 $d
-          Copy-Item installer/tools "$d/tools" -Recurse
-          foreach ($t in 'diag/displays.ps1', 'diag/grab_ts.py', 'diag/lat_pair.py') {
-            if (-not (Test-Path "$d/tools/$t")) { throw "bundle is missing tools/$t" }
-          }
-          Set-Content "$d/VERSION" $v -NoNewline
-          Compress-Archive -Path "$d/*" -DestinationPath "dist/wall-bridge-$v.zip"
-          $h = (Get-FileHash "dist/wall-bridge-$v.zip" -Algorithm SHA256).Hash.ToLower()
-          Set-Content dist/SHA256SUMS "$h  wall-bridge-$v.zip"
+      - uses: actions/download-artifact@v4
+        with: { name: bundle, path: dist }
       - name: Publish dev-latest (dev) or v<version> (main)
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $assets = @("dist/wall-bridge-$env:VERSION.zip", 'dist/SHA256SUMS')
-          if ('${{ github.ref }}' -eq 'refs/heads/main') {
-            gh release create "v$env:VERSION" @assets --target '${{ github.sha }}' --title "wall-bridge $env:VERSION" --notes "Stable release $env:VERSION"
-          } else {
-            gh release delete dev-latest --cleanup-tag --yes 2>$null
-            $global:LASTEXITCODE = 0
-            gh release create dev-latest @assets --target '${{ github.sha }}' --prerelease --title "wall-bridge $env:VERSION (dev)" --notes "Dev build ${{ github.sha }}"
-          }
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: wall-bridge-bundle
-          path: |
-            dist/wall-bridge-*.zip
-            dist/SHA256SUMS
+          set -euo pipefail
+          zip=$(basename dist/wall-bridge-*.zip .zip)
+          version=${zip#wall-bridge-}
+          (cd dist && tr -d '\r' < SHA256SUMS | sha256sum -c -)
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "wall-bridge $version" --notes "Stable release $version"
+          else
+            if gh release view dev-latest > /dev/null 2>&1; then gh release delete dev-latest --cleanup-tag --yes; fi
+            gh release create dev-latest dist/* --target "$GITHUB_SHA" --prerelease --title "wall-bridge $version (dev)" --notes "Dev build $GITHUB_SHA"
+          fi

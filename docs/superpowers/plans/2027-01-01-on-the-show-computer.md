@@ -4,13 +4,13 @@
 
 **Goal:** `wall-bridge.exe` 2.0.0 is installed on songs-snv by its own installer, comes back after every end, and the trial beside Arena can begin.
 
-**Architecture:** The old program leaves the repository first, so the new one takes over its name, port, tasks, icon and release. The installer has the shape of wall-songs', which runs on the same computer. Arena stays as it is: which of the two the wall shows is decided by the name of the NDI source that cam3 takes.
+**Architecture:** The old program leaves the repository first, so the new one takes over its name, port, tasks, icon and release. It is installed by `wstack-install`, which wstack writes out of wall-songs' installer (zbynekdrlik/wstack#80); wall-bridge is its first user. Arena stays as it is: which of the two the wall shows is decided by the name of the NDI source that cam3 takes.
 
-**Tech stack:** as before; `wstack-tray`, `rig-service` of vstack, PowerShell 5.1 with Pester 5.
+**Tech stack:** as before; `wstack-tray`, `rig-service` of vstack, `wstack-install`.
 
 **Spec:** `docs/superpowers/specs/2027-01-01-resolume-bridge-replacement-design.md`, "Order of work" 4. **Ticket:** #69. Decision about the old program: https://github.com/zbynekdrlik/wall-bridge/issues/69#issuecomment-8272777239
 
-**Stack parts:** taken: `wstack-tray`, `rig-service` (vstack); asked of airuleset on 1.1.2027: whether the installer belongs to a stack; at home until then: the installer, in the shape of wall-songs'.
+**Stack parts:** taken: `wstack-tray`, `rig-service` (vstack); new in wstack: installing on Windows, wall-songs and smixer have it today (airuleset's decision, 1.1.2027); at home: nothing new.
 
 ## Global constraints
 
@@ -47,7 +47,7 @@
 
 - [ ] `GET /api/status` has `contract: 2`, `run_id`, `machine`, `state`, `switchable`, and in `links` the NDI output (`down`), Presenter and SongPlayer (`up`).
 - [ ] `PUT /api/state` turns the function off and on. Off: no picture is drawn or sent, no film is open, no program is listened to; it is kept in a file and survives a restart.
-- [ ] `GET` and `PUT /api/config` with `ETag`, `GET /api/schema`: the settings of task 2 that hold without a restart are none, so the answer to a change says that it holds after the next start.
+- No `/api/config`: what is in `config.toml` belongs to the computer and no event needs it otherwise. It comes when dcontroller has something to set here.
 - [ ] Tests over HTTP for each, also: turned off, ended, started again: still off.
 
 ### Task 4: The icon
@@ -56,11 +56,12 @@
 
 ### Task 5: The installer
 
-- [ ] `installer/install.ps1`, `uninstall.ps1`, `WallBridge.Install.psm1` in the shape of wall-songs': version folders, current and previous, wait until it draws, else back to the version before; tasks at the logon and every minute with `IgnoreNew`, normal priority; a firewall rule for the local network; rights for the desktop user on `wall` and `logs`.
-- [ ] Scenes, look and sources go into `wall\` only when the file is not there or is still the one that an install wrote (its hash is kept); otherwise the new one lies beside it as `<name>.new` and the log says so.
-- [ ] ffmpeg 8 comes from its own address, pinned by version and SHA-256, into `C:\ProgramData\WallBridge\ffmpeg\`; an install that has it does not load it again.
-- [ ] Pester tests for each function; `real-install.ps1` in CI installs the bundle for real, kills the program, sees it come back, installs over it, removes it.
-- [ ] CI: the bundle `wall-bridge-<version>.zip` with both programs, the installer, the scenes and `SHA256SUMS`.
+What is asked of `wstack-install`: https://github.com/zbynekdrlik/wstack/issues/80#issuecomment-8272814729
+
+- [ ] `wstack-install` is pinned and given our names: programs, tasks, port, stop, and the question whether it works.
+- [ ] Scenes, look and sources go into `wall\` only when the file is not there or is still the one that an install wrote; otherwise the new one lies beside it as `<name>.new` and the log says so.
+- [ ] ffmpeg 8 comes from its own address, pinned by version and SHA-256, into `C:\ProgramData\WallBridge\ffmpeg\`.
+- [ ] CI makes the bundle `wall-bridge-<version>.zip` with both programs, the installer, the scenes and `SHA256SUMS`, installs it for real on the Windows runner, kills the program, sees it come back, installs over it and removes it.
 
 ### Task 6: On songs-snv, when it is free
 

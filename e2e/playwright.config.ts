@@ -1,7 +1,17 @@
 import { defineConfig } from "@playwright/test";
 
+// The page of the program, with films and scenes of its own.
+const port = 18940;
+
 export default defineConfig({
-  testDir: "tests",
-  timeout: 30_000,
-  use: { baseURL: process.env.WB_URL ?? "http://127.0.0.1:18930" },
+  testDir: "wall",
+  timeout: 60_000,
+  // They share one wall.
+  workers: 1,
+  use: { baseURL: `http://127.0.0.1:${port}`, timezoneId: "Europe/Bratislava" },
+  webServer: {
+    command: `../target/debug/examples/wall_fixture ${port}`,
+    env: { TZ: "Europe/Bratislava" },
+    url: `http://127.0.0.1:${port}/api/status`,
+  },
 });

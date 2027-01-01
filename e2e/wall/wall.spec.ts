@@ -133,6 +133,25 @@ test("what is prepared changes the preview, and the wall only when somebody asks
   await expect(wall).not.toHaveAttribute("src", address!);
 });
 
+test("a wall that somebody turned off says so, and is turned on here", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Naživo" }).click();
+  await card(page, "Modrá").click();
+  await expectColour(page, onTheWall, BLUE);
+  // As dcontroller does it.
+  const turned = await page.request.put("/api/state", { data: { state: "off" } });
+  expect(turned.status()).toBe(202);
+  const off = page.getByText("Stena je vypnutá, nič sa na ňu neposiela.");
+  await expect(off).toBeVisible();
+  await expect(page.getByAltText("Stena")).toHaveCount(0);
+  await expect(page.locator(".scene.live")).toHaveCount(0);
+  await page.getByRole("button", { name: "Zapnúť stenu" }).click();
+  await expect(off).toBeHidden();
+  // With the scene that was there.
+  await expect(card(page, "Modrá")).toHaveClass(/live/);
+  await expectColour(page, onTheWall, BLUE);
+});
+
 test("the content of an earlier day is shown and can be kept", async ({ page }) => {
   await prepareFor(page, "2032-05-02");
   await page.getByLabel("nazov").fill("AMEN");
