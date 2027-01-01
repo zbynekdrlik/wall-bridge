@@ -2,7 +2,7 @@
 
 wall-bridge draws the LED wall at SNV: scenes of films, pictures, texts and the live words of Presenter and SongPlayer, 2580x360 at 60 pictures a second, as one NDI source that vdisplay on cam3 shows on three screens. It takes the place of Resolume Arena's composition `Bridge` on songs-snv (#69).
 
-**Where it stands (1.1.2027):** the program draws all fourteen scenes of `Bridge`; it is not installed anywhere yet, and the wall still shows Arena. Next: the plan `docs/superpowers/plans/2027-01-01-on-the-show-computer.md`. Design: `docs/superpowers/specs/2027-01-01-resolume-bridge-replacement-design.md`.
+**Where it stands (1.1.2027):** the program draws all fourteen scenes of `Bridge`; on songs-snv it is installed and turned off, and the wall still shows Arena. Next: the plan `docs/superpowers/plans/2027-01-01-on-the-show-computer.md`. Design: `docs/superpowers/specs/2027-01-01-resolume-bridge-replacement-design.md`.
 
 Until 2.0.0 this repository had another program, which brought Arena's picture to the card of resolume-snv. That computer is sold and the program is only in the history.
 

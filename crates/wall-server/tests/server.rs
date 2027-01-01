@@ -372,13 +372,16 @@ fn what_is_off_stays_off_until_it_is_turned_on() {
 /// A process takes one library and no other one after it.
 #[cfg(unix)]
 fn library() -> std::path::PathBuf {
-    static ONE: std::sync::OnceLock<TempDir> = std::sync::OnceLock::new();
-    let dir = ONE.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
-        ndi::build(&dir.path().join("ndi.so"));
-        dir
+    static ONE: std::sync::Once = std::sync::Once::new();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let library = dir.join("ndi.so");
+    ONE.call_once(|| {
+        // The tests can be many processes, and another one may have it open.
+        let new = dir.join(format!("ndi-{}.so", std::process::id()));
+        ndi::build(&new);
+        fs::rename(new, &library).unwrap();
     });
-    dir.path().join("ndi.so")
+    library
 }
 
 #[cfg(unix)]

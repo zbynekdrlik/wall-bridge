@@ -14,8 +14,9 @@ ffmpeg = "ffmpeg/ffmpeg.exe"
 # New films leave so many gigabytes of the disk to the other programs.
 # keep_free_gb = 20
 
-# The NDI source of the wall, the file of the library that sends it, and the networks where it is not
-# to appear. Without it nothing is sent.
+# The NDI source of the wall, the file of the library that sends it, the port where it is found again
+# (5961 to 6060, one that no other source here has), and the networks where it is not to appear. Without
+# it nothing is sent.
 # [ndi]
 # name = "wall-bridge"
 # library = "nstack/nstack.dll"

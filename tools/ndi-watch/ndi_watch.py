@@ -52,6 +52,8 @@ class Log:
 
 
 def watch(name: str, library: str, log: Log, stills: Stills | None) -> None:
+    # The handler of the program waits until the library comes back, and perhaps it never does.
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
     try:
         lib = ndi.Ndi(library)
         recv = lib.connect(name, RECV_NAME)
