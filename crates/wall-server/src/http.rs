@@ -219,7 +219,7 @@ async fn bring(
         let code = match why {
             NoPart::Name(_) => Code::BadRequest,
             NoPart::Order => Code::Changed,
-            NoPart::File(_) => Code::NotSaved,
+            NoPart::File(_) | NoPart::Full => Code::NotSaved,
         };
         Failed::new(code, why.to_string())
     })?;

@@ -21,9 +21,15 @@ struct Kit {
 }
 
 fn kit_with(ffmpeg: &Path) -> Kit {
+    kit_on(ffmpeg, |_| 0)
+}
+
+/// On a disk that has to keep so many gigabytes for others.
+fn kit_on(ffmpeg: &Path, keep_free: impl Fn(&Path) -> u32) -> Kit {
     let dir = folder();
     let store = Arc::new(Store::open(dir.path()).unwrap());
-    let films = Arc::new(Films::new(store.clone(), ffmpeg.into()).unwrap());
+    let films = Films::new(store.clone(), ffmpeg.into(), keep_free(dir.path())).unwrap();
+    let films = Arc::new(films);
     Kit { dir, store, films }
 }
 
@@ -185,6 +191,25 @@ fn what_cannot_be_used_says_why() {
 }
 
 #[test]
+fn what_the_disk_has_no_room_for_is_refused() {
+    let kit = kit_on(&ffmpeg(), |_| u32::MAX);
+    let refused = kit.films.take("a.mp4", 0, 10, b"12345");
+    assert!(matches!(refused, Err(NoPart::Full)), "{refused:?}");
+    assert_eq!(kit.left(), [""; 0]);
+
+    // The file has room, and the film that is made of it does not: nearly ten minutes take 19 GB.
+    let free = |dir: &Path| (fs4::available_space(dir).unwrap() >> 30) as u32;
+    let kit = kit_on(&ffmpeg(), |dir| free(dir) - 5);
+    let long = film("color=red:s=64x32:r=1:d=580", "long.mp4");
+    assert!(kit.trouble("long.mp4", &long).contains("dosť miesta"));
+    kit.bring(
+        "short.mp4",
+        &film("color=red:s=64x32:r=30:d=1", "short.mp4"),
+    );
+    assert!(kit.store.now().media.contains(&"short.mov".into()));
+}
+
+#[test]
 fn a_part_that_does_not_fit_is_refused() {
     let kit = kit();
     let take = |from, of, part: &[u8]| kit.films.take("a.mp4", from, of, part);
@@ -337,7 +362,7 @@ fn the_end_waits_for_no_film_and_a_new_start_has_nothing_of_it() {
     kit.films.take("c.mp4", 0, 10, b"12345").unwrap();
     assert_eq!(kit.store.now().media, ["green.mov", "red.mov"]);
 
-    let films = Films::new(kit.store.clone(), ffmpeg()).unwrap();
+    let films = Films::new(kit.store.clone(), ffmpeg(), 0).unwrap();
     assert!(films.watch().borrow().is_empty());
     assert_eq!(kit.left(), [""; 0]);
 }

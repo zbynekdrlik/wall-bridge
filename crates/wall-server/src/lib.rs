@@ -122,7 +122,8 @@ pub async fn run(
     };
     let stills = stills::start(config.card.clone(), media, fonts)?;
 
-    let films = Arc::new(Films::new(store.clone(), config.ffmpeg.clone())?);
+    let films = Films::new(store.clone(), config.ffmpeg.clone(), config.keep_free_gb)?;
+    let films = Arc::new(films);
     let (link, requests) = Link::new();
     let programs = [
         (Program::Presenter, sources.presenter),

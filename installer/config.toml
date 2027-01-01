@@ -11,6 +11,9 @@
 # The program that makes new films into DXV, version 8 or later. Without it: the one in PATH.
 ffmpeg = "ffmpeg/ffmpeg.exe"
 
+# New films leave so many gigabytes of the disk to the other programs.
+# keep_free_gb = 20
+
 # The NDI source of the wall, the file of the library that sends it, and the networks where it is not
 # to appear. Without it nothing is sent.
 # [ndi]

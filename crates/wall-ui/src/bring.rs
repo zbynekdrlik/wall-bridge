@@ -65,7 +65,7 @@ impl Waiting {
                     Ok(400) => return Err("taký názov súboru sa nedá použiť, premenuj ho"),
                     Ok(409) => return Err("nahrávanie sa prerušilo, skús to znova"),
                     Ok(_) if pause > 16_000 => {
-                        return Err("nedá sa to uložiť na disk počítača so stenou");
+                        return Err("nedá sa to uložiť na disk počítača so stenou, asi je plný");
                     }
                     Err(_) if pause > 16_000 => return Err("program steny neodpovedá"),
                     _ => TimeoutFuture::new(pause).await,

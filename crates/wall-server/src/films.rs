@@ -19,8 +19,10 @@ use wall_api::{Arriving, Step};
 const PICTURES: &str = "fps=source_fps/ceil(source_fps/30.01),\
     scale=trunc(min(3840\\,iw)/4)*4:trunc(ih*min(1\\,3840/iw)/4)*4";
 
-/// A film may last so many seconds: a minute of it takes 2 GB of the disk.
+/// A film may last so many seconds.
 const LONGEST: f64 = 600.0;
+/// So much of the disk a second of it takes, when it is a large one: 2 GB a minute.
+const A_SECOND: f64 = (2_u64 << 30) as f64 / 60.0;
 
 /// What ffmpeg makes, and what it says. Nobody can send files with such names. When the program breaks
 /// down its ffmpeg goes on, so each start has names of its own.
@@ -39,6 +41,8 @@ pub enum NoPart {
     Name(String),
     #[error("this part does not follow the one before")]
     Order,
+    #[error("the disk is too full for it")]
+    Full,
     #[error(transparent)]
     File(#[from] io::Error),
 }
@@ -63,6 +67,8 @@ struct Work {
 pub struct Films {
     store: Arc<Store>,
     ffmpeg: PathBuf,
+    /// In bytes: what other programs need of the disk.
+    keep_free: u64,
     /// What is not finished lies here.
     new: PathBuf,
     all: watch::Sender<Vec<One>>,
@@ -81,7 +87,7 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Films {
     /// What an earlier start has not finished is gone.
-    pub fn new(store: Arc<Store>, ffmpeg: PathBuf) -> io::Result<Films> {
+    pub fn new(store: Arc<Store>, ffmpeg: PathBuf, keep_free_gb: u32) -> io::Result<Films> {
         let new = store.folder("new");
         for left in fs::read_dir(&new)? {
             let left = left?.path();
@@ -92,6 +98,7 @@ impl Films {
         Ok(Films {
             store,
             ffmpeg,
+            keep_free: u64::from(keep_free_gb) << 30,
             new,
             all: watch::Sender::default(),
             finished: Mutex::default(),
@@ -138,6 +145,9 @@ impl Films {
         if to > of || part.is_empty() {
             return Err(NoPart::Order);
         }
+        if from == 0 && !self.has_room(of) {
+            return Err(NoPart::Full);
+        }
         let path = self.new.join(file);
         if from == 0 || from == have {
             let mut options = OpenOptions::new();
@@ -170,6 +180,17 @@ impl Films {
             });
         });
         Ok(is_all)
+    }
+
+    /// So much can be written without taking from others what they need.
+    fn has_room(&self, bytes: u64) -> bool {
+        match fs4::available_space(&self.new) {
+            Ok(free) => free.saturating_sub(self.keep_free) >= bytes,
+            Err(why) => {
+                warn!(%why, "how much of the disk is free is not known");
+                true
+            }
+        }
     }
 
     /// A file of this name and size has become a film a moment ago.
@@ -294,6 +315,7 @@ impl Films {
     fn make(&self, file: &str, to: &Path, said: &Path) -> Result<(), &'static str> {
         const MISSING: &str = "Na počítači so stenou chýba ffmpeg, bez neho sa video nedá prerobiť";
         const FAILED: &str = "Video sa nepodarilo prerobiť";
+        const FULL: &str = "Na disku počítača so stenou nie je na toto video dosť miesta";
         let from = self.new.join(file);
         let told = self.ffmpeg().arg("-i").arg(&from).output();
         let told = told.map_err(|why| {
@@ -307,6 +329,9 @@ impl Films {
         let seconds = seconds(&told);
         if !seconds.is_none_or(|seconds| (0.0..=LONGEST).contains(&seconds)) {
             return Err("Video je dlhšie ako 10 minút, zabralo by priveľa miesta na disku");
+        }
+        if !self.has_room((seconds.unwrap_or(LONGEST) * A_SECOND) as u64) {
+            return Err(FULL);
         }
         // Into a file: a pipe that nobody reads would hold ffmpeg up.
         let out = {

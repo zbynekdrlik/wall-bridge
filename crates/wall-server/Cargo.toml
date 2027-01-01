@@ -15,6 +15,7 @@ anyhow = "1"
 axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.0" }
+fs4 = "1.1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 gpu-card = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "9213577" }
 jpeg-encoder = "0.7"

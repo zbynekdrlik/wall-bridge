@@ -16,6 +16,8 @@ pub struct Config {
     pub card: Option<String>,
     /// The program that makes films into DXV, from version 8 on.
     pub ffmpeg: PathBuf,
+    /// New films leave so much of the disk to the other programs.
+    pub keep_free_gb: u32,
     /// Without it nothing is sent.
     pub ndi: Option<Ndi>,
     /// As the whole rig calls it, for dcontroller.
@@ -39,6 +41,7 @@ impl Default for Config {
             port: PORT,
             card: None,
             ffmpeg: "ffmpeg".into(),
+            keep_free_gb: 20,
             ndi: None,
             machine: None,
         }
@@ -104,6 +107,7 @@ mod tests {
 port = 18930
 card = "4060"
 ffmpeg = "ffmpeg8"
+keep_free_gb = 50
 
 [ndi]
 name = "wall"
@@ -119,6 +123,7 @@ addresses = ["10.77.9.26"]
             port: 18930,
             card: Some("4060".into()),
             ffmpeg: "ffmpeg8".into(),
+            keep_free_gb: 50,
             ndi: Some(Ndi {
                 name: "wall".into(),
                 library: "nstack.dll".into(),
