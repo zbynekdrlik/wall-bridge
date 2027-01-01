@@ -236,7 +236,7 @@ impl Films {
             }
         };
         let media = self.store.folder("media");
-        let mut names = (1..).map(|number| match number {
+        let mut names = (1..=u16::MAX).map(|number| match number {
             1 => format!("{title}.{end}"),
             _ => format!("{title} ({number}).{end}"),
         });
