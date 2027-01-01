@@ -936,7 +936,7 @@ fn stripes_of_one_point_become_an_even_grey() {
     let card = card.as_ref().unwrap();
     for width in [128, 256, 512, 1024] {
         let stripes = card.picture([width, 32], Form::Opaque, |x, _| {
-            if x % 2 == 0 { BLACK } else { WHITE }
+            if x.is_multiple_of(2) { BLACK } else { WHITE }
         });
         for moved in [0.0, 0.3, 0.5, 1.0] {
             let left = moved / width as f32;

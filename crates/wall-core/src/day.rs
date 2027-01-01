@@ -78,7 +78,7 @@ impl Day {
 
 /// How many days a month has. None when there is no such month.
 fn days_of(year: u16, month: u8) -> Option<u8> {
-    let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let is_leap = year.is_multiple_of(if year.is_multiple_of(100) { 400 } else { 4 });
     match month {
         2 if is_leap => Some(29),
         2 => Some(28),
