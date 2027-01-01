@@ -112,7 +112,8 @@ jobs:
         run: |
           git diff origin/main...HEAD -- crates/layers crates/spout-in crates/wb-core > pr.diff
           if [ ! -s pr.diff ]; then echo "no changes of the pure crates vs main"; exit 0; fi
-          cargo mutants $COVERAGE_CRATES --in-diff pr.diff --baseline=skip --test-tool=nextest --jobs 2 --shard ${{ matrix.shard }}/4 -- --all-targets
+          # The tests of a crate take 11 s at most; a change that hangs them costs 300 s without a limit.
+          cargo mutants $COVERAGE_CRATES --in-diff pr.diff --baseline=skip --timeout 60 --test-tool=nextest --jobs 2 --shard ${{ matrix.shard }}/4 -- --all-targets
 
   version:
     runs-on: ubuntu-latest

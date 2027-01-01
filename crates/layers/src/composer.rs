@@ -93,7 +93,7 @@ impl Composer {
                 entries: &entries,
             })
         };
-        let both = stages | wgpu::ShaderStages::VERTEX;
+        let both = stages.union(wgpu::ShaderStages::VERTEX);
         let stored = buffer(wgpu::BufferBindingType::Storage { read_only: true });
         let layers = group("layers", &[(both, stored), (stages, sampler)]);
         let picture = group("picture", &[(stages, texture)]);
@@ -352,7 +352,7 @@ impl Composer {
                 dimension: wgpu::TextureDimension::D2,
                 format: FINE,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                    .union(wgpu::TextureUsages::TEXTURE_BINDING),
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             });
@@ -473,7 +473,6 @@ fn begin<'a>(
     clear: wgpu::Color,
 ) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: None,
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view: to,
             depth_slice: None,

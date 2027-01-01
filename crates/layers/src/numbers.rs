@@ -148,6 +148,25 @@ mod tests {
     }
 
     #[test]
+    fn a_place_needs_numbers_and_a_size() {
+        let (nan, far) = (f32::NAN, f32::INFINITY);
+        for (at, is_valid) in [
+            (place(-3.0, -4.0, 0.1, 0.1, -90.0), true),
+            (place(nan, 0.0, 1.0, 1.0, 0.0), false),
+            (place(0.0, far, 1.0, 1.0, 0.0), false),
+            (place(0.0, 0.0, far, 1.0, 0.0), false),
+            (place(0.0, 0.0, 1.0, nan, 0.0), false),
+            (place(0.0, 0.0, 1.0, 1.0, nan), false),
+            (place(0.0, 0.0, 0.0, 1.0, 0.0), false),
+            (place(0.0, 0.0, -1.0, 1.0, 0.0), false),
+            (place(0.0, 0.0, 1.0, 0.0, 0.0), false),
+            (place(0.0, 0.0, 1.0, -1.0, 0.0), false),
+        ] {
+            assert_eq!(valid(&at), is_valid, "{at:?}");
+        }
+    }
+
+    #[test]
     fn what_has_no_size_no_share_or_no_part_is_not_drawn() {
         let layer = Layer {
             picture: Picture::colour([1.0; 3]),
