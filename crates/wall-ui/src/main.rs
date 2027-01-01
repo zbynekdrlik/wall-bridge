@@ -78,7 +78,7 @@ fn words(notice: Notice<'_, Wall>) -> String {
         Notice::Refused(error) => match error.code {
             // The page says it with what it was, and offers it again.
             Code::Changed => "",
-            Code::NotFound => "To už na stene nie je, niekto to medzitým zmenil",
+            Code::NotFound => "To už tu nie je, niekto to medzitým zmenil",
             Code::NotSaved => "Nedá sa to uložiť, disk počítača so stenou odmieta zápis",
             Code::Off => "Stena je vypnutá, najprv ju zapni",
             Code::Unavailable => "Program steny neodpovedá, skús to znova",

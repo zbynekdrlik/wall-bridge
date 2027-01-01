@@ -174,10 +174,11 @@ test("a film of an earlier day that is taken away cannot be kept, and the page s
       socket.send(String(message).replace(/"media":\[[^\]]*\]/, '"media":["red.mov"]')),
     );
   });
-  const args = { day: "2034-01-01", scene: "kazen", element: "film", value: "green.mov", was: null };
+  // Before the days of the other tests, so that nothing was chosen earlier.
+  const args = { day: "2028-01-02", scene: "kazen", element: "film", value: "green.mov", was: null };
   const chosen = await page.request.post("/api/v1/command", { data: { name: "choose", args } });
   expect(chosen.ok()).toBe(true);
-  await prepareFor(page, "2034-01-08");
+  await prepareFor(page, "2028-01-09");
   await expect(card(page, "Kázeň")).toContainText("chýba film");
   await expect(page.getByText("Vybraný film už v počítači nie je.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Nechať ako minule" })).toBeHidden();

@@ -18,6 +18,7 @@ import ctypes
 import json
 import multiprocessing
 import os
+import signal
 import sys
 import time
 from datetime import datetime, timezone
@@ -145,6 +146,8 @@ def main() -> int:
     p.add_argument("--every", type=float, default=10, help="seconds from one still to the next")
     p.add_argument("sources", nargs="+", help="NDI source names")
     args = p.parse_args()
+    # Ended so, it goes through the end of Python, which ends the receivers too.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     log = Log(args.log_dir)
     log.write("-", "start", sources=args.sources, stall_s=STALL_S, pid=os.getpid())
     watchers = []

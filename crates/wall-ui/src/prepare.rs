@@ -63,7 +63,7 @@ pub fn Prepare() -> impl IntoView {
             is_current
             beside=move |state, named| {
                 let content = Content::of(state, page.day.get(), named);
-                (content.words(), matches!(content, Content::Old | Content::Never))
+                (content.words(), matches!(content, Content::Old | Content::Never | Content::Gone))
             }
         />
         <crate::Troubles />
@@ -128,6 +128,12 @@ fn Parts(scene: String) -> impl IntoView {
                 <h2>"Obsah je z minula"</h2>
                 <p class="hint">"Zmeň, čo treba, alebo povedz, že platí aj na tento deň."</p>
                 <button type="button" class="ws-button" on:click=keep>"Nechať ako minule"</button>
+            </section>
+        </Show>
+        <Show when=move || content.get() == Some(Content::Gone)>
+            <section class="part">
+                <h2>"Chýba film"</h2>
+                <p class="hint">"Vybraný film už v počítači nie je. Vyber iný, alebo ho znova nahraj."</p>
             </section>
         </Show>
         <For each=move || elements.get() key=|(spot, source)| (spot.clone(), format!("{source:?}")) children=part />

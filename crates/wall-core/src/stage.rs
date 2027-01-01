@@ -198,9 +198,10 @@ impl Stage {
                     (one.element, one.time) = (element.clone(), time);
                     one.look = look.clone();
                 }
-                match goes_on {
-                    true => {}
-                    false if Some(index) == same => one.come(at, is_apart),
+                match Some(index) == same {
+                    true if goes_on => {}
+                    true => one.come(at, is_apart),
+                    false if goes_on && one.is_leaving() => {}
                     false => one.leave(at, time, is_apart),
                 }
             }

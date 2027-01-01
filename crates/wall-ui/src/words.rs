@@ -42,6 +42,8 @@ pub enum Content {
     Old,
     /// Nothing was ever chosen.
     Never,
+    /// A film that was chosen is not there any more.
+    Gone,
 }
 
 impl Content {
@@ -50,9 +52,18 @@ impl Content {
         if elements.peek().is_none() {
             return Content::Fixed;
         }
-        let chosen = |element: &Element| state.days.chosen(day, &named.key, &element.name);
-        let from = elements.filter_map(chosen).map(|chosen| chosen.from).max();
-        match from {
+        let mut last = None;
+        for element in elements {
+            let Some(chosen) = state.days.chosen(day, &named.key, &element.name) else {
+                continue;
+            };
+            let is_film = matches!(element.source, Source::File(_));
+            if is_film && !state.media.iter().any(|film| film == chosen.value) {
+                return Content::Gone;
+            }
+            last = last.max(Some(chosen.from));
+        }
+        match last {
             Some(from) if from == day => Content::Done,
             Some(_) => Content::Old,
             None => Content::Never,
@@ -65,6 +76,7 @@ impl Content {
             Content::Done => "pripravená",
             Content::Old => "z minula",
             Content::Never => "nepripravená",
+            Content::Gone => "chýba film",
         }
     }
 }
