@@ -88,16 +88,17 @@ Elements belong together by their name. The same source, place and appearance in
 
 ### Task 4: a moment as a picture
 
-**Files:** create `crates/wall-draw/{Cargo.toml,src/{lib,films,pictures,text}.rs}`, `crates/wall-draw/tests/wall.rs`. From `wall-proof` the film and the text move here.
+**Files:** create `crates/wall-draw/{Cargo.toml,src/{lib,reels,lines,letters,still}.rs}`, `crates/wall-draw/tests/wall.rs`. `wall-proof` keeps its own film and text until its 30 minutes are over; then the whole crate goes.
 
-**Produces:** `Wall::new(&Card, media: &Path, fonts: &Path)`, `Wall::draw(&mut self, encoder, to: &TextureView, shown: &[Shown], look: &Look, seconds: f64) -> Vec<Trouble>`, `Wall::still(&mut self, scene: &Scene, look: &Look) -> Result<Still, _>` for the page's preview.
+**Produces:** `Wall::new(&Card, media: &Path, fonts: &Path)`, `Wall::get_ready(&mut self, elements: &[&Element], look: &Look) -> bool`, `Wall::draw(&mut self, encoder, to: &TextureView, shown: &[Shown], look: &Look, now: f64) -> Vec<Trouble>`, `Stills::new(&Card, media, fonts)`, `Stills::take(&mut self, scene: &Scene, look: &Look) -> Result<(Still, Vec<Trouble>), GpuError>` for the page's preview, on a card of its own. `Stage::lacks(&scene)` says which elements a scene still needs.
 
-- Films and pictures are opened on a thread of their own; an element without its picture yet is left out, and a scene waits up to 1 s for its films before it starts.
-- A text is set as large as its style says, and smaller until it fits into its box; a letter never lies on a seam between two screens (`look.seam` on each side), unless the element is larger than one screen and its text has no gap there. It is painted once and kept until the words, the style or the box change.
-- Outline and shadow: outline from the distance field of `lettering` (`Setting.over`), shadow by `layers`.
+- Films and stills are read on a thread of their own, letters painted on another; an element without its picture yet is left out. Before a scene comes, the program asks `get_ready` at each picture, for at most 1 s.
+- A text is set as large as its style says, and smaller until it fits into its box. No letter ever lies on an edge between two screens: the words make room for it, and a single word that is too wide gets smaller. Who wants a letter on each screen writes three elements.
+- The text is painted once and kept until the words, the style, the box or the seam change. The outline comes from the distance fields of `lettering`, the shadow from `layers`. A font that is not there is replaced by another one, and that is told.
+- Elements that turn into each other are put together by adding, in a picture of their own, and laid over what is under them.
 
-- [ ] Tests on the software card: a film covers its box without being stretched, and is seen whole with `Whole`; the words of a text lie inside its box for 1, 20 and 400 letters, one endless word and none; no light point within the seam for a text over two screens; a film that is not there is a `Trouble` with its name and the rest is drawn; the still of a scene is the same as the wall after its fade.
-- [ ] See them fail, write it, see them pass, commit.
+- [x] Tests on the software card: a picture covers its place without being stretched, and is seen whole with `Whole`; letters lie inside their box for 1, 20 and 400 letters, one endless word and none; no light point on an edge of a screen; a film that is not there is a `Trouble` with its name and the rest is drawn; the still of a scene is the same as the wall after its fade; a change shows nothing of what is under it.
+- [x] See them fail, write it, see them pass, commit.
 
 ### Task 5: the program
 

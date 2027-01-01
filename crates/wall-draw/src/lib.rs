@@ -1,0 +1,311 @@
+//! Draws what is on the wall at a moment.
+//!
+//! Whoever draws waits for nobody: films are read and letters are painted on threads of their own.
+//! Before a scene comes, [`Wall::get_ready`] says whether all of it is there.
+
+mod letters;
+mod lines;
+mod reels;
+mod still;
+
+use gpu_card::Card;
+use layers::{Blend, Composer, Cut, Form, Ground, Layer, LayerError, Picture, Share};
+use letters::Letters;
+use reels::{Frame, Reels, Which};
+use std::path::Path;
+pub use still::Stills;
+use wall_core::{CANVAS, Colour, Element, Fit, Look, Paint, Place, Shadow, Shown, Source, Style};
+
+/// The numbers of a picture of the wall.
+pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// Why an element is not as it should be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trouble {
+    pub element: String,
+    pub what: String,
+}
+
+/// What is needed to draw the wall, kept from one picture to the next.
+pub struct Wall {
+    card: Card,
+    composer: Composer,
+    reels: Reels,
+    letters: Letters,
+    /// In which the elements of one change are put together, one for each change at the same time.
+    changes: Vec<(wgpu::TextureView, Picture)>,
+}
+
+impl Wall {
+    /// The films and stills lie in `media`, the fonts in `fonts`.
+    pub fn new(card: &Card, media: &Path, fonts: &Path) -> Result<Wall, String> {
+        let size = CANVAS.map(|side| side as u32);
+        let composer = Composer::new(&card.device, size, FORMAT).map_err(|why| why.to_string())?;
+        Ok(Wall {
+            card: card.clone(),
+            composer,
+            reels: Reels::new(card, media),
+            letters: Letters::new(card, fonts),
+            changes: Vec::new(),
+        })
+    }
+
+    /// Opens the films of these elements and paints their letters. True when all of them can be drawn,
+    /// or never will be. To be asked again before each picture until then.
+    pub fn get_ready(&mut self, elements: &[&Element], look: &Look) -> bool {
+        let mut is_ready = |element: &Element| match &element.source {
+            Source::File(file) => {
+                let which = Which {
+                    element: &element.name,
+                    file,
+                    since: None,
+                };
+                let frame = self.reels.at(which, &element.place, 0.0);
+                !matches!(frame, Ok(None))
+            }
+            Source::Text(text) => {
+                let style = element
+                    .style
+                    .as_ref()
+                    .and_then(|name| look.styles.get(name));
+                style.is_none_or(|style| {
+                    let written = self.letters.text(text, style, &element.place, look.seam);
+                    written.is_done
+                })
+            }
+            Source::Colour(_) | Source::Live(_) | Source::Words(_) => true,
+        };
+        // All of them have to begin, so this does not stop at the first one.
+        elements.iter().filter(|element| !is_ready(element)).count() == 0
+    }
+
+    /// Writes the work for one picture into `encoder`. What is not there yet is left out.
+    pub fn draw(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        to: &wgpu::TextureView,
+        shown: &[Shown],
+        look: &Look,
+        now: f64,
+    ) -> Vec<Trouble> {
+        let mut troubles = Vec::new();
+        // Those that turn into each other are together.
+        let mut groups: Vec<Vec<Layer>> = Vec::with_capacity(shown.len());
+        for one in shown {
+            let mut tell = |what| {
+                troubles.push(Trouble {
+                    element: one.element.name.clone(),
+                    what,
+                });
+            };
+            let layer = self.layer(one, look, now, &mut tell);
+            let layer = layer.unwrap_or_else(|why| {
+                tell(why);
+                None
+            });
+            match groups.last_mut().filter(|_| one.adds) {
+                Some(group) => group.extend(layer),
+                None => groups.push(layer.into_iter().collect()),
+            }
+        }
+        self.reels.forget();
+        self.letters.forget();
+
+        let mut layers = Vec::with_capacity(groups.len());
+        let mut changes = 0;
+        for mut group in groups {
+            if group.len() > 1 {
+                group.iter_mut().for_each(|layer| layer.blend = Blend::Add);
+                match self.change(encoder, changes, &group) {
+                    Ok(layer) => {
+                        group = vec![layer];
+                        changes += 1;
+                    }
+                    Err(why) => troubles.push(Trouble {
+                        element: String::new(),
+                        what: why.to_string(),
+                    }),
+                }
+            }
+            layers.extend(group);
+        }
+        self.composer.draw(encoder, to, Ground::Black, &layers);
+        troubles
+    }
+
+    /// Puts the elements of a change together into a picture as large as the wall.
+    fn change(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        number: usize,
+        group: &[Layer],
+    ) -> Result<Layer, LayerError> {
+        let size = CANVAS.map(|side| side as u32);
+        if number == self.changes.len() {
+            let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+            let texture = self.card.target("a change", FORMAT, size, usage);
+            let picture = Picture::new(&texture, size, Form::Multiplied)?;
+            let view = texture.create_view(&Default::default());
+            self.changes.push((view, picture));
+        }
+        let (view, picture) = &self.changes[number];
+        self.composer.draw(encoder, view, Ground::Nothing, group);
+        Ok(Layer {
+            picture: picture.clone(),
+            place: layers::Place {
+                width: CANVAS[0],
+                height: CANVAS[1],
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    }
+
+    /// Nothing when it is not there yet. `tell` gets what is not as it should be, although it is seen.
+    fn layer(
+        &mut self,
+        one: &Shown,
+        look: &Look,
+        now: f64,
+        tell: &mut impl FnMut(String),
+    ) -> Result<Option<Layer>, String> {
+        let element = one.element;
+        let mut shadow = element.paint.shadow;
+        let (picture, place, cut) = match &element.source {
+            Source::File(file) => {
+                let which = Which {
+                    element: &element.name,
+                    file,
+                    since: Some(one.since),
+                };
+                let frame = self.reels.at(which, &element.place, now);
+                let Some(Frame { picture, size }) = frame? else {
+                    return Ok(None);
+                };
+                let (place, cut) = fit(element.fit, &element.place, size);
+                (picture, place, cut)
+            }
+            Source::Text(text) => {
+                let style = style(element, look)?;
+                shadow = shadow.or(style.shadow);
+                let written = (self.letters).text(text, style, &element.place, look.seam);
+                if let Some(what) = written.trouble {
+                    tell(what.into());
+                }
+                let Some((picture, place)) = written.picture else {
+                    return Ok(None);
+                };
+                let place = turned(place, &element.place);
+                (picture.clone(), place, Cut::default())
+            }
+            Source::Colour(colour) => {
+                let picture = Picture::colour(number(*colour));
+                (picture, element.place, Cut::default())
+            }
+            // From other programs: they come with step 3 of #69.
+            Source::Live(_) | Source::Words(_) => return Ok(None),
+        };
+        Ok(Some(Layer {
+            picture,
+            place: layers::Place {
+                left: place.left,
+                top: place.top,
+                width: place.width,
+                height: place.height,
+                turn: place.turn,
+            },
+            cut,
+            blend: Blend::Over,
+            share: share(one.share * element.paint.share),
+            look: painted(&element.paint, shadow),
+        }))
+    }
+}
+
+fn style<'a>(element: &Element, look: &'a Look) -> Result<&'a Style, String> {
+    let name = element.style.as_deref().unwrap_or_default();
+    let style = look.styles.get(name);
+    style.ok_or_else(|| format!("štýl písma „{name}“ vo vzhľade nie je"))
+}
+
+fn painted(paint: &Paint, shadow: Option<Shadow>) -> layers::Look {
+    layers::Look {
+        brightness: paint.brightness,
+        contrast: paint.contrast,
+        saturation: paint.saturation,
+        tint: paint.tint.map(number),
+        blur: paint.blur,
+        soft: paint.soft,
+        vignette: paint.vignette.map(|dark| layers::Vignette {
+            from: dark.from,
+            to: dark.to,
+            share: dark.share,
+        }),
+        shadow: shadow.map(|shadow| layers::Shadow {
+            right: shadow.right,
+            down: shadow.down,
+            blur: shadow.blur,
+            colour: number(shadow.colour),
+            share: share(shadow.share),
+        }),
+    }
+}
+
+fn number(Colour(colour): Colour) -> [f32; 3] {
+    colour.map(|number| f32::from(number) / 255.0)
+}
+
+fn share(part: f32) -> Share {
+    const ALL: f32 = 65536.0;
+    Share::of((part.max(0.0) * ALL).round() as u64, ALL as u64)
+}
+
+/// Where a picture of this size lies, and the part of it that is seen. It is never stretched.
+fn fit(fit: Fit, place: &Place, [width, height]: [f32; 2]) -> (Place, Cut) {
+    let scales = [place.width / width, place.height / height];
+    match fit {
+        Fit::Cover => {
+            let scale = scales[0].max(scales[1]);
+            // The part that is too much on each side, of the whole side.
+            let [across, down] = scales.map(|side| (1.0 - side / scale) / 2.0);
+            let cut = Cut {
+                left: across,
+                top: down,
+                right: 1.0 - across,
+                bottom: 1.0 - down,
+            };
+            (*place, cut)
+        }
+        Fit::Whole => {
+            let scale = scales[0].min(scales[1]);
+            let (width, height) = (width * scale, height * scale);
+            let place = Place {
+                left: place.left + (place.width - width) / 2.0,
+                top: place.top + (place.height - height) / 2.0,
+                width,
+                height,
+                turn: place.turn,
+            };
+            (place, Cut::default())
+        }
+    }
+}
+
+/// Letters turn around the middle of their box, not around their own.
+fn turned(letters: &Place, place: &Place) -> Place {
+    let middle = |place: &Place| {
+        [
+            place.left + place.width / 2.0,
+            place.top + place.height / 2.0,
+        ]
+    };
+    let (own, [x, y]) = (middle(letters), middle(place));
+    let (right, down) = (own[0] - x, own[1] - y);
+    let (sin, cos) = place.turn.to_radians().sin_cos();
+    Place {
+        left: letters.left - right + right * cos - down * sin,
+        top: letters.top - down + right * sin + down * cos,
+        turn: place.turn,
+        ..*letters
+    }
+}

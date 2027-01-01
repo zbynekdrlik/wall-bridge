@@ -3805,6 +3805,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "wall-draw"
+version = "1.0.7"
+dependencies = [
+ "bytemuck",
+ "film-source",
+ "gpu-card",
+ "layers",
+ "lettering",
+ "tempfile",
+ "wall-core",
+ "wgpu",
+]
+
+[[package]]
 name = "wall-proof"
 version = "1.0.7"
 dependencies = [

@@ -148,6 +148,17 @@ impl Stage {
         }
     }
 
+    /// What of this scene is not on the wall yet. Its films have to be open before the scene can come.
+    pub fn lacks<'a>(&self, scene: &'a Scene) -> Vec<&'a Element> {
+        let is_there = |element: &&Element| {
+            let mut ones = self.ones.iter();
+            ones.any(|one| one.element.name == element.name && one.looks_like(element))
+        };
+        (scene.elements.iter())
+            .filter(|element| !is_there(element))
+            .collect()
+    }
+
     /// A verse came, or went: some elements give way to it.
     pub fn cover(&mut self, is_covered: bool, at: f64) {
         if self.covered == is_covered {

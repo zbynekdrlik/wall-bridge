@@ -295,3 +295,14 @@ fn a_scene_that_comes_under_a_verse_has_given_way_already() {
     stage.cover(false, 20.0);
     is(&stage, 21.0, &[("title", 1.0, false)]);
 }
+
+#[test]
+fn a_scene_lacks_what_is_not_there_just_like_it() {
+    let mut stage = Stage::default();
+    stage.go(scene(1.0, &[file("film", "a"), colour("logo")]), 0.0);
+    let mut moved = colour("logo");
+    moved.place.top = 1.0;
+    let next = scene(1.0, &[file("film", "a"), file("other", "a"), moved]);
+    let lacks: Vec<_> = stage.lacks(&next).iter().map(|one| &*one.name).collect();
+    assert_eq!(lacks, ["other", "logo"]);
+}
