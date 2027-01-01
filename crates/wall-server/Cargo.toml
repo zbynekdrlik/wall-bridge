@@ -1,0 +1,16 @@
+[package]
+name = "wall-server"
+description = "Keeps the scenes of the wall, draws them and sends them, and has the page where they are prepared"
+version.workspace = true
+edition = "2024"
+
+[dependencies]
+serde = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["sync"] }
+toml = "0.8"
+tracing = "0.1"
+wall-core = { path = "../wall-core" }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,297 @@
+//! The files of the wall, in a real folder.
+
+use std::fs;
+use std::path::Path;
+use tempfile::TempDir;
+use wall_core::{Colour, Day, Source, Style};
+use wall_server::store::{SaveError, Store};
+
+const LOOK: &str = "seam = 10\n[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
+const UVITANIE: &str = "name = \"Uvítanie\"\norder = 20\n\
+    [[element]]\nname = \"film\"\nfile = \"a.mov\"\nplace = [0, 0, 2580, 360]\nprepared = true\n\
+    [[element]]\nname = \"nadpis\"\ntext = \"VITAJTE\"\nstyle = \"nadpis\"\nplace = [0, 0, 860, 360]\nprepared = true\n\
+    [[element]]\nname = \"meno\"\ntext = \"\"\nstyle = \"nadpis\"\nplace = [0, 300, 860, 60]\nprepared = true\n";
+
+fn day(text: &str) -> Day {
+    text.parse().unwrap()
+}
+
+fn folder() -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["scenes", "days", "media"] {
+        fs::create_dir(dir.path().join(name)).unwrap();
+    }
+    fs::write(dir.path().join("look.toml"), LOOK).unwrap();
+    fs::write(dir.path().join("scenes/uvitanie.toml"), UVITANIE).unwrap();
+    fs::write(dir.path().join("media/a.mov"), "film").unwrap();
+    dir
+}
+
+/// What a fresh start finds for the title of 3.1.
+fn title(dir: &Path) -> Option<String> {
+    let book = Store::open(dir).unwrap().now();
+    let chosen = book.days.chosen(day("2027-01-03"), "uvitanie", "nadpis")?;
+    Some(chosen.value.into())
+}
+
+fn choose(store: &Store, element: &str, value: &str, was: Option<&str>) -> Result<(), SaveError> {
+    store.choose(day("2027-01-03"), "uvitanie", element, value, was)
+}
+
+fn old(dir: &Path, begin: &str) -> Vec<String> {
+    let names = fs::read_dir(dir.join("old")).unwrap();
+    let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let mut names: Vec<_> = names.filter(|name| name.starts_with(begin)).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_folder_is_read_as_it_is() {
+    let dir = folder();
+    fs::write(
+        dir.path().join("scenes/blank.toml"),
+        "name = \"Čierna\"\norder = 10\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("days/2026-12-27.toml"),
+        "[uvitanie]\nnadpis = \"X\"\n",
+    )
+    .unwrap();
+    for (name, is_medium) in [
+        ("b.PNG", true),
+        ("c.jpg", true),
+        ("n.txt", false),
+        (".d.mov", false),
+    ] {
+        fs::write(dir.path().join("media").join(name), "x").unwrap();
+        let book = Store::open(dir.path()).unwrap().now();
+        assert_eq!(
+            book.media.iter().any(|medium| medium == name),
+            is_medium,
+            "{name}"
+        );
+    }
+    let book = Store::open(dir.path()).unwrap().now();
+    assert_eq!(book.troubles, []);
+    assert_eq!(book.look.seam, 10.0);
+    let names: Vec<_> = book
+        .in_order()
+        .map(|(key, scene)| (key, scene.name.as_str()))
+        .collect();
+    assert_eq!(names, [("blank", "Čierna"), ("uvitanie", "Uvítanie")]);
+    assert_eq!(title(dir.path()).as_deref(), Some("X"));
+}
+
+/// The first start ever: the folders are made, and nothing is there.
+#[test]
+fn an_empty_folder_is_a_beginning() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("wall");
+    let book = Store::open(&home).unwrap().now();
+    assert!(book.scenes.is_empty() && book.media.is_empty());
+    assert_eq!(book.troubles.len(), 0, "{:?}", book.troubles);
+    for name in ["scenes", "days", "media", "fonts", "old"] {
+        assert!(home.join(name).is_dir(), "{name}");
+    }
+}
+
+#[test]
+fn what_is_chosen_is_there_after_a_new_start() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    let mut changes = store.changes();
+    choose(&store, "nadpis", "POKOJ VÁM", None).unwrap();
+    assert!(changes.has_changed().unwrap());
+    let book = changes.borrow_and_update().clone();
+    let chosen = book
+        .days
+        .chosen(day("2027-01-03"), "uvitanie", "nadpis")
+        .unwrap();
+    assert_eq!(chosen.value, "POKOJ VÁM");
+    assert_eq!(title(dir.path()).as_deref(), Some("POKOJ VÁM"));
+}
+
+#[test]
+fn two_people_who_write_the_same_field_are_told() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    choose(&store, "nadpis", "PRVÝ", None).unwrap();
+    // The second one still saw an empty field.
+    let refused = choose(&store, "nadpis", "DRUHÝ", None).unwrap_err();
+    assert!(
+        matches!(&refused, SaveError::Changed(now) if now == "PRVÝ"),
+        "{refused:?}"
+    );
+    assert!(refused.to_string().contains("PRVÝ"));
+    // Another element is another matter.
+    choose(&store, "film", "b.mov", None).unwrap();
+    choose(&store, "nadpis", "DRUHÝ", Some("PRVÝ")).unwrap();
+    assert_eq!(title(dir.path()).as_deref(), Some("DRUHÝ"));
+    // What was seen can also be from the Sunday before.
+    fs::write(
+        dir.path().join("days/2026-12-27.toml"),
+        "[uvitanie]\nmeno = \"Z MINULA\"\n",
+    )
+    .unwrap();
+    store.look_again();
+    let other = |was| store.choose(day("2027-01-03"), "uvitanie", "meno", "NOVÉ", was);
+    assert!(matches!(other(None), Err(SaveError::Changed(_))));
+}
+
+#[test]
+fn only_what_a_scene_lets_people_prepare_can_be_chosen() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    let on = day("2027-01-03");
+    for (scene, element) in [
+        ("uvitanie", "logo"),
+        ("iná", "nadpis"),
+        ("../look", "nadpis"),
+    ] {
+        let refused = store.choose(on, scene, element, "x", None).unwrap_err();
+        assert!(
+            matches!(refused, SaveError::Nothing(..)),
+            "{scene} {element}: {refused:?}"
+        );
+    }
+    assert!(!dir.path().join("days/2027-01-03.toml").exists());
+}
+
+#[test]
+fn a_style_is_changed_and_the_rest_of_the_look_stays() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    let was = store.now().look.styles["nadpis"].clone();
+    let yellow = Style {
+        colour: Colour([255, 255, 0]),
+        ..was.clone()
+    };
+    store.style("nadpis", yellow.clone(), &was).unwrap();
+    let again = store.style("nadpis", was.clone(), &was).unwrap_err();
+    assert!(matches!(again, SaveError::Changed(_)), "{again:?}");
+    assert!(matches!(
+        store.style("iný", was.clone(), &was),
+        Err(SaveError::Nothing(..))
+    ));
+    let look = Store::open(dir.path()).unwrap().now().look.clone();
+    assert_eq!((look.seam, &look.styles["nadpis"]), (10.0, &yellow));
+}
+
+#[test]
+fn the_file_before_is_kept_and_thirty_of_them() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    choose(&store, "nadpis", "0", None).unwrap();
+    assert_eq!(old(dir.path(), "days-"), [""; 0]);
+    for round in 1..=33 {
+        let was = (round - 1).to_string();
+        choose(&store, "nadpis", &round.to_string(), Some(&was)).unwrap();
+    }
+    let kept = old(dir.path(), "days-2027-01-03.");
+    assert_eq!(kept.len(), 30);
+    let read = |name: &String| fs::read_to_string(dir.path().join("old").join(name)).unwrap();
+    assert!(read(&kept[0]).contains("\"3\""), "{}", read(&kept[0]));
+    assert!(read(&kept[29]).contains("\"32\""), "{}", read(&kept[29]));
+    assert!(
+        !fs::read_dir(dir.path().join("days")).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_none_or(|end| end != "toml")
+        })
+    );
+}
+
+#[test]
+fn a_broken_file_leaves_the_last_good_one() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    let scene = dir.path().join("scenes/uvitanie.toml");
+    fs::write(&scene, "name = \"Uvítanie\"\nstlye = 1\n").unwrap();
+    store.look_again();
+    let book = store.now();
+    assert_eq!(book.scenes["uvitanie"].elements.len(), 3);
+    let [trouble] = &book.troubles[..] else {
+        panic!("{:?}", book.troubles)
+    };
+    assert_eq!(trouble.file, "scenes/uvitanie.toml");
+    assert!(trouble.what.contains("stlye"), "{}", trouble.what);
+    // It is made right again.
+    fs::write(&scene, UVITANIE.replace("VITAJTE", "AHOJTE")).unwrap();
+    store.look_again();
+    assert_eq!(store.now().troubles, []);
+    let title = &store.now().scenes["uvitanie"].elements[1].source;
+    assert_eq!(*title, Source::Text("AHOJTE".into()));
+}
+
+/// The program starts while a file is broken: what was there before the last save counts.
+#[test]
+fn a_file_that_is_broken_at_the_start_comes_from_the_old_ones() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    for (value, was) in [("1", None), ("2", Some("1")), ("3", Some("2"))] {
+        choose(&store, "nadpis", value, was).unwrap();
+    }
+    let was = store.now().look.styles["nadpis"].clone();
+    let large = Style {
+        size: 99.0,
+        ..was.clone()
+    };
+    store.style("nadpis", large, &was).unwrap();
+    drop(store);
+    fs::write(dir.path().join("days/2027-01-03.toml"), "[uvit").unwrap();
+    fs::write(dir.path().join("look.toml"), "[style").unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    assert_eq!(store.now().troubles.len(), 2);
+    assert_eq!(store.now().look.styles["nadpis"], was);
+    assert_eq!(title(dir.path()).as_deref(), Some("2"));
+    // A broken file is never written over without being kept.
+    choose(&store, "nadpis", "4", Some("2")).unwrap();
+    let kept = old(dir.path(), "days-");
+    let last = fs::read_to_string(dir.path().join("old").join(kept.last().unwrap())).unwrap();
+    assert_eq!(last, "[uvit");
+}
+
+#[test]
+fn what_is_wrong_in_a_scene_is_told_and_the_scene_is_there() {
+    let dir = folder();
+    fs::write(dir.path().join("look.toml"), "seam = 10\n").unwrap();
+    fs::write(dir.path().join("days/nedela.toml"), "").unwrap();
+    let book = Store::open(dir.path()).unwrap().now();
+    assert!(book.scenes.contains_key("uvitanie"));
+    let files: Vec<_> = book
+        .troubles
+        .iter()
+        .map(|trouble| trouble.file.as_str())
+        .collect();
+    // Two texts of the scene have no style now.
+    let scene = "scenes/uvitanie.toml";
+    assert_eq!(files, [scene, scene, "days/nedela.toml"]);
+    assert!(
+        book.troubles[0].what.contains("nadpis"),
+        "{}",
+        book.troubles[0].what
+    );
+}
+
+#[test]
+fn a_change_by_hand_is_seen_and_nothing_else_is_told() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    let mut changes = store.changes();
+    store.look_again();
+    assert!(!changes.has_changed().unwrap());
+    fs::write(dir.path().join("scenes/nova.toml"), "name = \"Nová\"\n").unwrap();
+    store.look_again();
+    assert!(changes.has_changed().unwrap());
+    assert!(changes.borrow_and_update().scenes.contains_key("nova"));
+    fs::remove_file(dir.path().join("scenes/nova.toml")).unwrap();
+    fs::write(dir.path().join("media/b.mov"), "film").unwrap();
+    store.look_again();
+    let book = changes.borrow_and_update().clone();
+    assert!(!book.scenes.contains_key("nova"));
+    assert_eq!(book.media, ["a.mov", "b.mov"]);
+}

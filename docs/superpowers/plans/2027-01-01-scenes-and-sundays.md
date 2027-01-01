@@ -83,8 +83,8 @@ Elements belong together by their name. The same source, place and appearance in
 
 **Produces:** `Store::open(dir) -> Store`, `Store::now() -> Arc<Book>` (look, scenes, days, media, and what is wrong), `Store::changes() -> watch::Receiver<Arc<Book>>`, `Store::look_again()` (called every 2 s), `Store::choose(day, scene, element, value, was)`, `Store::style(name, style, was)`. Who saves says what they saw there before (`was`); when something else is there now it is `SaveError::Changed` with what is there, so two people who prepare different things never meet, and two who write the same field are told. Written beside, flushed, renamed; the file before goes to `old\<folder>-<name>.<time>.toml`, 30 of each are kept. A scene has an `order`, so the page shows them as they come in a service.
 
-- [ ] Tests on a real folder: a save is there after a new `open`; the one before is kept, the 31st goes; a broken scene file leaves the last good one in the `Book` and is named in it; a save over something that the writer did not see is refused, one of another element is not; a file changed by hand is seen.
-- [ ] See them fail, write it, see them pass, commit. `wall-server` in `PURE_CRATES`, `COVERAGE_CRATES` and the mutation gate.
+- [x] Tests on a real folder: a save is there after a new `open`; the one before is kept, the 31st goes; a broken scene file leaves the last good one in the `Book` and is named in it; a save over something that the writer did not see is refused, one of another element is not; a file changed by hand is seen.
+- [x] See them fail, write it, see them pass, commit. `wall-server` in `PURE_CRATES`, `COVERAGE_CRATES` and the mutation gate.
 
 ### Task 4: a moment as a picture
 
