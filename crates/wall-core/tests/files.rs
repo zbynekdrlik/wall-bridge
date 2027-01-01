@@ -1,0 +1,317 @@
+//! Scenes, the look and the days as people write them.
+
+use wall_core::{
+    Across, CANVAS, Colour, Day, Days, Down, Element, Fit, Look, Paint, Place, Prepared, Scene,
+    Shadow, Source, Style, Words, Wrong,
+};
+
+const KAZEN: &str = r##"
+name = "Kázeň"
+fade = 3.0
+
+[[element]]
+name = "pozadie"
+file = "Botanical Intensity Calm.mov"
+place = [-630, -900, 3840, 2160]
+prepared = true
+
+[[element]]
+name = "stmavenie"
+colour = "#000000"
+place = [1720, 0, 860, 360]
+paint = { share = 0.25 }
+
+[[element]]
+name = "nazov"
+text = "POMAZANIE, KTORÉ SME DOSTALI"
+style = "nadpis"
+place = [30, 20, 800, 320]
+turn = -0.5
+prepared = true
+gives_way = true
+fade = 0.5
+paint = { shadow = { right = 2, down = 3, blur = 4, colour = "#102030", share = 0.5 } }
+
+[[element]]
+name = "klip"
+live = "songplayer"
+place = [860, 0, 860, 360]
+fit = "whole"
+
+[[element]]
+name = "vers"
+words = "verse"
+style = "nadpis"
+place = [870, 20, 840, 250]
+"##;
+
+const LOOK: &str = r##"
+seam = 10
+
+[style.nadpis]
+font = "Roboto-Black.ttf"
+size = 90
+colour = "#ffffff"
+outline = { width = 2, colour = "#000000" }
+across = "left"
+down = "top"
+"##;
+
+fn look() -> Look {
+    toml::from_str(LOOK).unwrap()
+}
+
+fn kazen() -> Scene {
+    toml::from_str(KAZEN).unwrap()
+}
+
+fn day(text: &str) -> Day {
+    text.parse().unwrap()
+}
+
+#[test]
+fn a_scene_is_read_as_it_is_written() {
+    let scene = kazen();
+    assert_eq!((scene.name.as_str(), scene.fade), ("Kázeň", 3.0));
+    let [film, dark, title, clip, verse] = &scene.elements[..] else {
+        panic!("{scene:?}")
+    };
+    assert_eq!(
+        *film,
+        Element {
+            name: "pozadie".into(),
+            source: Source::File("Botanical Intensity Calm.mov".into()),
+            place: Place {
+                left: -630.0,
+                top: -900.0,
+                width: 3840.0,
+                height: 2160.0,
+                turn: 0.0,
+            },
+            fit: Fit::Cover,
+            style: None,
+            paint: Paint::default(),
+            prepared: true,
+            gives_way: false,
+            fade: None,
+        }
+    );
+    assert_eq!(dark.source, Source::Colour(Colour([0, 0, 0])));
+    assert_eq!(dark.paint.share, 0.25);
+    assert_eq!(
+        title.source,
+        Source::Text("POMAZANIE, KTORÉ SME DOSTALI".into())
+    );
+    assert_eq!(
+        (title.style.as_deref(), title.place.turn),
+        (Some("nadpis"), -0.5)
+    );
+    assert_eq!((title.gives_way, title.fade), (true, Some(0.5)));
+    let shadow = Shadow {
+        right: 2.0,
+        down: 3.0,
+        blur: 4.0,
+        colour: Colour([16, 32, 48]),
+        share: 0.5,
+    };
+    assert_eq!(title.paint.shadow, Some(shadow));
+    assert_eq!(
+        (&clip.source, clip.fit),
+        (&Source::Live("songplayer".into()), Fit::Whole)
+    );
+    assert_eq!(verse.source, Source::Words(Words::Verse));
+    assert_eq!(scene.check(&look()), []);
+}
+
+#[test]
+fn what_is_written_is_read_back_the_same() {
+    let text = toml::to_string(&kazen()).unwrap();
+    assert_eq!(toml::from_str::<Scene>(&text).unwrap(), kazen());
+    // What nobody set is not written.
+    assert!(
+        !text.contains("brightness") && !text.contains("fit = \"cover\""),
+        "{text}"
+    );
+    let text = toml::to_string(&look()).unwrap();
+    assert_eq!(toml::from_str::<Look>(&text).unwrap(), look());
+}
+
+#[test]
+fn a_style_has_what_is_usual_where_nothing_is_said() {
+    let style = toml::from_str::<Style>("font = \"a.ttf\"\nsize = 40\n").unwrap();
+    assert_eq!(style.colour, Colour([255; 3]));
+    assert_eq!((style.across, style.down), (Across::Middle, Down::Middle));
+    assert_eq!((style.line, style.capitals), (1.2, false));
+    assert_eq!((style.outline, style.shadow), (None, None));
+    let all = look();
+    assert_eq!(
+        (all.seam, all.styles["nadpis"].across),
+        (10.0, Across::Left)
+    );
+}
+
+fn refused(text: &str) -> String {
+    toml::from_str::<Scene>(text).unwrap_err().to_string()
+}
+
+#[test]
+fn a_slip_of_the_pen_is_refused_and_named() {
+    let with = |line: &str| {
+        format!("name = \"A\"\n[[element]]\nname = \"b\"\nplace = [0, 0, 1, 1]\n{line}\n")
+    };
+    assert!(refused(&with("text = \"a\"\nstlye = \"x\"")).contains("stlye"));
+    let both = refused(&with("text = \"a\"\nfile = \"b.mov\""));
+    assert!(both.contains("text") && both.contains("file"), "{both}");
+    let none = refused(&with(""));
+    assert!(none.contains("file") && none.contains("words"), "{none}");
+    for colour in ["red", "#12345", "#1234567", "#12345g", "123456", "#+12345"] {
+        let said = refused(&with(&format!("colour = \"{colour}\"")));
+        assert!(said.contains(colour), "{said}");
+    }
+    assert!(refused(&with("words = \"weather\"")).contains("weather"));
+}
+
+/// The scene with one element changed, and what is wrong with it then.
+fn wrong(change: impl FnOnce(&mut Scene)) -> Vec<Wrong> {
+    let mut scene = kazen();
+    change(&mut scene);
+    scene.check(&look())
+}
+
+#[test]
+fn what_cannot_be_right_is_named_with_its_element() {
+    let at = |name: &str| name.to_string();
+    let two = wrong(|s| s.elements[1].name = "pozadie".into());
+    assert_eq!(two, [Wrong::Twice(at("pozadie"))]);
+    for side in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        let flat = wrong(|s| s.elements[0].place.width = side);
+        assert_eq!(flat, [Wrong::Place(at("pozadie"))], "{side}");
+        let flat = wrong(|s| s.elements[0].place.height = side);
+        assert_eq!(flat, [Wrong::Place(at("pozadie"))], "{side}");
+    }
+    let nowhere: [fn(&mut Place); 3] = [
+        |p| p.left = f32::NAN,
+        |p| p.top = f32::INFINITY,
+        |p| p.turn = f32::NAN,
+    ];
+    for change in nowhere {
+        let found = wrong(|s| change(&mut s.elements[0].place));
+        assert_eq!(found, [Wrong::Place(at("pozadie"))]);
+    }
+    let strange = wrong(|s| s.elements[2].style = Some("iny".into()));
+    assert_eq!(strange, [Wrong::Style(at("nazov"), at("iny"))]);
+    for letters in [2, 4] {
+        let bare = wrong(|s| s.elements[letters].style = None);
+        assert_eq!(
+            bare,
+            [Wrong::NoStyle(kazen().elements[letters].name.clone())]
+        );
+    }
+    for (index, name) in [(1, "stmavenie"), (3, "klip"), (4, "vers")] {
+        let fixed = wrong(|s| s.elements[index].prepared = true);
+        assert_eq!(fixed, [Wrong::Prepared(at(name))]);
+    }
+    for fade in [-0.1, 10.1, f32::NAN] {
+        assert_eq!(wrong(|s| s.fade = fade), [Wrong::Fade(None)], "{fade}");
+        let own = wrong(|s| s.elements[0].fade = Some(fade));
+        assert_eq!(own, [Wrong::Fade(Some(at("pozadie")))], "{fade}");
+    }
+    for fade in [0.0, 10.0] {
+        assert_eq!(wrong(|s| s.fade = fade), []);
+    }
+    for share in [-0.1, 1.1, f32::NAN] {
+        let found = wrong(|s| s.elements[0].paint.share = share);
+        assert_eq!(found, [Wrong::Share(at("pozadie"))], "{share}");
+    }
+}
+
+#[test]
+fn what_is_wrong_is_said_in_words_for_people() {
+    let said = Wrong::Style("nazov".into(), "iny".into()).to_string();
+    assert_eq!(said, "prvok „nazov“ má štýl „iny“, ktorý vo vzhľade nie je");
+    assert!(Wrong::Fade(None).to_string().contains("scény"));
+}
+
+#[test]
+fn a_day_is_a_real_one() {
+    assert_eq!(day("2027-01-03").to_string(), "2027-01-03");
+    assert!(day("2027-01-31") < day("2027-02-01") && day("2026-12-31") < day("2027-01-01"));
+    for right in ["2028-02-29", "2000-02-29", "2027-04-30", "2027-12-31"] {
+        assert_eq!(day(right).to_string(), right);
+    }
+    for strange in [
+        "2027-02-29",
+        "1900-02-29",
+        "2027-04-31",
+        "2027-13-01",
+        "2027-00-10",
+        "2027-01-00",
+        "2027-1-3",
+        "27-01-03",
+        "2027-01-03x",
+        "2027/01/03",
+        "+027-01-03",
+        "",
+    ] {
+        assert!(strange.parse::<Day>().is_err(), "{strange}");
+    }
+}
+
+fn days() -> Days {
+    let prepared = |text: &str| toml::from_str::<Prepared>(text).unwrap();
+    [
+        (
+            "2026-12-20",
+            "[kazen]\nnazov = \"PRVÝ\"\npozadie = \"a.mov\"\n",
+        ),
+        (
+            "2026-12-27",
+            "[kazen]\nnazov = \"DRUHÝ\"\nstare = \"x\"\n[oznamy]\ntext = \"o\"\n",
+        ),
+        ("2027-01-10", "[kazen]\nnazov = \"NESKÔR\"\n"),
+    ]
+    .map(|(at, text)| (day(at), prepared(text)))
+    .into_iter()
+    .collect()
+}
+
+#[test]
+fn what_is_not_chosen_for_a_day_comes_from_the_last_one_before_it() {
+    let days = days();
+    let of = |at: &str, element: &str| {
+        let chosen = days.chosen(day(at), "kazen", element)?;
+        Some((chosen.value.to_string(), chosen.from.to_string()))
+    };
+    let some = |value: &str, from: &str| Some((value.to_string(), from.to_string()));
+    assert_eq!(of("2026-12-27", "nazov"), some("DRUHÝ", "2026-12-27"));
+    assert_eq!(of("2027-01-03", "nazov"), some("DRUHÝ", "2026-12-27"));
+    assert_eq!(of("2027-01-03", "pozadie"), some("a.mov", "2026-12-20"));
+    assert_eq!(of("2026-12-19", "nazov"), None);
+    assert_eq!(of("2027-01-03", "klip"), None);
+    assert!(days.chosen(day("2027-01-03"), "iná", "nazov").is_none());
+}
+
+#[test]
+fn a_scene_gets_what_was_chosen_and_stays_what_it_is() {
+    let scene = days().resolve(day("2027-01-03"), "kazen", &kazen());
+    assert_eq!(scene.elements[0].source, Source::File("a.mov".into()));
+    assert_eq!(scene.elements[2].source, Source::Text("DRUHÝ".into()));
+    let mut same = scene.clone();
+    same.elements[0].source = kazen().elements[0].source.clone();
+    same.elements[2].source = kazen().elements[2].source.clone();
+    assert_eq!(same, kazen());
+}
+
+#[test]
+fn only_what_may_be_prepared_is_taken_from_a_day() {
+    let mut fixed = kazen();
+    fixed.elements[2].prepared = false;
+    let scene = days().resolve(day("2027-01-03"), "kazen", &fixed);
+    assert_eq!(scene.elements[2], fixed.elements[2]);
+}
+
+#[test]
+fn the_canvas_is_three_screens() {
+    assert_eq!(CANVAS, [2580.0, 360.0]);
+    assert_eq!(wall_core::SCREEN, 860.0);
+}

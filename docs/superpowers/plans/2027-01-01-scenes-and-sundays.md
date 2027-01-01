@@ -4,7 +4,7 @@
 
 **Goal:** A person prepares a Sunday on a page: picks films, writes texts, sees the wall as it will be, and starts scenes; the program draws them and sends one NDI source.
 
-**Architecture:** The rules (scenes, Sundays, look, what is on the wall at which moment) are pure and live in `wb-core::wall`. A crate `wall-draw` turns a moment into a picture with the shared parts. A new program `wall-server` joins files, drawing, sending and the page `wall-ui`. The old program (`wb-service`, `wb-ui`, `wb-tray`, `wb-scanout`, `wb-topology`) is not touched: it goes as a whole in step 5 of the design, and the new one gets its name then.
+**Architecture:** The rules (scenes, Sundays, look, what is on the wall at which moment) are pure and live in the crate `wall-core`. A crate `wall-draw` turns a moment into a picture with the shared parts. A new program `wall-server` joins files, drawing, sending and the page `wall-ui`. The old program (`wb-service`, `wb-ui`, `wb-tray`, `wb-scanout`, `wb-topology`) is not touched: it goes as a whole in step 5 of the design, and the new one gets its name then.
 
 **Tech stack:** Rust, wgpu 31, `layers`, film-source (vstack), `gpu-card` and `lettering` (wall-songs), axum, Leptos with wstack, `toml`.
 
@@ -32,7 +32,7 @@
 
 ### Task 1: scenes, look and Sundays
 
-**Files:** create `crates/wb-core/src/wall/{mod,scene,look,sunday}.rs`, `crates/wb-core/tests/suite/wall_files.rs`.
+**Files:** create `crates/wall-core/{Cargo.toml,src/{lib,scene,look,sunday,day}.rs,tests/files.rs}`.
 
 **Produces** (all `Serialize + Deserialize + Clone + PartialEq + Debug`, unknown keys refused):
 ```rust
@@ -40,27 +40,27 @@ pub const CANVAS: [f32; 2] = [2580.0, 360.0];
 pub struct Scene { pub name: String, pub fade: f32, pub elements: Vec<Element> } // back to front; key in the file: element
 pub struct Element { pub name: String, pub source: Source, pub place: Place, pub fit: Fit, pub style: Option<String>,
                      pub paint: Paint, pub prepared: bool, pub gives_way: bool, pub fade: Option<f32> }
-pub enum Source { Film(String), Picture(String), Text(String), Colour([u8; 3]), Live(String), Words(Words) }
+pub enum Source { File(String), Text(String), Colour(Colour), Live(String), Words(Words) } // a film or a still is a file
 pub enum Words { Title, Line, NextLine, LineSk, NextLineSk, Verse, VersePlace, VerseEn, VersePlaceEn, Countdown }
 pub struct Place { pub left: f32, pub top: f32, pub width: f32, pub height: f32, pub turn: f32 }
 pub enum Fit { Cover, Whole }   // fill the box and cut, or be seen whole in it
-pub struct Paint { brightness, contrast, saturation, blur: f32, tint: Option<[u8; 3]>, soft: [f32; 4], vignette: Option<Vignette>, shadow: Option<Shadow> }
+pub struct Paint { share, brightness, contrast, saturation, blur: f32, tint: Option<Colour>, soft: [f32; 4], vignette: Option<Vignette>, shadow: Option<Shadow> }
 pub struct Look { pub seam: f32, pub styles: BTreeMap<String, Style> }
-pub struct Style { font, weight, size, colour, outline: Option<Outline>, shadow: Option<Shadow>, across: Across, down: Down, line: f32, capitals: bool }
-pub struct Sunday { pub scenes: BTreeMap<String, BTreeMap<String, String>> } // scene, element, film or text
-impl Scene { pub fn read(toml: &str) -> Result<Scene, Wrong>; pub fn check(&self, look: &Look) -> Vec<Wrong>; }
-pub struct Sundays(BTreeMap<Date, Sunday>);
-impl Sundays { pub fn chosen(&self, day: Date, scene: &str, element: &str) -> Option<Chosen>; // value, and the day it is from
-               pub fn resolve(&self, day: Date, key: &str, scene: &Scene) -> Scene; }
+pub struct Style { font /* a file */, size, colour, outline: Option<Outline>, shadow: Option<Shadow>, across: Across, down: Down, line: f32, capitals: bool }
+pub struct Prepared(pub BTreeMap<String, BTreeMap<String, String>>); // scene, element, film or text
+impl Scene { pub fn check(&self, look: &Look) -> Vec<Wrong>; }
+pub struct Days(pub BTreeMap<Day, Prepared>);
+impl Days { pub fn chosen(&self, day: Day, scene: &str, element: &str) -> Option<Chosen>; // value, and the day it is from
+            pub fn resolve(&self, day: Day, key: &str, scene: &Scene) -> Scene; }
 ```
 A Sunday holds only what was chosen for it. What it does not hold comes from the newest Sunday before it, so "from last time" is `chosen.from < day` and nobody has to set or clear a mark. `check` names: two elements with the same name, a place without size, a style that the look does not have, a text without style, `fade` below 0 or above 10 s, `prepared` on a source that nobody can choose (only films, pictures and texts can).
 
-- [ ] Tests: a scene as a person writes it is read and written back the same; each of the things above is named with the element; an unknown key is refused with its line; `chosen` takes the day itself, then the newest before it, never a later one; a chosen film does not turn a text element into a film; an element that the scene does not have any more is ignored.
-- [ ] See them fail, write it, see them pass, commit.
+- [x] Tests: a scene as a person writes it is read and written back the same; each of the things above is named with the element; an unknown key is refused with its line; `chosen` takes the day itself, then the newest before it, never a later one; a chosen film does not turn a text element into a film; an element that the scene does not have any more is ignored.
+- [x] See them fail, write it, see them pass, commit.
 
 ### Task 2: what is on the wall at a moment
 
-**Files:** create `crates/wb-core/src/wall/stage.rs`, tests in `crates/wb-core/tests/suite/wall_stage.rs`.
+**Files:** create `crates/wall-core/src/stage.rs`, tests in `crates/wall-core/tests/stage.rs`.
 
 **Produces:**
 ```rust

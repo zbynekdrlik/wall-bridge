@@ -1,0 +1,369 @@
+//! A scene: a name, and what is on the wall in it.
+
+use crate::{Colour, Look, Shadow};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::fmt;
+
+/// The longest time that a change may take, in seconds.
+const LONGEST: f32 = 10.0;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scene {
+    pub name: String,
+    /// How long it takes until it is there, in seconds.
+    #[serde(default = "fade")]
+    pub fade: f32,
+    /// From back to front.
+    #[serde(default, rename = "element")]
+    pub elements: Vec<Element>,
+}
+
+fn fade() -> f32 {
+    1.5
+}
+
+/// Something on the wall.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Written", into = "Written")]
+pub struct Element {
+    /// The elements of two scenes with the same name are one after the other on the same spot: one
+    /// turns into the other, and goes on as it is when nothing about it is different.
+    pub name: String,
+    pub source: Source,
+    pub place: Place,
+    pub fit: Fit,
+    /// Of the look, for words.
+    pub style: Option<String>,
+    pub paint: Paint,
+    /// People choose its film or its text for a day.
+    pub prepared: bool,
+    /// It goes while a verse is there, and comes back.
+    pub gives_way: bool,
+    /// Instead of the time of the scene.
+    pub fade: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Source {
+    /// A film or a still, from the folder of the media.
+    File(String),
+    Text(String),
+    Colour(Colour),
+    /// The picture of another program, by the name that it has here.
+    Live(String),
+    /// Words that another program gives.
+    Words(Words),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Words {
+    /// The name of the song that SongPlayer plays.
+    Title,
+    Line,
+    NextLine,
+    LineSk,
+    NextLineSk,
+    /// From Presenter.
+    Verse,
+    VersePlace,
+    VerseEn,
+    VersePlaceEn,
+    Countdown,
+}
+
+/// It may lie partly outside the canvas: so a film is shown larger.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub left: f32,
+    pub top: f32,
+    pub width: f32,
+    pub height: f32,
+    /// In degrees, with the clock, around its middle.
+    pub turn: f32,
+}
+
+/// What is done with a picture that has another shape than its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    /// It fills the place, and what is too much is cut off on both sides.
+    #[default]
+    Cover,
+    /// All of it is seen, in the middle of the place.
+    Whole,
+}
+
+/// How an element is painted. Nothing is changed by default.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Paint {
+    /// How much of it is seen, 0 to 1.
+    #[serde(skip_serializing_if = "is_one")]
+    pub share: f32,
+    #[serde(skip_serializing_if = "is_one")]
+    pub brightness: f32,
+    #[serde(skip_serializing_if = "is_one")]
+    pub contrast: f32,
+    #[serde(skip_serializing_if = "is_one")]
+    pub saturation: f32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub blur: f32,
+    /// How far each edge goes to nothing: left, top, right, bottom.
+    #[serde(skip_serializing_if = "is_hard")]
+    pub soft: [f32; 4],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tint: Option<Colour>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vignette: Option<Vignette>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<Shadow>,
+}
+
+impl Default for Paint {
+    fn default() -> Paint {
+        Paint {
+            share: 1.0,
+            brightness: 1.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            blur: 0.0,
+            soft: [0.0; 4],
+            tint: None,
+            vignette: None,
+            shadow: None,
+        }
+    }
+}
+
+/// Darker from `from` to `to`; 0 is the middle, 1 the middle of the sides.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Vignette {
+    pub from: f32,
+    pub to: f32,
+    pub share: f32,
+}
+
+fn is_one(number: &f32) -> bool {
+    *number == 1.0
+}
+
+fn is_zero(number: &f32) -> bool {
+    *number == 0.0
+}
+
+fn is_hard(soft: &[f32; 4]) -> bool {
+    *soft == [0.0; 4]
+}
+
+/// An element as it is in the file: one of `file` to `words` says what it is.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Written {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    colour: Option<Colour>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    live: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    words: Option<Words>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    style: Option<String>,
+    /// Left, top, width, height.
+    place: [f32; 4],
+    #[serde(default, skip_serializing_if = "is_zero")]
+    turn: f32,
+    #[serde(default, skip_serializing_if = "is_usual")]
+    fit: Fit,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    prepared: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    gives_way: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fade: Option<f32>,
+    #[serde(default, skip_serializing_if = "is_plain")]
+    paint: Paint,
+}
+
+fn is_usual(fit: &Fit) -> bool {
+    *fit == Fit::default()
+}
+
+fn is_plain(paint: &Paint) -> bool {
+    *paint == Paint::default()
+}
+
+impl TryFrom<Written> for Element {
+    type Error = String;
+
+    fn try_from(is: Written) -> Result<Element, String> {
+        let found = [
+            is.file.map(|file| ("file", Source::File(file))),
+            is.text.map(|text| ("text", Source::Text(text))),
+            is.colour.map(|colour| ("colour", Source::Colour(colour))),
+            is.live.map(|live| ("live", Source::Live(live))),
+            is.words.map(|words| ("words", Source::Words(words))),
+        ];
+        let mut found: Vec<_> = found.into_iter().flatten().collect();
+        let source = match found.len() {
+            1 => found.remove(0).1,
+            0 => {
+                let choice = "file, text, colour, live, words";
+                return Err(format!("prvku „{}“ chýba jedno z: {choice}", is.name));
+            }
+            _ => {
+                let names: Vec<_> = found.iter().map(|(name, _)| *name).collect();
+                let names = names.join(", ");
+                return Err(format!("prvok „{}“ má naraz: {names}", is.name));
+            }
+        };
+        let [left, top, width, height] = is.place;
+        Ok(Element {
+            name: is.name,
+            source,
+            place: Place {
+                left,
+                top,
+                width,
+                height,
+                turn: is.turn,
+            },
+            fit: is.fit,
+            style: is.style,
+            paint: is.paint,
+            prepared: is.prepared,
+            gives_way: is.gives_way,
+            fade: is.fade,
+        })
+    }
+}
+
+impl From<Element> for Written {
+    fn from(is: Element) -> Written {
+        let mut written = Written {
+            name: is.name,
+            file: None,
+            text: None,
+            colour: None,
+            live: None,
+            words: None,
+            style: is.style,
+            place: [is.place.left, is.place.top, is.place.width, is.place.height],
+            turn: is.place.turn,
+            fit: is.fit,
+            prepared: is.prepared,
+            gives_way: is.gives_way,
+            fade: is.fade,
+            paint: is.paint,
+        };
+        match is.source {
+            Source::File(file) => written.file = Some(file),
+            Source::Text(text) => written.text = Some(text),
+            Source::Colour(colour) => written.colour = Some(colour),
+            Source::Live(live) => written.live = Some(live),
+            Source::Words(words) => written.words = Some(words),
+        }
+        written
+    }
+}
+
+/// What is wrong with a scene. Where there is a name first, it is that of the element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wrong {
+    Twice(String),
+    /// It has no size, or something in it is no number.
+    Place(String),
+    NoStyle(String),
+    Style(String, String),
+    /// Nobody can choose anything for it.
+    Prepared(String),
+    /// Of the scene, when no element is named.
+    Fade(Option<String>),
+    Share(String),
+}
+
+impl fmt::Display for Wrong {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Wrong::Twice(name) => write!(f, "dva prvky sa volajú „{name}“"),
+            Wrong::Place(name) => write!(f, "prvok „{name}“ nemá miesto na stene"),
+            Wrong::NoStyle(name) => write!(f, "prvku „{name}“ chýba štýl písma"),
+            Wrong::Style(name, style) => {
+                write!(
+                    f,
+                    "prvok „{name}“ má štýl „{style}“, ktorý vo vzhľade nie je"
+                )
+            }
+            Wrong::Prepared(name) => {
+                write!(
+                    f,
+                    "prvok „{name}“ sa nedá pripravovať, nie je to súbor ani text"
+                )
+            }
+            Wrong::Fade(None) => write!(f, "prechod scény musí mať 0 až {LONGEST} sekúnd"),
+            Wrong::Fade(Some(name)) => {
+                write!(f, "prechod prvku „{name}“ musí mať 0 až {LONGEST} sekúnd")
+            }
+            Wrong::Share(name) => write!(f, "viditeľnosť prvku „{name}“ musí byť 0 až 1"),
+        }
+    }
+}
+
+impl std::error::Error for Wrong {}
+
+impl Scene {
+    /// All that cannot be right in it.
+    pub fn check(&self, look: &Look) -> Vec<Wrong> {
+        let in_time = |fade: f32| (0.0..=LONGEST).contains(&fade);
+        let mut wrong = Vec::new();
+        if !in_time(self.fade) {
+            wrong.push(Wrong::Fade(None));
+        }
+        let mut names = HashSet::new();
+        for element in &self.elements {
+            let name = || element.name.clone();
+            if !names.insert(&element.name) {
+                wrong.push(Wrong::Twice(name()));
+            }
+            let Place {
+                left,
+                top,
+                width,
+                height,
+                turn,
+            } = element.place;
+            let are_numbers = [left, top, width, height, turn]
+                .iter()
+                .all(|n| n.is_finite());
+            if !(are_numbers && width > 0.0 && height > 0.0) {
+                wrong.push(Wrong::Place(name()));
+            }
+            let has_letters = matches!(element.source, Source::Text(_) | Source::Words(_));
+            match &element.style {
+                None if has_letters => wrong.push(Wrong::NoStyle(name())),
+                Some(style) if !look.styles.contains_key(style) => {
+                    wrong.push(Wrong::Style(name(), style.clone()));
+                }
+                _ => {}
+            }
+            let can_be_chosen = matches!(element.source, Source::File(_) | Source::Text(_));
+            if element.prepared && !can_be_chosen {
+                wrong.push(Wrong::Prepared(name()));
+            }
+            if !element.fade.is_none_or(in_time) {
+                wrong.push(Wrong::Fade(Some(name())));
+            }
+            if !(0.0..=1.0).contains(&element.paint.share) {
+                wrong.push(Wrong::Share(name()));
+            }
+        }
+        wrong
+    }
+}

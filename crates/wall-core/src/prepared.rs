@@ -1,0 +1,52 @@
+//! What people choose for a day: the films and the texts of its scenes.
+
+use crate::{Day, Scene, Source};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Of one day: by the key of the scene and the name of the element, a film or a text. It holds only
+/// what was chosen for this day.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Prepared(pub BTreeMap<String, BTreeMap<String, String>>);
+
+/// All days that something was prepared for.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Days(pub BTreeMap<Day, Prepared>);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Chosen<'a> {
+    pub value: &'a str,
+    /// An earlier day than the one that was asked for: nobody has looked at it since.
+    pub from: Day,
+}
+
+impl FromIterator<(Day, Prepared)> for Days {
+    fn from_iter<T: IntoIterator<Item = (Day, Prepared)>>(days: T) -> Days {
+        Days(days.into_iter().collect())
+    }
+}
+
+impl Days {
+    /// What was chosen for this day, or else for the last one before it.
+    pub fn chosen(&self, day: Day, scene: &str, element: &str) -> Option<Chosen<'_>> {
+        self.0.range(..=day).rev().find_map(|(from, prepared)| {
+            let value = prepared.0.get(scene)?.get(element)?;
+            Some(Chosen { value, from: *from })
+        })
+    }
+
+    /// The scene as it is on this day.
+    pub fn resolve(&self, day: Day, key: &str, scene: &Scene) -> Scene {
+        let mut scene = scene.clone();
+        for element in scene.elements.iter_mut().filter(|e| e.prepared) {
+            let (Source::File(is) | Source::Text(is)) = &mut element.source else {
+                continue;
+            };
+            if let Some(chosen) = self.chosen(day, key, &element.name) {
+                *is = chosen.value.into();
+            }
+        }
+        scene
+    }
+}

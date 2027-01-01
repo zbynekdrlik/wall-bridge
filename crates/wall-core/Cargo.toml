@@ -1,0 +1,11 @@
+[package]
+name = "wall-core"
+description = "The rules of the wall: its scenes, its look, what is prepared for a day, and what is seen at a moment"
+version.workspace = true
+edition = "2024"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+toml = "0.8"

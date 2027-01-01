@@ -3778,6 +3778,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wall-core"
+version = "1.0.7"
+dependencies = [
+ "serde",
+ "toml 0.8.2",
+]
+
+[[package]]
 name = "wall-proof"
 version = "1.0.7"
 dependencies = [
