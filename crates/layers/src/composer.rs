@@ -1,6 +1,7 @@
 //! Puts the layers together on the card.
 
 use crate::layer::{Form, What};
+use crate::numbers::{COLOUR, Raw, SHADOW, raw, seen, smaller, valid};
 use crate::rooms::Rooms;
 use crate::{Blend, Layer, LayerError, Picture, Place, Shadow, Share};
 use wgpu::util::DeviceExt;
@@ -15,31 +16,6 @@ pub enum Ground {
 
 /// Blurred pictures are mixed finer than the eye sees, or they have steps.
 const FINE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-/// A picture is made smaller before it is blurred, until the blur goes at most so many points far.
-const FAR: f32 = 12.0;
-
-/// One layer as the shader reads it.
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Raw {
-    canvas: [f32; 2],
-    middle: [f32; 2],
-    half: [f32; 2],
-    turn: [f32; 2],
-    first: [f32; 2],
-    last: [f32; 2],
-    stored: [f32; 2],
-    grain: [f32; 2],
-    share: f32,
-    brightness: f32,
-    contrast: f32,
-    saturation: f32,
-    colour: [f32; 4],
-    tint: [f32; 4],
-    soft: [f32; 4],
-    vignette: [f32; 3],
-    kind: u32,
-}
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -48,10 +24,6 @@ struct Spread {
     far: f32,
     rest: f32,
 }
-
-/// As in `layers.wgsl`.
-const COLOUR: u32 = 3;
-const SHADOW: u32 = 4;
 
 /// A picture on its way to the target.
 struct Draw {
@@ -512,79 +484,5 @@ fn begin<'a>(
             },
         })],
         ..Default::default()
-    })
-}
-
-/// How many points of the canvas one point of the blurred picture is; `None` without a blur.
-fn smaller(blur: f32) -> Option<f32> {
-    (blur > 0.0 && blur.is_finite()).then(|| (blur / FAR).max(1.0))
-}
-
-/// Whether it has a size that can be drawn.
-fn valid(place: &Place) -> bool {
-    let Place {
-        left,
-        top,
-        width,
-        height,
-        turn,
-    } = *place;
-    [left, top, width, height, turn]
-        .iter()
-        .all(|n| n.is_finite())
-        && width > 0.0
-        && height > 0.0
-}
-
-/// Whether a part of it can lie on the canvas: its own box, or when it is turned the circle around it.
-fn seen(place: &Place, canvas: [f32; 2]) -> bool {
-    let half = [place.width / 2.0, place.height / 2.0];
-    let reach = match place.turn == 0.0 {
-        true => half,
-        false => [half[0].hypot(half[1]); 2],
-    };
-    let middle = [place.left + half[0], place.top + half[1]];
-    (0..2).all(|side| middle[side] + reach[side] > 0.0 && middle[side] - reach[side] < canvas[side])
-}
-
-/// The numbers for the shader; `None` when nothing of the layer can be seen.
-fn raw(layer: &Layer, canvas: [f32; 2], place: &Place) -> Option<Raw> {
-    (valid(place) && layer.share > Share::NOTHING).then_some(())?;
-    let look = &layer.look;
-    let (kind, colour, stored, size) = match &layer.picture.0 {
-        What::Colour([r, g, b]) => (COLOUR, [*r, *g, *b, 1.0], [1.0; 2], [1.0; 2]),
-        What::Texture {
-            stored, size, form, ..
-        } => (*form as u32, [0.0; 4], *stored, *size),
-    };
-    let cut = &layer.cut;
-    let first = [cut.left.max(0.0) * size[0], cut.top.max(0.0) * size[1]];
-    let last = [cut.right.min(1.0) * size[0], cut.bottom.min(1.0) * size[1]];
-    (last[0] > first[0] && last[1] > first[1]).then_some(())?;
-    let half = [place.width / 2.0, place.height / 2.0];
-    let (sin, cos) = place.turn.to_radians().sin_cos();
-    let tint = |[r, g, b]: [f32; 3]| [r, g, b, 1.0];
-    // Without one: it ends before it begins to do anything.
-    let vignette = look.vignette.map_or([0.0, 1.0, 0.0], |one| {
-        [one.from, one.to.max(one.from + 1e-3), one.share]
-    });
-    Some(Raw {
-        canvas,
-        middle: [place.left + half[0], place.top + half[1]],
-        half,
-        turn: [cos, sin],
-        first,
-        last,
-        stored,
-        grain: [1.0; 2],
-        share: layer.share.number(),
-        colour,
-        tint: look.tint.map_or([0.0; 4], tint),
-        soft: look.soft,
-        vignette,
-        brightness: look.brightness,
-        contrast: look.contrast,
-        saturation: look.saturation,
-        kind,
     })
 }

@@ -1,0 +1,25 @@
+[package]
+name = "wall-proof"
+description = "Shows on the real computer that a film, a Spout picture and a text can be drawn and sent 60 times a second"
+version.workspace = true
+edition = "2024"
+
+# Shared parts come from their stacks by a pinned commit, until the releases are out.
+[dependencies]
+film-source = { git = "https://github.com/zbynekdrlik/vstack", rev = "4c781b7" }
+gpu-card = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "4a9c788" }
+layers = { path = "../layers" }
+lettering = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "4a9c788" }
+libloading = "0.8"
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl"] }
+
+[target.'cfg(windows)'.dependencies]
+spout-in = { path = "../spout-in", features = ["wgpu"] }
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "dx12"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+[target.'cfg(not(windows))'.dependencies]
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan"] }
+
+[dev-dependencies]
+film-source = { git = "https://github.com/zbynekdrlik/vstack", rev = "4c781b7", features = ["write"] }

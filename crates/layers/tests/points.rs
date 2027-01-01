@@ -361,18 +361,25 @@ fn a_cut_shows_its_part_and_nothing_beside_it() {
     let card = card();
     let card = card.as_ref().unwrap();
     let picture = card.picture([32, 32], Form::Opaque, fields);
-    let cut = Cut {
-        left: 0.5,
-        top: 0.0,
-        right: 1.0,
-        bottom: 0.5,
-    };
-    let one = Layer {
-        cut,
-        ..layer(picture.clone(), place(8.0, 0.0, 48.0, 30.0))
-    };
-    card.draw(Ground::Black, &[one])
-        .is_only([8, 0, 56, 30], GREEN);
+    for (left, top, colour) in [
+        (0.0, 0.0, RED),
+        (0.5, 0.0, GREEN),
+        (0.0, 0.5, BLUE),
+        (0.5, 0.5, WHITE),
+    ] {
+        let cut = Cut {
+            left,
+            top,
+            right: left + 0.5,
+            bottom: top + 0.5,
+        };
+        let one = Layer {
+            cut,
+            ..layer(picture.clone(), place(8.0, 0.0, 48.0, 30.0))
+        };
+        card.draw(Ground::Black, &[one])
+            .is_only([8, 0, 56, 30], colour);
+    }
     let none = Layer {
         cut: Cut {
             left: 0.5,

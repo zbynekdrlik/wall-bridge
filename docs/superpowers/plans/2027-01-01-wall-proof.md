@@ -57,21 +57,23 @@ pub enum Seen { Nothing, Same, New, Waiting }
 impl Live {
     /// Opens Direct3D 11 on the same graphics card as `device`, which has to be one of Direct3D 12.
     pub fn follow(device: &wgpu::Device, name: &str) -> Result<Live, LiveError>;
-    /// Asks the sender once. Never waits for the card.
+    /// Asks the sender once. Waits until the card has copied a new picture, while it has the sender's
+    /// lock: so it is called on a thread of its own, or where a few milliseconds do no harm.
     pub fn look(&mut self) -> Result<Seen, LiveError>;
-    /// The newest picture, also after the sender is gone. `queue`'s next work waits for it on the card.
-    pub fn newest(&mut self, queue: &wgpu::Queue) -> Option<wgpu::Texture>;
-    pub fn size(&self) -> Option<[u32; 2]>;
+    /// The newest picture that is there completely, also after the sender is gone.
+    pub fn newest(&mut self) -> Option<wgpu::Texture>;
+    /// The work that draws from it: until it is done nothing is written into that texture.
+    pub fn used(&mut self, by: wgpu::SubmissionIndex);
 }
 ```
 
-How: three textures of `D3D11_RESOURCE_MISC_SHARED | SHARED_NTHANDLE`, opened in Direct3D 12 by `OpenSharedHandle` and given to wgpu by `texture_from_raw` and `create_texture_from_hal` with the state `RESOURCE`, so that wgpu sets no barrier and the texture is back in `COMMON` after every submission. Two shared fences: one is signalled by Direct3D 11 after a copy and waited for by `Queue::add_wait_fence`; the other by wgpu's `add_signal_fence`, and Direct3D 11 waits for it before it writes the same texture again.
+How: four textures of `D3D11_RESOURCE_MISC_SHARED | SHARED_NTHANDLE`, opened in Direct3D 12 by `OpenSharedHandle` and given to wgpu by `texture_from_raw` and `create_texture_from_hal` with the state `RESOURCE`, so that wgpu sets no barrier and the texture is back in `COMMON` after every submission. Nobody waits on the card for the other: `slots.rs` (pure) takes the newest texture whose copy a fence has confirmed, and writes only into one that no unfinished work draws from.
 
 - [ ] Tests on the software card, in `tests/live.rs`, each with a sender made as in `tests/receiver.rs`:
   - `a_picture_arrives_with_its_colours`: a BGRA sender with one red and one blue half; read back through wgpu both are right; the same with an RGBA sender.
-  - `the_last_picture_stays_when_the_sender_is_gone`
-  - `another_size_is_taken_up`: 640x360, then a new handle with 320x180; `size()` is `[320, 180]` and the points are those of the new one.
-  - `five_hundred_pictures_in_a_row_are_whole`: every picture is one colour; none that is read back has two.
+  - `the_last_picture_stays_when_the_sender_is_gone_and_another_size_is_taken_up`: 640x360, then a new handle with 320x180.
+  - `a_picture_that_cannot_be_opened_is_told_and_tried_again_later`
+  - `thousands_of_pictures_in_a_row_are_whole`: every picture is one colour; none that is read back has two.
 - [ ] See them fail, write `live.rs`, see them pass in CI (`windows-build`). Commit test and code apart.
 - [ ] Say on vstack#223 that `spout-in` is ready to be taken over.
 
@@ -88,16 +90,18 @@ How: three textures of `D3D11_RESOURCE_MISC_SHARED | SHARED_NTHANDLE`, opened in
 
 ### Task 4: `wall-proof`
 
-**Files:** create `crates/wall-proof/{Cargo.toml,src/main.rs,src/count.rs}`.
+**Files:** create `crates/wall-proof/{Cargo.toml,src/{main,args,beat,count,film,text,ndi,memory}.rs,tests/runs.rs}`.
 
-**Consumes:** `Live`, `Composer`, film-source, the card, NDI.
+**Consumes:** `Live`, `Composer`, film-source (vstack#223), `gpu-card` and `lettering` (wall-songs#122), the C functions of nstack's library.
 
-`wall-proof --film <mov> --spout <name> --text <words> --ndi <name> --minutes <n> --report <file>` draws the film on the whole canvas, the Spout picture in the middle screen and the text in the left one, sends it, and writes a line every 10 s and a summary.
+`wall-proof --film <file> --spout <sender> --text <words> --font <file> --ndi <name> --library <nstack.dll> --card <part of its name> --seconds <n> --still <png>` draws the film on the whole canvas, the Spout picture in the middle screen and the text in the left one, sends it, and writes a line every 10 s and a summary. What is not named is left out.
 
-- [ ] `count.rs` (pure): `Counter::drawn(took: Duration, late: u32)`, `Counter::report() -> Report { pictures, missed, p50_ms, p99_ms, worst_ms }`; tests with a made-up row of times.
-- [ ] The loop keeps 60 a second by a high-resolution timer; a picture that is late is counted as missed, never made up for.
-- [ ] `--film none --spout none` runs on Linux in CI for 2 seconds without NDI and ends with 0.
-- [ ] Commit.
+- [x] `count.rs`, `beat.rs`, `args.rs` (pure) with their tests: a picture that is too late is counted as missed, never made up for; nothing adds up over hours.
+- [x] `tests/runs.rs`: the whole program on the software card with a film that the test writes.
+- [x] The still of a text looked at.
+- [ ] Green in CI on Linux and on Windows.
+
+`ndi.rs` opens nstack's library by itself, because vstack's `av-ndi` is not there for Windows yet and the proof should come before that work. It goes when `av-ndi` is there.
 
 ### Task 5: the run on songs-snv
 
