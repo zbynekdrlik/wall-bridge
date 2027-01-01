@@ -3,8 +3,9 @@
 use crate::{Trouble, Wall};
 use gpu_card::{Card, GpuError, Ring, Still};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wall_core::{CANVAS, Look, Said, Scene, Shown};
+use wall_core::{Layout, Look, Said, Scene, Shown};
 
 /// So long a still waits for its films and letters. What is not there by then is missing in it.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -13,23 +14,45 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// wrong with a still can hold up the wall.
 pub struct Stills {
     card: Card,
+    layout: Arc<Layout>,
     ring: Ring,
     wall: Wall,
 }
 
 impl Stills {
-    pub fn new(card: &Card, media: &Path, fonts: &Path) -> Result<Stills, String> {
-        let [width, height] = CANVAS.map(|side| side as u32);
+    /// Of a stage with one output, see [`Layout::view`].
+    pub fn new(
+        card: &Card,
+        layout: &Arc<Layout>,
+        media: &Path,
+        fonts: &Path,
+    ) -> Result<Stills, String> {
+        let [width, height] = layout.points();
         Ok(Stills {
             card: card.clone(),
+            layout: layout.clone(),
             ring: Ring::new(card, width, height).solid(),
-            wall: Wall::new(card, media, fonts)?,
+            wall: Wall::new(card, layout, media, fonts)?,
         })
+    }
+
+    /// The next one is of this stage.
+    pub fn stand(&mut self, layout: &Arc<Layout>) -> Result<(), String> {
+        if *layout == self.layout {
+            return Ok(());
+        }
+        let [width, height] = layout.points();
+        if [width, height] != self.layout.points() {
+            self.ring = Ring::new(&self.card, width, height).solid();
+        }
+        self.layout = layout.clone();
+        self.wall.stand(layout)
     }
 
     /// The scene when all of it is there. This waits for the disk.
     pub fn take(&mut self, scene: &Scene, look: &Look) -> Result<(Still, Vec<Trouble>), GpuError> {
-        let elements = scene.elements.iter().map(|element| (element, look));
+        let laid = self.layout.lay(scene);
+        let elements = laid.iter().map(|laid| (laid, look));
         self.wall.try_again();
         // What others will say nobody knows before.
         let said = Said::default();
@@ -38,8 +61,8 @@ impl Stills {
         while !self.wall.get_ready(elements.clone(), &said) && !is_over() {
             std::thread::sleep(Duration::from_millis(5));
         }
-        let shown = elements.map(|(element, look)| Shown {
-            element,
+        let shown = elements.map(|(laid, look)| Shown {
+            laid,
             look,
             text: "",
             share: 1.0,

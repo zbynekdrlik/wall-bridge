@@ -8,8 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_core::{
-    CANVAS, Colour, Element, Fit, Look, Paint, Place, Said, Scene, Shadow, Source, Stage, Style,
-    Words,
+    Colour, Element, Fit, Layout, Look, Place, Said, Scene, Shadow, Source, Stage, Style, Words,
 };
 use wall_draw::{FORMAT, Newest, Stills, Wall};
 
@@ -26,6 +25,11 @@ fn card() -> (MutexGuard<'static, ()>, Card) {
     let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let card = Card::with(wgpu::Features::TEXTURE_COMPRESSION_BC).expect("a card");
     (one, card)
+}
+
+/// The three screens of the hall.
+fn hall() -> Arc<Layout> {
+    Arc::default()
 }
 
 fn fonts() -> PathBuf {
@@ -92,24 +96,10 @@ fn look() -> Look {
     }
 }
 
-fn element(name: &str, source: Source, [left, top, width, height]: [f32; 4]) -> Element {
+fn element(name: &str, source: Source, place: [f32; 4]) -> Element {
     Element {
-        name: name.into(),
-        source,
-        place: Place {
-            left,
-            top,
-            width,
-            height,
-            turn: 0.0,
-        },
-        fit: Fit::Cover,
         style: Some("nadpis".into()),
-        paint: Paint::default(),
-        prepared: false,
-        gives_way: false,
-        fade: None,
-        swells: false,
+        ..Element::new(name, source, Place::from(place))
     }
 }
 
@@ -134,7 +124,7 @@ fn scene(elements: &[Element]) -> Scene {
 fn still(elements: &[Element]) -> (Still, Vec<String>) {
     let (_one, card) = card();
     let media = media();
-    let mut stills = Stills::new(&card, media.path(), &fonts()).unwrap();
+    let mut stills = Stills::new(&card, &hall(), media.path(), &fonts()).unwrap();
     let (still, troubles) = stills.take(&scene(elements), &look()).unwrap();
     let troubles = troubles.into_iter();
     (
@@ -257,14 +247,14 @@ fn letters_turn_around_the_middle_of_their_box() {
     // They stand at the left end of a wide box; a quarter of a turn brings them above its middle.
     let mut turned = text("a", "I", [1000.0, 30.0, 300.0, 300.0]);
     turned.style = Some("vľavo".into());
-    turned.place.turn = 90.0;
+    turned.place.as_mut().unwrap().turn = 90.0;
     let mut look = look();
     let mut left = look.styles["nadpis"].clone();
     left.across = wall_core::Across::Left;
     look.styles.insert("vľavo".into(), left);
     let (_one, card) = card();
     let media = media();
-    let mut stills = Stills::new(&card, media.path(), &fonts()).unwrap();
+    let mut stills = Stills::new(&card, &hall(), media.path(), &fonts()).unwrap();
     let (still, _) = stills.take(&scene(&[turned]), &look).unwrap();
     let all = count(&still, [0, 0, 2580, 360], BLACK);
     assert_eq!(
@@ -286,12 +276,18 @@ struct Live {
 
 impl Live {
     fn new(card: &Card, media: &Path) -> Live {
-        let [width, height] = CANVAS.map(|side| side as u32);
+        Live::on(card, &hall(), media)
+    }
+
+    fn on(card: &Card, layout: &Arc<Layout>, media: &Path) -> Live {
+        let [width, height] = layout.points();
+        let mut stage = Stage::default();
+        stage.stand(layout, 0.0);
         Live {
             card: card.clone(),
             ring: Ring::new(card, width, height).solid(),
-            wall: Wall::new(card, media, &fonts()).unwrap(),
-            stage: Stage::default(),
+            wall: Wall::new(card, layout, media, &fonts()).unwrap(),
+            stage,
             said: Said::default(),
             look: Arc::new(look()),
         }
@@ -308,8 +304,8 @@ impl Live {
     }
 
     fn is_ready(&mut self, scene: &Scene, at: f64) -> bool {
-        let lacks = self.stage.lacks(scene, &self.look, at).into_iter();
-        let lacks = lacks.map(|element| (element, &*self.look));
+        let lacks = self.stage.lacks(scene, &self.look, at);
+        let lacks = lacks.iter().map(|laid| (laid, &*self.look));
         self.wall.get_ready(lacks, &self.said)
     }
 
@@ -371,7 +367,7 @@ fn a_change_has_no_dark_middle_and_ends_as_the_still_says() {
         near(now.pixel(2010, 125), logo, 3);
     }
     let after = live.draw(3.5);
-    let mut stills = Stills::new(&card, media.path(), &fonts()).unwrap();
+    let mut stills = Stills::new(&card, &hall(), media.path(), &fonts()).unwrap();
     let (still, _) = stills.take(&second, &live.look).unwrap();
     assert!(after == still, "the still is another picture than the wall");
 }
@@ -429,7 +425,7 @@ fn two_changes_at_once_do_not_mix() {
 fn a_still_waits_only_for_what_is_not_there() {
     let (_one, card) = card();
     let media = media();
-    let mut stills = Stills::new(&card, media.path(), &fonts()).unwrap();
+    let mut stills = Stills::new(&card, &hall(), media.path(), &fonts()).unwrap();
     let scene = scene(&[film("film", "red.mov", ALL)]);
     stills.take(&scene, &look()).unwrap();
     let begin = Instant::now();
@@ -445,8 +441,8 @@ fn a_still_waits_only_for_what_is_not_there() {
 fn a_film_that_was_looked_for_ahead_is_in_the_first_picture() {
     let (_one, card) = card();
     let media = media();
-    let mut wall = Wall::new(&card, media.path(), &fonts()).unwrap();
-    let ring = Ring::new(&card, CANVAS[0] as u32, CANVAS[1] as u32).solid();
+    let mut wall = Wall::new(&card, &hall(), media.path(), &fonts()).unwrap();
+    let ring = Ring::new(&card, 2580, 360).solid();
     let (scene, look) = (scene(&[film("film", "red.mov", ALL)]), Arc::new(look()));
     let mut stage = Stage::default();
     stage.go(scene, &look, 0.0);
@@ -548,7 +544,7 @@ fn the_picture_of_another_program_is_on_the_wall() {
     let given = Arc::new(Mutex::new(Given::default()));
     let media = media();
     let mut wall = Live::new(&card, media.path());
-    wall.wall = Wall::new(&card, media.path(), &fonts())
+    wall.wall = Wall::new(&card, &hall(), media.path(), &fonts())
         .unwrap()
         .with(Box::new(Other(given.clone())));
     let live = |name, place| element(name, Source::Live("klip".into()), place);
@@ -607,7 +603,7 @@ fn what_was_missing_is_looked_for_when_somebody_asks_again() {
     let (_one, card) = card();
     let (media, letters) = (media(), tempfile::tempdir().unwrap());
     let mut wall = Live::new(&card, media.path());
-    wall.wall = Wall::new(&card, media.path(), letters.path()).unwrap();
+    wall.wall = Wall::new(&card, &hall(), media.path(), letters.path()).unwrap();
     let both = scene(&[film("film", "late.mov", ALL), text("názov", "MIER", ALL)]);
     wall.go(both, 0.0);
     let (still, troubles) = wall.draw_with(5.0);
@@ -637,13 +633,13 @@ fn what_was_missing_is_looked_for_when_somebody_asks_again() {
 fn a_font_that_never_comes_is_not_waited_for() {
     let (_one, card) = card();
     let (media, letters) = (media(), tempfile::tempdir().unwrap());
-    let mut wall = Wall::new(&card, media.path(), letters.path()).unwrap();
+    let mut wall = Wall::new(&card, &hall(), media.path(), letters.path()).unwrap();
     let (words, look) = (Said::default(), look());
-    let title = text("názov", "MIER", ALL);
+    let title = hall().lay(&scene(&[text("názov", "MIER", ALL)]));
     for press in 0..2 {
         wall.try_again();
         let end = Instant::now() + Duration::from_secs(20);
-        while !wall.get_ready([(&title, &look)], &words) {
+        while !wall.get_ready([(&title[0], &look)], &words) {
             assert!(Instant::now() < end, "press {press}");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -756,7 +752,7 @@ fn a_scene_that_comes_back_later_waits_for_its_film() {
 fn a_still_has_what_was_brought_since_the_last_one() {
     let (_one, card) = card();
     let (media, letters) = (media(), tempfile::tempdir().unwrap());
-    let mut stills = Stills::new(&card, media.path(), letters.path()).unwrap();
+    let mut stills = Stills::new(&card, &hall(), media.path(), letters.path()).unwrap();
     let both = scene(&[film("film", "late.mov", ALL), text("názov", "MIER", ALL)]);
     let (still, troubles) = stills.take(&both, &look()).unwrap();
     assert_eq!(troubles.len(), 2, "{troubles:?}");
@@ -770,4 +766,208 @@ fn a_still_has_what_was_brought_since_the_last_one() {
     assert!(troubles.is_empty(), "{troubles:?}");
     near(still.pixel(10, 10), RED, 0);
     assert!(count(&still, [860, 0, 860, 360], WHITE) > 500);
+}
+
+/// Two panels that hang apart. What they show lies side by side in the first output, without the gap; the
+/// right one is twice as large in the second, and the third is the whole stage for people.
+fn apart() -> Layout {
+    let stage = r#"
+        size = [1000, 400]
+        output = [
+            { name = "A", size = [400, 100] },
+            { name = "B", size = [400, 200] },
+            { name = "prehľad", size = [500, 200], overview = true },
+        ]
+        [[panel]]
+        name = "ľavý"
+        place = [0, 100, 200, 100]
+        map = [0, 0, 200, 100]
+        to = [{ output = "A", at = [0, 0, 200, 100] }]
+        [[panel]]
+        name = "pravý"
+        place = [600, 100, 200, 100]
+        map = [200, 0, 200, 100]
+        to = [
+            { output = "A", at = [200, 0, 200, 100] },
+            { output = "B", at = [0, 0, 400, 200] },
+        ]
+    "#;
+    toml::from_str(stage).unwrap()
+}
+
+/// Draws a scene on a stage of its own.
+fn still_on(layout: Layout, elements: &[Element]) -> Still {
+    assert_eq!(layout.check(), []);
+    let (_one, card) = card();
+    let media = media();
+    let mut stills = Stills::new(&card, &Arc::new(layout), media.path(), &fonts()).unwrap();
+    let (still, troubles) = stills.take(&scene(elements), &look()).unwrap();
+    assert_eq!(troubles, []);
+    still
+}
+
+fn colour(name: &str, colour: [u8; 4], place: [f32; 4]) -> Element {
+    let [red, green, blue, _] = colour;
+    element(name, Source::Colour(Colour([red, green, blue])), place)
+}
+
+#[test]
+fn a_picture_goes_on_behind_the_gap_between_two_panels() {
+    // A stripe that begins on the left panel, is longest behind the gap and ends on the right one.
+    let stripe = colour("pás", RED, [100.0, 120.0, 600.0, 20.0]);
+    let still = still_on(apart(), &[stripe]);
+    assert_eq!([still.width, still.height], [500, 500]);
+    // Side by side: 100 points of each panel.
+    assert_eq!(count(&still, [0, 0, 500, 100], RED), 200 * 20);
+    assert_eq!(count(&still, [100, 20, 200, 20], RED), 200 * 20);
+    // Twice as large, and only on its half of the panel.
+    assert_eq!(count(&still, [0, 100, 500, 200], RED), 200 * 40);
+    assert_eq!(count(&still, [0, 140, 200, 40], RED), 200 * 40);
+    // Half as large, each panel at its place. Behind the gap there is nothing.
+    assert_eq!(count(&still, [0, 300, 500, 200], RED), 2 * 50 * 10);
+    assert_eq!(count(&still, [50, 360, 50, 10], RED), 50 * 10);
+    assert_eq!(count(&still, [300, 360, 50, 10], RED), 50 * 10);
+}
+
+#[test]
+fn a_film_for_a_map_of_the_panels_comes_to_each_of_them_and_keeps_its_place_among_the_others() {
+    let below = colour("pod", RED, [0.0, 100.0, 1000.0, 50.0]);
+    // White on what the left panel has of the map, blue on the other one.
+    let mut film = film("film", "still.png", [0.0, 0.0, 400.0, 100.0]);
+    film.mapped = true;
+    let above = colour("nad", GREEN, [0.0, 190.0, 1000.0, 10.0]);
+    let still = still_on(apart(), &[below, film, above]);
+    assert_eq!(count(&still, [0, 0, 500, 100], RED), 0);
+    for (x, wanted) in [(10, WHITE), (190, WHITE), (210, BLUE), (390, BLUE)] {
+        near(still.pixel(x, 10), wanted, 2);
+        near(still.pixel(x, 85), wanted, 2);
+        near(still.pixel(x, 95), GREEN, 0);
+    }
+    near(still.pixel(200, 110), BLUE, 2);
+    // For people it is where the panels are.
+    near(still.pixel(50, 360), WHITE, 2);
+    near(still.pixel(350, 360), BLUE, 2);
+    near(still.pixel(200, 360), BLACK, 0);
+}
+
+#[test]
+fn an_element_is_only_on_the_panels_it_is_for() {
+    let mut one = colour("jeden", RED, [0.0, 0.0, 1000.0, 400.0]);
+    one.on = vec!["pravý".into()];
+    let mut each = text("každý", "H", ALL);
+    each.place = None;
+    each.each = true;
+    each.on = vec!["ľavý".into(), "pravý".into()];
+    let still = still_on(apart(), &[one, each]);
+    near(still.pixel(5, 5), BLACK, 0);
+    near(still.pixel(205, 5), RED, 0);
+    near(still.pixel(5, 105), RED, 0);
+    // A letter of its own in the middle of each.
+    let [left, right] = [0, 200].map(|x| count(&still, [x + 50, 0, 100, 100], WHITE));
+    assert!(left > 500 && left.abs_diff(right) < 20, "{left} {right}");
+    assert_eq!(count(&still, [0, 0, 400, 100], WHITE), left + right);
+}
+
+#[test]
+fn letters_are_painted_as_fine_as_the_panel_that_shows_them_largest() {
+    // An edge of a letter goes from black to white in a point or two, also where it is twice as large.
+    let still = still_on(
+        apart(),
+        &[text("nadpis", "H", [600.0, 100.0, 200.0, 100.0])],
+    );
+    let grey = |[left, top, width, height]: [u32; 4]| {
+        let part = still.part([left, top], [width, height]);
+        let points = part.rgba.as_chunks::<4>().0.iter();
+        points.filter(|point| (30..225).contains(&point[0])).count() as f32
+    };
+    let (small, large) = (grey([200, 0, 200, 100]), grey([0, 100, 400, 200]));
+    let white = count(&still, [0, 100, 400, 200], WHITE);
+    assert!(white > 4000, "{white}");
+    // Only the edges are longer. Letters that were made larger have four times as many grey points.
+    assert!(large < 3.0 * small.max(150.0), "{small} {large}");
+}
+
+#[test]
+fn a_panel_has_its_brightness_and_its_shape_but_people_see_the_scene_as_it_is() {
+    let mut layout = apart();
+    layout.panels[0].brightness = 0.5;
+    // Without its right half.
+    layout.panels[1].shape = vec![vec![[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]]];
+    let still = still_on(layout, &[colour("farba", WHITE, [0.0, 0.0, 1000.0, 400.0])]);
+    near(still.pixel(100, 50), [128, 128, 128, 255], 1);
+    near(still.pixel(290, 50), WHITE, 0);
+    near(still.pixel(310, 50), BLACK, 0);
+    near(still.pixel(190, 200), WHITE, 0);
+    near(still.pixel(210, 200), BLACK, 0);
+    near(still.pixel(50, 360), WHITE, 0);
+    // There is no light there, so nobody sees one.
+    near(still.pixel(340, 360), WHITE, 0);
+    near(still.pixel(360, 360), BLACK, 0);
+}
+
+#[test]
+fn a_change_on_panels_that_hang_apart_has_no_dark_middle() {
+    let (_one, card) = card();
+    let media = media();
+    let layout = Arc::new(apart());
+    let mut wall = Live::on(&card, &layout, media.path());
+    let mut map = film("film", "red.mov", [0.0, 0.0, 400.0, 100.0]);
+    map.mapped = true;
+    let stage = film("film", "green.mov", [0.0, 0.0, 1000.0, 400.0]);
+    wall.go(scene(&[map]), 0.0);
+    let first = wall.draw(10.0);
+    assert_eq!(count(&first, [0, 0, 400, 100], RED), 400 * 100);
+    assert_eq!(count(&first, [0, 100, 400, 200], RED), 400 * 200);
+    wall.go(scene(&[stage]), 10.0);
+    let middle = wall.draw(10.5);
+    for (x, y) in [(10, 10), (390, 90), (200, 200), (50, 360), (350, 360)] {
+        near(middle.pixel(x, y), [128, 128, 0, 255], 2);
+    }
+    near(middle.pixel(200, 360), BLACK, 0);
+    let end = wall.draw(12.0);
+    assert_eq!(count(&end, [0, 0, 400, 100], GREEN), 400 * 100);
+}
+
+#[test]
+fn panels_can_be_moved_while_a_scene_is_shown() {
+    let (_one, card) = card();
+    let media = media();
+    let layout = Arc::new(apart());
+    let mut wall = Live::on(&card, &layout, media.path());
+    wall.go(
+        scene(&[colour("pás", RED, [100.0, 100.0, 50.0, 100.0])]),
+        0.0,
+    );
+    assert_eq!(count(&wall.draw(5.0), [100, 0, 50, 100], RED), 50 * 100);
+    let mut moved = apart();
+    moved.panels[0].place.left = 60.0;
+    let moved = Arc::new(moved);
+    wall.wall.stand(&moved).unwrap();
+    wall.stage.stand(&moved, 5.0);
+    assert_eq!(count(&wall.draw(6.0), [40, 0, 50, 100], RED), 50 * 100);
+}
+
+#[test]
+fn stills_can_be_of_one_stage_after_the_other() {
+    let (_one, card) = card();
+    let media = media();
+    let mut stills = Stills::new(&card, &hall(), media.path(), &fonts()).unwrap();
+    let scene = scene(&[colour("farba", RED, [0.0, 0.0, 700.0, 150.0])]);
+    let mut moved = apart();
+    moved.panels[1].place.left = 500.0;
+    let sizes = [(hall(), 0), (apart().into(), 1), (moved.into(), 1)];
+    for (layout, more) in sizes.iter().chain(&sizes) {
+        stills.stand(layout).unwrap();
+        let (still, troubles) = stills.take(&scene, &look()).unwrap();
+        assert_eq!(troubles, []);
+        assert_eq!([still.width, still.height], layout.points());
+        let wanted = match (more, layout.panels[1].place.left) {
+            (0, _) => 700 * 150,
+            // Half of the left panel, and what the right one has of it, in all three outputs.
+            (_, 600.0) => 200 * 50 + 100 * 50 + 200 * 100 + 100 * 25 + 50 * 25,
+            _ => 200 * 50 + 200 * 50 + 400 * 100 + 100 * 25 + 100 * 25,
+        };
+        let all = [0, 0, still.width, still.height];
+        assert_eq!(count(&still, all, RED), wanted);
+    }
 }

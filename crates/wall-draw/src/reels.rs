@@ -5,7 +5,6 @@ use film_source::{Facts, Kind, Player};
 use gpu_card::Card;
 use layers::{Form, Picture};
 use std::path::{Path, PathBuf};
-use wall_core::Place;
 
 /// A still that is shown larger than this many points is not read finer.
 const FINEST: f32 = 4096.0;
@@ -58,9 +57,9 @@ impl Reels {
     }
 
     /// The picture that belongs to this moment. A film that nobody asked for is opened, for a place of
-    /// this size. One that is shown twice and began at the same time is read once.
-    pub fn at(&mut self, which: Which, place: &Place, now: f64) -> Now {
-        let size = [place.width, place.height].map(|side| side.clamp(1.0, FINEST) as u32);
+    /// so many points. One that is shown twice and began at the same time is read once.
+    pub fn at(&mut self, which: Which, size: [f32; 2], now: f64) -> Now {
+        let size = size.map(|side| side.clamp(1.0, FINEST) as u32);
         let is_it = |reel: &Reel, since: Option<f64>| {
             let is_fine = reel.size[0] >= size[0] && reel.size[1] >= size[1];
             reel.file == which.file && reel.since == since && is_fine
@@ -207,16 +206,9 @@ mod tests {
     fn a_film_that_is_shown_twice_is_read_once() {
         let card = Card::with(wgpu::Features::empty()).expect("a card");
         let mut reels = Reels::new(&card, Path::new("nowhere"));
-        let mut ask = |since, [width, height]: [f32; 2]| {
-            let place = Place {
-                left: 0.0,
-                top: 0.0,
-                width,
-                height,
-                turn: 0.0,
-            };
+        let mut ask = |since, size: [f32; 2]| {
             let file = "a.mov";
-            reels.at(Which { file, since }, &place, 2.0);
+            reels.at(Which { file, since }, size, 2.0);
             reels.reels.len()
         };
         assert_eq!(ask(None, [100.0, 50.0]), 1);
@@ -234,20 +226,13 @@ mod tests {
     fn films_that_nobody_asks_for_are_given_up() {
         let card = Card::with(wgpu::Features::empty()).expect("a card");
         let mut reels = Reels::new(&card, Path::new("nowhere"));
-        let place = Place {
-            left: 0.0,
-            top: 0.0,
-            width: 100.0,
-            height: 100.0,
-            turn: 0.0,
-        };
         let ask = |reels: &mut Reels, file: &str| {
             let which = Which {
                 file,
                 since: Some(1.0),
             };
             // It is not there, which is told when it was looked for.
-            reels.at(which, &place, 2.0);
+            reels.at(which, [100.0; 2], 2.0);
             reels.reels.len()
         };
         assert_eq!(ask(&mut reels, "a.mov"), 1);

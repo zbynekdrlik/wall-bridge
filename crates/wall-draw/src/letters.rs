@@ -7,21 +7,49 @@ use lettering::{EM, Face, Field, Fonts, MARGIN, Shaped, field};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use wall_core::{CANVAS, Colour, Place, SCREEN, Style};
+use wall_core::{Colour, LARGEST, Laid, Layout, Place, Style};
 
 /// A text that is to be painted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Job {
     pub text: String,
     pub style: Style,
+    pub room: Room,
+}
+
+/// Where a text is, and what of that place the panels show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Room {
     pub place: Place,
-    /// So far letters stay away from the edge between two screens.
+    /// The box around the panels: what lies beside it is not for letters.
+    pub bounds: Place,
+    /// Between the panels, from and to. So far and a little more letters stay away from there.
+    pub gaps: Vec<[f32; 2]>,
     pub seam: f32,
+    /// So many points are painted for each one of the stage.
+    pub grain: f32,
+}
+
+impl Room {
+    /// None when no panel shows it.
+    pub fn of(layout: &Layout, laid: &Laid, seam: f32) -> Option<Room> {
+        let bounds = layout.bounds(laid)?;
+        // A picture of the card cannot be larger.
+        let most = LARGEST as f32 / bounds.width.max(bounds.height);
+        Some(Room {
+            place: laid.place,
+            bounds,
+            gaps: layout.gaps(laid),
+            seam,
+            grain: layout.grain(laid).min(most),
+        })
+    }
 }
 
 /// A text as a picture. It is only as large as what is seen of the letters.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Painted {
+    /// From the corner of the bounds, in points that are painted.
     pub left: f32,
     pub top: f32,
     pub size: [u32; 2],
@@ -88,25 +116,24 @@ impl Letters {
     }
 
     /// This text; it is painted when nobody asked for it before.
-    pub fn text(&mut self, text: &str, style: &Style, place: &Place, seam: f32) -> Written<'_> {
+    pub fn text(&mut self, text: &str, style: &Style, room: &Room) -> Written<'_> {
         while let Ok((number, painted)) = self.done.try_recv() {
             let waits = self.texts.iter().position(|text| text.number == number);
             if let Some(index) = waits {
-                self.texts[index].state = self.show(painted);
+                self.texts[index].state = self.show(painted, &self.texts[index].job.room);
                 self.texts[index].is_again = false;
             }
         }
         let is_it = |one: &Text| {
             let job = &one.job;
-            job.text == text && job.style == *style && job.place == *place && job.seam == seam
+            job.text == text && job.style == *style && job.room == *room
         };
         let index = self.texts.iter().position(is_it).unwrap_or_else(|| {
             self.numbers += 1;
             let job = Job {
                 text: text.into(),
                 style: style.clone(),
-                place: *place,
-                seam,
+                room: room.clone(),
             };
             let sent = self.jobs.send((self.numbers, job.clone()));
             self.texts.push(Text {
@@ -155,7 +182,7 @@ impl Letters {
             .retain_mut(|text| std::mem::take(&mut text.is_used));
     }
 
-    fn show(&self, painted: Painted) -> State {
+    fn show(&self, painted: Painted, room: &Room) -> State {
         let Painted {
             left,
             top,
@@ -175,13 +202,12 @@ impl Letters {
         };
         let (to, size) = (texture.as_image_copy(), texture.size());
         self.card.queue.write_texture(to, &rgba, layout, size);
-        let place = Place {
-            left,
-            top,
-            width: width as f32,
-            height: height as f32,
-            turn: 0.0,
-        };
+        let place = Place::from([
+            room.bounds.left + left / room.grain,
+            room.bounds.top + top / room.grain,
+            width as f32 / room.grain,
+            height as f32 / room.grain,
+        ]);
         let picture = Picture::new(&texture, [width, height], Form::Multiplied);
         let picture = picture.map_err(|why| trouble = Some(why.to_string()));
         State::Is(picture.ok().map(|picture| (picture, place)), trouble)
@@ -230,7 +256,10 @@ impl Painter {
             let missing: String = missing.into_iter().collect();
             troubles.push(format!("písmo {} nemá znaky {missing}", job.style.font));
         }
-        let mut painted = font.paint(&text, &frame, &job.style).unwrap_or_else(|| {
+        let Room { bounds, grain, .. } = job.room;
+        let edge = [bounds.width * grain, bounds.height * grain];
+        let painted = font.paint(&text, &frame, &job.style, edge);
+        let mut painted = painted.unwrap_or_else(|| {
             troubles.push("text sa na svoje miesto nezmestí".into());
             Painted::default()
         });
@@ -270,26 +299,35 @@ impl Painter {
     }
 }
 
-/// The part of the wall that a text has. What lies beside the wall is not for letters.
+/// The part of its bounds that a text has, from their corner and in points that are painted.
 fn frame(job: &Job) -> Option<Frame> {
-    let Job { style, place, .. } = job;
-    let (left, top) = (place.left.max(0.0), place.top.max(0.0));
-    let right = (place.left + place.width).min(CANVAS[0]);
-    let bottom = (place.top + place.height).min(CANVAS[1]);
-    let mut gaps = Vec::new();
+    let Job { style, room, .. } = job;
+    let Room {
+        place,
+        bounds,
+        gaps,
+        seam,
+        grain,
+    } = room;
+    let side = |from: f32, long: f32, edge: f32, its: f32| {
+        let first = (from - edge).max(0.0) * grain;
+        [first, (from + long - edge).min(its) * grain]
+    };
+    let [left, right] = side(place.left, place.width, bounds.left, bounds.width);
+    let [top, bottom] = side(place.top, place.height, bounds.top, bounds.height);
     // A text that is turned goes through them in any case.
-    if place.turn == 0.0 {
-        gaps.extend([SCREEN, 2.0 * SCREEN].map(|edge| [edge - job.seam, edge + job.seam]));
-    }
+    let gaps = gaps.iter().filter(|_| place.turn == 0.0);
+    let gaps =
+        gaps.map(|[from, to]| [from - seam, to + seam].map(|edge| (edge - bounds.left) * grain));
     (left < right && top < bottom).then(|| Frame {
         left,
         top,
         right,
         bottom,
-        gaps,
-        size: style.size,
+        gaps: gaps.collect(),
+        size: style.size * grain,
         line: style.line,
-        outline: style.outline.map_or(0.0, |outline| outline.width),
+        outline: style.outline.map_or(0.0, |outline| outline.width * grain),
         across: style.across,
         down: style.down,
     })
@@ -341,8 +379,15 @@ impl Font {
         }
     }
 
-    /// `None` when it does not fit, however small the letters are.
-    fn paint(&mut self, text: &str, frame: &Frame, style: &Style) -> Option<Painted> {
+    /// `None` when it does not fit, however small the letters are. Nothing is painted beyond the `edge` on
+    /// the right and below.
+    fn paint(
+        &mut self,
+        text: &str,
+        frame: &Frame,
+        style: &Style,
+        edge: [f32; 2],
+    ) -> Option<Painted> {
         let lines = text.trim_end().lines();
         let lines: Vec<Vec<Shape>> = lines
             .map(|line| {
@@ -373,7 +418,7 @@ impl Font {
                 let from = [0, 1].map(|side| (middle[side] - half[side]).floor() as usize);
                 let to = [0, 1].map(|side| {
                     let to = (middle[side] + half[side]).ceil();
-                    to.min(CANVAS[side]) as usize
+                    to.min(edge[side]) as usize
                 });
                 let corner = [0, 1].map(|side| middle[side] - size[side] / 2.0 * unit);
                 glyphs.push((field, from, to, corner));
@@ -459,7 +504,7 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fonts")
     }
 
-    fn job(text: &str, [left, top, width, height]: [f32; 4]) -> Job {
+    fn job(text: &str, place: [f32; 4]) -> Job {
         Job {
             text: text.into(),
             style: Style {
@@ -473,15 +518,23 @@ mod tests {
                 line: 1.2,
                 capitals: false,
             },
-            place: Place {
-                left,
-                top,
-                width,
-                height,
-                turn: 0.0,
-            },
-            seam: 12.0,
+            room: room(&Layout::default(), place),
         }
+    }
+
+    /// A text that every panel shows.
+    fn room(layout: &Layout, place: [f32; 4]) -> Room {
+        let (place, colour) = (
+            Place::from(place),
+            wall_core::Source::Colour(Colour([0; 3])),
+        );
+        let laid = Laid {
+            element: wall_core::Element::new("text", colour, place),
+            place,
+            is_mapped: false,
+            on: Vec::new(),
+        };
+        Room::of(layout, &laid, 12.0).unwrap()
     }
 
     /// The columns and rows of the wall on which something is seen.
@@ -734,13 +787,13 @@ mod tests {
         let mut letters = Letters::new(&card, &fonts());
         let mut ask = |text: &str| {
             let job = job(text, [0.0, 0.0, 800.0, 300.0]);
-            letters.text(text, &job.style, &job.place, job.seam);
+            letters.text(text, &job.style, &job.room);
             letters.texts.len()
         };
         assert_eq!([ask("A"), ask("B"), ask("A")], [1, 2, 2]);
         letters.forget();
         let job = job("B", [0.0, 0.0, 800.0, 300.0]);
-        letters.text("B", &job.style, &job.place, job.seam);
+        letters.text("B", &job.style, &job.room);
         letters.forget();
         let texts: Vec<_> = letters.texts.iter().map(|one| &one.job.text).collect();
         assert_eq!(texts, ["B"]);
