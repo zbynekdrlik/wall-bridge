@@ -367,6 +367,26 @@ fn what_was_chosen_goes_with_the_new_name() {
     assert_eq!(days.0[&third], now);
 }
 
+#[test]
+fn a_scene_knows_the_new_names_of_the_stage() {
+    let on = |all: [&str; 2]| all.map(String::from).to_vec();
+    let mut one = text("a");
+    one.on = on(["stred", "krídla"]);
+    let mut other = text("b");
+    other.arranged = Some("dva razy".into());
+    let mut is = scene("Kázeň", vec![one, other, text("stred")]);
+    let new = names([
+        ("stred", "krídla"),
+        ("krídla", "stred"),
+        ("raz", "dva razy"),
+    ]);
+    is.rename_places(&new);
+    assert_eq!(is.elements[0].on, on(["krídla", "stred"]));
+    assert_eq!(is.elements[1].arranged.as_deref(), Some("raz"));
+    // Elements are no places.
+    assert_eq!(is.elements[2], text("stred"));
+}
+
 /// So a copy of a scene is what people see of it, and not what it was when it was made.
 #[test]
 fn the_choice_of_a_day_can_become_the_usual_one() {

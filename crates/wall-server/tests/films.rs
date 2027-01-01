@@ -136,7 +136,9 @@ fn a_large_film_gets_as_wide_as_is_needed() {
     // For a stage whose map is wider it stays as it is.
     let mut stage = Layout::default();
     stage.panels[2].map = Some(Place::from([3500.0, 0.0, 869.0, 840.0]));
-    kit.store.stand(stage, &Layout::default()).unwrap();
+    (kit.store)
+        .stand(stage, &Layout::default(), &Default::default())
+        .unwrap();
     kit.bring("b.mkv", &film("color=blue:s=4368x840:r=30:d=0.1", "b.mkv"));
     assert_eq!(kit.open("b.mov").facts().size, [4368, 840]);
 }

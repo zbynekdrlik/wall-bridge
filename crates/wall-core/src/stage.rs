@@ -1,6 +1,7 @@
 //! What is on the wall at a moment: how scenes come, go and turn into each other.
 
 use crate::{Element, Laid, Layout, Look, Said, Scene, Source, Style, Words};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// How much larger than it is meant an element is that swells, when nothing of it is seen any more.
@@ -214,6 +215,13 @@ impl Stage {
             }
         });
         self.go(scene, &look, at);
+    }
+
+    /// The scene knows what is on the next stage by these new names.
+    pub fn rename_places(&mut self, names: &BTreeMap<String, String>) {
+        if let Some((scene, _)) = &mut self.last {
+            scene.rename_places(names);
+        }
     }
 
     /// This scene comes now, written in this look.

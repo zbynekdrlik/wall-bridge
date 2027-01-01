@@ -25,7 +25,7 @@ use wall_draw::{Trouble, Wall};
 pub const RATE: u32 = 60;
 
 /// A scene as it is to be on the wall.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Started {
     pub key: String,
     pub day: Day,
@@ -39,8 +39,8 @@ pub enum Order {
     Scene(Arc<Started>, bool),
     /// Opens the card and the senders, and draws this stage.
     On(Arc<Layout>),
-    /// Another stage with the same outputs.
-    Stand(Arc<Layout>),
+    /// Another stage with the same outputs, and the new names of what is on it, each with the one before.
+    Stand(Arc<Layout>, BTreeMap<String, String>),
     /// Gives back all that is open, and waits.
     Off,
 }
@@ -194,10 +194,14 @@ fn draw(
                     coming.instead((next, is_old), now);
                 }
                 Ok(Order::On(_)) => {}
-                Ok(Order::Stand(layout)) => {
+                Ok(Order::Stand(layout, renamed)) => {
                     let layout = Arc::new(layout.drawn());
                     let stood = wall.stand(&layout);
                     stood.map_err(|why| anyhow!(why).context("the new stage"))?;
+                    stage.rename_places(&renamed);
+                    if let Some((next, _)) = coming.what_mut() {
+                        Arc::make_mut(next).scene.rename_places(&renamed);
+                    }
                     stage.stand(&layout, now);
                 }
                 Ok(Order::Off) => return Ok(End::Off),

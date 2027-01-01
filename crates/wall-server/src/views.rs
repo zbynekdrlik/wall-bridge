@@ -78,8 +78,18 @@ impl Views {
     pub async fn draft(&self, book: &Book, draft: Draft) -> Result<View, Failed<Code>> {
         let what = format!("a draft of {}", draft.scene.name);
         let look = Arc::new(draft.look);
-        self.still(what, book.stage.clone(), draft.scene, look)
-            .await
+        let layout = match draft.stage {
+            None => book.stage.clone(),
+            Some(stage) => {
+                let wrong = stage.check();
+                if !wrong.is_empty() {
+                    let wrong: Vec<_> = wrong.iter().map(ToString::to_string).collect();
+                    return Err(Failed::new(Code::Unfit, wrong.join("; ")));
+                }
+                Arc::new(*stage)
+            }
+        };
+        self.still(what, layout, draft.scene, look).await
     }
 
     /// A film or a still alone, as it fills a place of this size, or all of the stage.

@@ -310,19 +310,42 @@ impl Store {
         Ok(files)
     }
 
-    /// Another stage. `was` is how the writer saw it.
-    pub fn stand(&self, stage: Layout, was: &Layout) -> Result<(), SaveError> {
+    /// Another stage. `was` is how the writer saw it. What is called otherwise there is so in all scenes:
+    /// `renamed` has the new names, each with the one before.
+    pub fn stand(
+        &self,
+        stage: Layout,
+        was: &Layout,
+        renamed: &BTreeMap<String, String>,
+    ) -> Result<(), SaveError> {
         let _at_work = self.at_work.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = self.now().stage.clone();
-        if *now == stage {
+        let book = self.now();
+        let now = &book.stage;
+        if **now == stage {
             return Ok(());
         }
-        if *now != *was {
+        if **now != *was {
             return Err(SaveError::Changed(format!("{now:?}")));
         }
         let fitting = Fitting::try_from(stage)?;
-        info!(stage = ?fitting.0, "another stage");
-        self.write(STAGE, &fitting)
+        info!(stage = ?fitting.0, ?renamed, "another stage");
+        let write = |file: String, text: Result<String, toml::ser::Error>| match text {
+            Ok(text) => Ok((file, text)),
+            Err(why) => Err(SaveError::File(file, io::Error::other(why))),
+        };
+        let mut files = Vec::new();
+        for (key, scene) in &book.scenes {
+            let mut new = scene.clone();
+            new.rename_places(renamed);
+            if new != *scene {
+                files.push(write(format!("scenes/{key}.toml"), toml::to_string(&new))?);
+            }
+        }
+        // The last one: as long as it is as before, this can be done once more.
+        files.push(write(STAGE.into(), toml::to_string(&fitting))?);
+        self.write_all(&files)?;
+        self.read();
+        Ok(())
     }
 
     pub fn kept(&self) -> Option<Kept> {

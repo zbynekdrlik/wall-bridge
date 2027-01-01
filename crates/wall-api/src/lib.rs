@@ -3,6 +3,7 @@
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use wall_core::{Change, Day, Days, Layout, Look, Scene};
 use wstack_state::{Api, Never};
 
@@ -156,7 +157,14 @@ pub enum Command {
     Change(Change),
     /// Changes the stage, also under a scene that is on it. With other outputs the wall is dark for a
     /// moment.
-    Stage { to: Box<Layout>, was: Box<Layout> },
+    Stage {
+        to: Box<Layout>,
+        was: Box<Layout>,
+        /// The new names of panels, spots, groups and arrangements, and the name that each of them had. All
+        /// scenes know them by the new ones then.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        renamed: BTreeMap<String, String>,
+    },
 }
 
 /// A scene that may not be saved, with the look that it is to have: for a picture of it.
@@ -165,6 +173,9 @@ pub enum Command {
 pub struct Draft {
     pub scene: Scene,
     pub look: Look,
+    /// A stage that may not be saved either. Without it the scene is on the one that is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Box<Layout>>,
 }
 
 /// A stage that was made in another program.

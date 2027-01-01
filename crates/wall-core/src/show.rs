@@ -233,6 +233,19 @@ impl Words {
 const FIELD: Colour = Colour([52, 58, 92]);
 
 impl Scene {
+    /// Panels, spots, groups and arrangements of the stage are called otherwise: by each new name the one
+    /// that it had.
+    pub fn rename_places(&mut self, names: &BTreeMap<String, String>) {
+        for element in &mut self.elements {
+            for place in element.on.iter_mut().chain(&mut element.arranged) {
+                let new = names.iter().find(|(_, was)| *was == place);
+                if let Some((new, _)) = new {
+                    place.clone_from(new);
+                }
+            }
+        }
+    }
+
     /// How it is while somebody changes this element: what other programs give has something in its place,
     /// but only what is there together with that element. The rest is left out, because nobody knows when
     /// it will be there. A text that says nothing shows its name, or nobody could see where it is.

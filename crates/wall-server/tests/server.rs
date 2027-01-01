@@ -650,6 +650,20 @@ fn a_scene_is_drawn_before_it_is_saved_and_started_after_that() {
     let before = server.state();
     let drawn = draw(&scene, &look);
     assert!(drawn.is(200, 90, GREEN) && drawn.is(600, 90, [0; 3]));
+    // Also on a stage that is not saved.
+    let mut stage = before["stage"].clone();
+    stage["panel"][0]["place"] = json!([0, 180, 860, 180]);
+    let on = |stage: &Value| json!({"scene": scene, "look": look, "stage": stage});
+    let draft = ureq::post(server.url("/draft")).send_json(on(&stage));
+    let drawn = Picture::open(draft.unwrap().body_mut().read_to_vec().unwrap());
+    assert!(drawn.is(200, 20, [0; 3]) && drawn.is(200, 140, GREEN));
+    stage["size"] = json!([0, 360]);
+    let refused = ureq::post(server.url("/draft"))
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .send_json(on(&stage));
+    assert_eq!(refused.unwrap().status(), 422);
     scene["element"][0]["place"] = json!([860, 0, 860, 360]);
     assert!(draw(&scene, &look).is(600, 90, GREEN));
     assert_eq!(server.state(), before);
@@ -1236,6 +1250,39 @@ fn every_output_of_a_stage_goes_out_on_its_own_and_the_page_sees_all_of_it() {
     let sent = fs::read_to_string(&source).unwrap();
     assert_eq!(sent.matches("end\n").count(), 1);
 
+    // A panel that has another name shows what it showed, and the scene knows its name too.
+    let was = moved.clone();
+    moved["panel"][0]["name"] = json!("krídlo");
+    let state = server.state();
+    let named = |state: &Value| {
+        let scenes = state["scenes"].as_array().unwrap();
+        let kazen = scenes.iter().find(|one| one["key"] == "kazen").unwrap();
+        kazen["scene"].clone()
+    };
+    let mut scene = named(&state);
+    let before = scene.clone();
+    scene["element"][0]["on"] = json!(["vľavo"]);
+    server.done(
+        "change",
+        json!({"scenes": {"kazen": {"to": scene, "was": before}}}),
+    );
+    server.done("again", json!({}));
+    server.wall_with(BLACK, |wall| {
+        wall.is(510, 10, RED) && wall.is(1289, 179, BLACK)
+    });
+    server.done(
+        "stage",
+        json!({"to": moved, "was": was, "renamed": {"krídlo": "vľavo"}}),
+    );
+    let state = server.state();
+    assert_eq!(named(&state)["element"][0]["on"], json!(["krídlo"]));
+    assert_eq!(state["on"]["isBehind"], false);
+    server.wall_with(BLACK, |wall| {
+        wall.is(510, 10, RED) && wall.is(1289, 179, BLACK)
+    });
+    sleep(Duration::from_millis(500));
+    assert!(server.picture("/wall.jpg").is(510, 10, RED));
+
     // What was seen before is not there any more, and what cannot be is refused.
     let late = server.ask("stage", json!({"to": two_panels(), "was": hall}));
     assert_eq!((late.0, &late.1["error"]["code"]), (409, &json!("changed")));
@@ -1243,7 +1290,7 @@ fn every_output_of_a_stage_goes_out_on_its_own_and_the_page_sees_all_of_it() {
     beside["panel"][0]["to"][0]["at"][0] = json!(400);
     let (status, said) = server.ask("stage", json!({"to": beside, "was": moved}));
     assert_eq!((status, &said["error"]["code"]), (422, &json!("unfit")));
-    let why = "panel „vľavo“ je celý mimo výstupu „ľavá“";
+    let why = "panel „krídlo“ je celý mimo výstupu „ľavá“";
     assert_eq!(said["error"]["message"], why);
     server.end();
 

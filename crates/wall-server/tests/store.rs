@@ -1,6 +1,6 @@
 //! The files of the wall, in a real folder.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -503,14 +503,16 @@ fn the_stage_is_the_hall_until_there_is_another_one() {
     let store = Store::open(dir.path()).unwrap();
     let hall = Layout::default();
     assert_eq!(*store.now().stage, hall);
-    store.stand(smaller(), &hall).unwrap();
+    store.stand(smaller(), &hall, &BTreeMap::new()).unwrap();
     assert_eq!(*store.now().stage, smaller());
     assert_eq!(*Store::open(dir.path()).unwrap().now().stage, smaller());
     // Who saw another one is told, and who wants what is there already is not.
-    let late = store.stand(hall.clone(), &hall);
+    let late = store.stand(hall.clone(), &hall, &BTreeMap::new());
     assert!(matches!(late, Err(SaveError::Changed(_))), "{late:?}");
-    store.stand(smaller(), &hall).unwrap();
-    store.stand(hall.clone(), &smaller()).unwrap();
+    store.stand(smaller(), &hall, &BTreeMap::new()).unwrap();
+    store
+        .stand(hall.clone(), &smaller(), &BTreeMap::new())
+        .unwrap();
     assert_eq!(*store.now().stage, hall);
     assert_eq!(old(dir.path(), "stage").len(), 1);
     // The hall again, also when its file is gone.
@@ -523,10 +525,12 @@ fn the_stage_is_the_hall_until_there_is_another_one() {
 fn a_stage_that_cannot_be_drawn_never_takes_the_place_of_a_good_one() {
     let dir = folder();
     let store = Store::open(dir.path()).unwrap();
-    store.stand(smaller(), &Layout::default()).unwrap();
+    store
+        .stand(smaller(), &Layout::default(), &BTreeMap::new())
+        .unwrap();
     let mut beside = smaller();
     beside.panels[0].to[0].at.left = 2580.0;
-    let refused = store.stand(beside.clone(), &smaller());
+    let refused = store.stand(beside.clone(), &smaller(), &BTreeMap::new());
     let why = "panel „stred“ je celý mimo výstupu „stena“";
     assert!(
         matches!(&refused, Err(SaveError::Unfit(is)) if is == why),
@@ -548,6 +552,42 @@ fn a_stage_that_cannot_be_drawn_never_takes_the_place_of_a_good_one() {
     assert_eq!(*Store::open(dir.path()).unwrap().now().stage, smaller());
 }
 
+/// Somebody gives a panel another name, and nothing goes away from any scene.
+#[test]
+fn what_has_another_name_on_the_stage_has_it_in_every_scene() {
+    let dir = folder();
+    let scene = |on: &str| {
+        format!("name = \"Logo\"\n[[element]]\nname = \"logo\"\nfile = \"a.mov\"\non = [{on}]\n")
+    };
+    fs::write(
+        dir.path().join("scenes/logo.toml"),
+        scene("\"vľavo\", \"stred\""),
+    )
+    .unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let was = Layout::default();
+    let mut stage = was.clone();
+    // Two change their names with each other.
+    stage.panels[0].name = "stred".into();
+    stage.panels[1].name = "vľavo".into();
+    let names = [("stred", "vľavo"), ("vľavo", "stred")];
+    let names = names.map(|(new, was)| (new.into(), was.into())).into();
+    let mut beside = stage.clone();
+    beside.size = [0.0; 2];
+    store.stand(beside, &was, &names).unwrap_err();
+    assert!(read(dir.path(), "scenes/logo.toml").ends_with(&scene("\"vľavo\", \"stred\"")));
+    store.stand(stage.clone(), &was, &names).unwrap();
+    // Once more, as when its answer was lost.
+    store.stand(stage.clone(), &was, &names).unwrap();
+    for store in [store, Store::open(dir.path()).unwrap()] {
+        let book = store.now();
+        assert_eq!(book.scenes["logo"].elements[0].on, ["stred", "vľavo"]);
+        assert_eq!((&*book.stage, &book.troubles[..]), (&stage, &[][..]));
+    }
+    // A scene in which nothing is called so is not written.
+    assert_eq!(read(dir.path(), "scenes/uvitanie.toml"), UVITANIE);
+}
+
 #[test]
 fn a_scene_is_looked_through_with_the_stage_that_is_there() {
     let dir = folder();
@@ -556,7 +596,9 @@ fn a_scene_is_looked_through_with_the_stage_that_is_there() {
     fs::write(dir.path().join("scenes/logo.toml"), scene).unwrap();
     let store = Store::open(dir.path()).unwrap();
     assert_eq!(store.now().troubles, []);
-    store.stand(smaller(), &Layout::default()).unwrap();
+    store
+        .stand(smaller(), &Layout::default(), &BTreeMap::new())
+        .unwrap();
     let troubles = &store.now().troubles;
     assert_eq!(troubles.len(), 1, "{troubles:?}");
     assert!(troubles[0].file == "scenes/logo.toml" && troubles[0].what.contains("vľavo"));

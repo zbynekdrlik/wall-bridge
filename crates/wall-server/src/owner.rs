@@ -7,7 +7,7 @@ use crate::lines::Program;
 use crate::store::{Book, Kept, SaveError, Store};
 use rig_service::PowerState;
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -98,14 +98,18 @@ impl Owner {
         Ok(())
     }
 
-    /// Another stage counts at once. With other outputs all is opened anew.
-    fn stand(&mut self, stage: &Arc<Layout>) {
+    /// Another stage counts at once. With other outputs all is opened anew. What is `renamed` there the
+    /// scene that is on knows by its new name.
+    fn stand(&mut self, stage: &Arc<Layout>, renamed: BTreeMap<String, String>) {
         let last = std::mem::replace(&mut self.stage, stage.clone());
+        if let Some(on) = &mut self.on {
+            Arc::make_mut(on).scene.rename_places(&renamed);
+        }
         if self.power == PowerState::Off {
             return;
         }
         let told = if last.outputs == stage.outputs {
-            self.order(Order::Stand(stage.clone()))
+            self.order(Order::Stand(stage.clone(), renamed))
         } else {
             self.order(Order::Off).and_then(|()| self.begin())
         };
@@ -214,7 +218,15 @@ impl Owner {
                 self.leaves_the_wall(&by)?;
                 self.store.change(&by).map_err(failed)
             }
-            Command::Stage { to, was } => self.store.stand(*to, &was).map_err(failed),
+            Command::Stage { to, was, renamed } => {
+                let stood = self.store.stand(*to, &was, &renamed);
+                stood.map_err(failed)?;
+                let stage = self.store.now().stage.clone();
+                if stage != self.stage {
+                    self.stand(&stage, renamed);
+                }
+                Ok(())
+            }
         }
     }
 
@@ -305,7 +317,7 @@ impl Owner {
     fn look_up(&mut self) {
         let book = self.store.now();
         if book.stage != self.stage {
-            self.stand(&book.stage);
+            self.stand(&book.stage, BTreeMap::new());
         }
         // At the start and while it is turned on it is not on yet, but it is not off either.
         self.state.is_off = self.power == PowerState::Off && !*self.is_on.borrow_and_update();
