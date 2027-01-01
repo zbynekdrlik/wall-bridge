@@ -280,6 +280,23 @@ test("the look is changed for all scenes at once", async ({ page }) => {
   expect(await preview(page)()).not.toBe(before);
 });
 
+test("a page that stays open until the next week prepares for its Sunday", async ({ page }) => {
+  await page.clock.install({ time: new Date("2033-06-01T10:00:00") });
+  await page.goto("/");
+  const day = page.getByLabel("Deň");
+  await expect(day).toHaveValue("2033-06-05");
+  await page.clock.setSystemTime(new Date("2033-06-05T23:00:00"));
+  await page.clock.runFor(120_000);
+  await expect(day).toHaveValue("2033-06-05");
+  await page.clock.setSystemTime(new Date("2033-06-07T10:00:00"));
+  await page.clock.runFor(120_000);
+  await expect(day).toHaveValue("2033-06-12");
+  // Who looks at a day before today meant it.
+  await day.fill("2033-05-29");
+  await page.clock.runFor(120_000);
+  await expect(day).toHaveValue("2033-05-29");
+});
+
 test("it fits a phone", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 700 });
   await page.goto("/");

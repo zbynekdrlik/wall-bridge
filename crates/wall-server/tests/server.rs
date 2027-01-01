@@ -504,6 +504,22 @@ fn a_film_that_is_damaged_further_on_is_told_and_stays_where_it_was() {
     server.end();
 }
 
+/// The film may still be on its way into the folder. A browser would keep what it got for a day.
+#[test]
+fn only_a_still_that_has_everything_is_kept_by_the_browser() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let kept = || {
+        let still = ureq::get(server.url("/still/2027-01-02/kazen")).call();
+        let headers = still.unwrap().into_parts().0.headers;
+        headers["cache-control"].to_str().unwrap().to_owned()
+    };
+    assert!(kept().contains("max-age=86400"), "{}", kept());
+    server.choose("2027-01-02", "film", "nie.mov", None);
+    assert_eq!(kept(), "no-store");
+    server.end();
+}
+
 #[test]
 fn what_cannot_be_done_says_why() {
     let dir = folder();
