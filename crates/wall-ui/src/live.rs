@@ -26,6 +26,7 @@ pub fn Live() -> impl IntoView {
     };
     let next = page.of(|state| Some(words::day(state.days.next(today()))));
     let is_behind = Memo::new(move |_| on.get().is_some_and(|on| on.is_behind));
+    let is_off = page.of(|state| Some(state.is_off));
     let output = page.of(|state| Some(state.output));
     let output = move || output.get().unwrap_or_default();
     let press = move |scene| page.remote.send(Command::Start { scene, day: None });
@@ -37,7 +38,10 @@ pub fn Live() -> impl IntoView {
                 <span class="badge live">"Na stene"</span>
                 <span>{note}</span>
             </p>
-            <Now />
+            // There is no picture of a wall that is off.
+            <Show when=move || is_off.get() == Some(false) fallback=|| view! { <span class="wall" /> }>
+                <Now />
+            </Show>
         </div>
         <Show when=move || is_behind.get()>
             <section class="part" aria-label="Zmeny v príprave">

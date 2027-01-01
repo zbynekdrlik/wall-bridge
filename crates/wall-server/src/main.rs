@@ -1,4 +1,5 @@
-//! `wall-server`, see `--help`.
+//! `wall-bridge`, see `USAGE`. On Windows it has no console of its own.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use anyhow::{Context, bail};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -8,57 +9,33 @@ use tokio::net::TcpListener;
 use tracing::error;
 use tracing_appender::rolling::{Builder, Rotation};
 use wall_core::Day;
+use wall_server::config::Config;
 use wall_server::{Settings, run};
 
 const USAGE: &str = "\
-wall-server --data FOLDER [--ndi NAME --library FILE] [--card PART_OF_ITS_NAME] [--port 8930]
-            [--ffmpeg FILE]
+wall-bridge --root FOLDER | --version
 
-Draws the scenes of the wall from FOLDER and sends them over NDI. Its page and its API are at the
-port, its log is in FOLDER/logs. Do not kill it: POST /api/v1/stop from the same computer ends it.";
+Draws the scenes of the wall from FOLDER/wall and sends them over NDI, as FOLDER/config.toml says. Its
+log is in FOLDER/logs, its page and its API are at the port. Do not kill it: POST /api/v1/stop from the
+same computer ends it.";
 
 /// Days of the log that are kept.
 const LOGS: usize = 14;
 
-struct Args {
-    settings: Settings,
-    port: u16,
+#[derive(Debug, PartialEq)]
+enum Asked {
+    Version,
+    Run(PathBuf),
 }
 
-impl Args {
-    fn read(given: impl IntoIterator<Item = String>) -> anyhow::Result<Args> {
-        let mut given = given.into_iter();
-        let (mut data, mut name, mut library, mut card) = (None, None, None, None);
-        let (mut port, mut ffmpeg) = (8930, PathBuf::from("ffmpeg"));
-        while let Some(what) = given.next() {
-            let Some(value) = given.next() else {
-                bail!("{what} says nothing");
-            };
-            match what.as_str() {
-                "--data" => data = Some(PathBuf::from(value)),
-                "--ndi" => name = Some(value),
-                "--library" => library = Some(PathBuf::from(value)),
-                "--card" => card = Some(value),
-                "--ffmpeg" => ffmpeg = value.into(),
-                "--port" => port = value.parse().context("--port")?,
-                _ => bail!("{what} is not known"),
-            }
-        }
-        let ndi = match (name, library) {
-            (Some(name), Some(library)) => Some((name, library)),
-            (None, None) => None,
-            _ => bail!("--ndi and --library belong together"),
-        };
-        Ok(Args {
-            settings: Settings {
-                data: data.context("--data is missing")?,
-                ndi,
-                ffmpeg,
-                card,
-                today,
-            },
-            port,
-        })
+fn read(given: impl IntoIterator<Item = String>) -> anyhow::Result<Asked> {
+    let given: Vec<String> = given.into_iter().collect();
+    let given: Vec<&str> = given.iter().map(String::as_str).collect();
+    match given[..] {
+        ["--version"] => Ok(Asked::Version),
+        ["--root", root] => Ok(Asked::Run(root.into())),
+        [] => bail!("--root is missing"),
+        _ => bail!("{} is not known", given.join(" ")),
     }
 }
 
@@ -68,14 +45,25 @@ fn today() -> Day {
 }
 
 fn main() -> ExitCode {
-    let args = match Args::read(std::env::args().skip(1)) {
-        Ok(args) => args,
+    let root = match read(std::env::args().skip(1)) {
+        Ok(Asked::Run(root)) => root,
+        Ok(Asked::Version) => {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         Err(why) => {
             eprintln!("{why:#}\n\n{USAGE}");
             return ExitCode::FAILURE;
         }
     };
-    match serve(args) {
+    let done = log(&root.join("logs")).and_then(|_log| {
+        let done = serve(&root);
+        if let Err(why) = &done {
+            error!("{why:#}");
+        }
+        done
+    });
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("{why:#}");
@@ -84,24 +72,25 @@ fn main() -> ExitCode {
     }
 }
 
-fn serve(args: Args) -> anyhow::Result<()> {
-    let _log = log(&args.settings.data.join("logs"))?;
+fn serve(root: &Path) -> anyhow::Result<()> {
+    let config = Config::read(&root.join("config.toml"))?;
     let runtime = tokio::runtime::Runtime::new()?;
-    let done = runtime.block_on(async {
-        let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, args.port));
+    runtime.block_on(async {
+        let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.port));
         let listener = TcpListener::bind(address).await;
-        let listener = listener.with_context(|| format!("port {}", args.port))?;
+        let listener = listener.with_context(|| format!("port {}", config.port))?;
         let stop = async {
             if tokio::signal::ctrl_c().await.is_err() {
                 std::future::pending::<()>().await;
             }
         };
-        run(args.settings, listener, stop).await
-    });
-    if let Err(why) = &done {
-        error!("{why:#}");
-    }
-    done
+        let settings = Settings {
+            data: root.join("wall"),
+            config,
+            today,
+        };
+        run(settings, listener, stop).await
+    })
 }
 
 /// Into files only: writing to a console can hold up who draws.
@@ -126,39 +115,21 @@ fn log(folder: &Path) -> anyhow::Result<tracing_appender::non_blocking::WorkerGu
 mod tests {
     use super::*;
 
-    fn read(line: &str) -> Result<Args, String> {
-        let given = line.split_whitespace().map(String::from);
-        Args::read(given).map_err(|why| format!("{why:#}"))
-    }
-
     #[test]
-    fn all_that_is_given_is_taken() {
-        let Args { settings, port } =
-            read("--data d --ndi WALL --library l.dll --card 4060 --ffmpeg f.exe --port 18930")
-                .unwrap();
-        assert_eq!(settings.data, Path::new("d"));
-        assert_eq!(settings.ndi, Some(("WALL".into(), "l.dll".into())));
-        assert_eq!(settings.card.as_deref(), Some("4060"));
-        assert_eq!(settings.ffmpeg, Path::new("f.exe"));
-        assert_eq!(port, 18930);
-
-        let Args { settings, port } = read("--data d").unwrap();
-        assert_eq!((settings.ndi, settings.card), (None, None));
-        assert_eq!((&*settings.ffmpeg, port), (Path::new("ffmpeg"), 8930));
-    }
-
-    #[test]
-    fn what_is_wrong_is_told() {
+    fn what_is_asked_for_is_understood() {
+        let asked = |line: &str| {
+            let given = line.split_whitespace().map(String::from);
+            read(given).map_err(|why| why.to_string())
+        };
+        assert_eq!(asked("--version"), Ok(Asked::Version));
+        assert_eq!(asked("--root r"), Ok(Asked::Run("r".into())));
         for (line, what) in [
-            ("", "--data is missing"),
-            ("--data", "--data says nothing"),
-            ("--data d --ndi WALL", "belong together"),
-            ("--data d --library l.dll", "belong together"),
-            ("--data d --port x", "--port"),
-            ("--data d --x y", "--x is not known"),
+            ("", "--root is missing"),
+            ("--root", "--root is not known"),
+            ("--data d", "--data d is not known"),
+            ("--root r --port 1", "--root r --port 1 is not known"),
         ] {
-            let why = read(line).err().unwrap();
-            assert!(why.contains(what), "{line}: {why}");
+            assert_eq!(asked(line).unwrap_err(), what);
         }
     }
 }

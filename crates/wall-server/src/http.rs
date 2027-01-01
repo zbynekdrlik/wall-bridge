@@ -4,6 +4,7 @@
 use crate::draw::SIZE;
 use crate::films::{Films, NoPart};
 use crate::owner;
+use crate::rig::{Rig, Status};
 use crate::stills::Asked;
 use crate::store::Store;
 use aide::axum::ApiRouter;
@@ -14,10 +15,11 @@ use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State as Shared};
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, put};
 use axum::{Json, Router};
 use gpu_card::Still;
 use jpeg_encoder::{ColorType, Encoder};
+use rig_service::{PowerState, state_from_json};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -38,6 +40,8 @@ const QUALITY: u8 = 85;
 const FRESH: Duration = Duration::from_millis(400);
 /// A still waits for those before it, and for its films.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// The card and the sender are open or closed in this time.
+const TURNING: Duration = Duration::from_secs(20);
 /// A part of a film that the page sends may have so many bytes.
 const PART: usize = 16 << 20;
 
@@ -69,9 +73,13 @@ impl Pictures {
         if let Some((_, picture)) = &*last {
             return Some(picture.clone());
         }
-        let (who, still) = oneshot::channel();
-        self.wall.send(who).await.ok()?;
-        let still = timeout(Duration::from_secs(1), still).await.ok()?.ok()?;
+        let asked = async {
+            let (who, still) = oneshot::channel();
+            self.wall.send(who).await.ok()?;
+            still.await.ok()
+        };
+        // Nobody answers while the wall is off.
+        let still = timeout(Duration::from_secs(1), asked).await.ok()??;
         let picture = jpeg(still).await?;
         *last = Some((Instant::now(), picture.clone()));
         Some(picture)
@@ -124,6 +132,15 @@ struct Part {
     from: u64,
     /// So many the whole film has.
     of: u64,
+}
+
+/// What turns the wall on and off. One at a time.
+#[derive(Clone)]
+struct Turning {
+    door: Door<Wall>,
+    link: Link<Wall>,
+    rig: Rig,
+    one: Arc<tokio::sync::Mutex<()>>,
 }
 
 type Answer = Result<Response, Failed<Code>>;
@@ -230,23 +247,39 @@ async fn still(own: &Own, what: String, scene: Scene, look: Arc<Look>) -> Answer
     Ok(picture(packed, "private, max-age=86400, immutable"))
 }
 
-/// How the program is, for the icon beside the clock and for who watches over it.
-async fn status(Shared(link): Shared<Link<Wall>>) -> Json<Value> {
-    let problems: Vec<String> = match link.watch().await {
-        Ok(watch) => {
-            let troubles = watch.state.troubles.into_iter();
-            troubles
-                .map(|trouble| format!("{}: {}", trouble.place, trouble.what))
-                .collect()
+/// How the program is, for the icon beside the clock and for who watches over the rig.
+async fn status(Shared((rig, link)): Shared<(Rig, Link<Wall>)>) -> Json<Status> {
+    let watch = link.watch().await;
+    Json(rig.status(watch.ok().map(|watch| watch.state)))
+}
+
+/// Turns the wall on or off, and answers when it is so.
+async fn turn(
+    Shared(own): Shared<Turning>,
+    who: Who,
+    text: String,
+) -> Result<(StatusCode, Json<Status>), (StatusCode, Json<Value>)> {
+    let no = |status, why: &str| (status, Json(json!({ "error": why })));
+    let to = state_from_json(&text);
+    let to = to.map_err(|why| no(StatusCode::BAD_REQUEST, &why))?;
+    let one = own.one.try_lock();
+    let _one = one.map_err(|_| no(StatusCode::CONFLICT, "it is being turned already"))?;
+    let on = to == PowerState::On;
+    match own.door.run(&who, Command::Turn { on }).await {
+        Outcome::Done(_) => {}
+        failed => {
+            let why = serde_json::to_string(&failed).unwrap_or_default();
+            return Err(no(StatusCode::INTERNAL_SERVER_ERROR, &why));
         }
-        Err(why) => vec![why.error.message],
-    };
-    Json(json!({
-        "app": "wall-bridge",
-        "version": env!("CARGO_PKG_VERSION"),
-        "health": if problems.is_empty() { "ok" } else { "warn" },
-        "problems": problems,
-    }))
+    }
+    let mut is_on = own.rig.is_on.clone();
+    let turned = timeout(TURNING, is_on.wait_for(|is_on| *is_on == on)).await;
+    if !turned.is_ok_and(|turned| turned.is_ok()) {
+        let why = "the wall did not follow in time, its log says why";
+        return Err(no(StatusCode::INTERNAL_SERVER_ERROR, why));
+    }
+    let told = status(Shared((own.rig, own.link))).await;
+    Ok((StatusCode::ACCEPTED, told))
 }
 
 /// The page, which Trunk built and the program carries.
@@ -284,6 +317,7 @@ pub fn router(
     store: Arc<Store>,
     films: Arc<Films>,
     pictures: Pictures,
+    rig: Rig,
     end: oneshot::Sender<()>,
 ) -> Router {
     let door = Door::new(link.clone()).domains(&["newlevel.media"]);
@@ -328,9 +362,17 @@ pub fn router(
         description: Some("The scenes of the LED wall.".into()),
         ..Info::default()
     };
+    let turning = Turning {
+        door: door.clone(),
+        link: link.clone(),
+        rig: rig.clone(),
+        one: Arc::default(),
+    };
     let beside = Router::new()
+        .route("/api/state", put(turn))
+        .with_state(turning)
         .route("/api/status", get(status))
-        .with_state(link)
+        .with_state((rig, link))
         .fallback(page);
     door.router(about, own, beside)
 }

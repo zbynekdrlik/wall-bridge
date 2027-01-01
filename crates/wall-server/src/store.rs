@@ -4,6 +4,7 @@
 //! wall: the last good one counts until it is right again. Every save keeps the file before it.
 
 use crate::sources::Sources;
+use rig_service::{PowerState, state_from_json, state_json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
@@ -21,6 +22,7 @@ const TRIES: usize = 1000;
 const LOOK: &str = "look.toml";
 const NOW: &str = "now.toml";
 const SOURCES: &str = "sources.toml";
+const POWER: &str = "power.json";
 const FOLDERS: [&str; 6] = ["scenes", "days", "media", "fonts", "old", "new"];
 const MEDIA: [&str; 4] = ["mov", "png", "jpg", "jpeg"];
 const FONTS: [&str; 2] = ["ttf", "otf"];
@@ -182,6 +184,22 @@ impl Store {
         let text = toml::to_string(kept).map_err(io::Error::other);
         text.and_then(|text| self.write_new(NOW, &text))
             .map_err(|why| SaveError::File(NOW.into(), why))
+    }
+
+    /// Whether the wall is to work. On, when nobody has turned it off.
+    pub fn power(&self) -> PowerState {
+        let Ok(text) = fs::read_to_string(self.dir.join(POWER)) else {
+            return PowerState::On;
+        };
+        let state = state_from_json(&text);
+        let state = state.inspect_err(|why| warn!(why, "whether the wall is off cannot be read"));
+        state.unwrap_or_default()
+    }
+
+    pub fn turn(&self, to: PowerState) -> Result<(), SaveError> {
+        let _at_work = self.at_work.lock().unwrap_or_else(PoisonError::into_inner);
+        let written = self.write_new(POWER, &state_json(to));
+        written.map_err(|why| SaveError::File(POWER.into(), why))
     }
 
     fn write(&self, file: &str, what: &impl serde::Serialize) -> Result<(), SaveError> {

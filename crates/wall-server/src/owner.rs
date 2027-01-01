@@ -5,6 +5,7 @@ use crate::draw::{News, Order, Started};
 use crate::films::One;
 use crate::lines::Program;
 use crate::store::{Book, Kept, SaveError, Store};
+use rig_service::PowerState;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use std::sync::mpsc::Sender;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::block_in_place;
 use tracing::{info, warn};
-use wall_api::{Code, Command, Named, On, State, Trouble, Wall};
+use wall_api::{Code, Command, Named, On, Output, State, Trouble, Wall};
 use wall_core::{Day, is_alike};
 use wstack_state::{Change, Done, Failed, Outcome, Request, Watch};
 
@@ -25,6 +26,9 @@ pub struct Owner {
     films: watch::Receiver<Vec<One>>,
     /// The programs that cannot be heard.
     silent: watch::Receiver<BTreeSet<Program>>,
+    /// As it is to be, and whether it is so already.
+    power: PowerState,
+    is_on: watch::Receiver<bool>,
     today: fn() -> Day,
     state: State,
     /// As everybody knows it.
@@ -41,6 +45,7 @@ impl Owner {
         orders: Sender<Order>,
         films: watch::Receiver<Vec<One>>,
         silent: watch::Receiver<BTreeSet<Program>>,
+        is_on: watch::Receiver<bool>,
         today: fn() -> Day,
     ) -> Owner {
         let state = State {
@@ -51,27 +56,45 @@ impl Owner {
         let mut owner = Owner {
             told: fields(&state),
             state,
+            power: store.power(),
             store,
             orders,
             films,
             silent,
+            is_on,
             today,
             changes: broadcast::Sender::new(WAITING),
             on: None,
             found: Vec::new(),
         };
+        match owner.power {
+            // When nobody draws, that is told elsewhere.
+            PowerState::On => drop(owner.begin()),
+            PowerState::Off => info!("the wall stays off"),
+        }
         owner.look_up();
-        if let Some(Kept { scene, day }) = owner.store.kept() {
+        owner.tell();
+        owner
+    }
+
+    /// Turns the drawing on, with the scene that was on the wall last.
+    fn begin(&mut self) -> Result<(), Failed<Code>> {
+        self.order(Order::On)?;
+        if let Some(Kept { scene, day }) = self.store.kept() {
             info!(scene, %day, "on the wall again");
-            if owner.start(&scene, day, true).is_err() {
+            if self.start(&scene, day, true).is_err() {
                 warn!(
                     scene,
                     "the scene that was on the wall is not there any more"
                 );
             }
         }
-        owner.tell();
-        owner
+        Ok(())
+    }
+
+    fn order(&self, order: Order) -> Result<(), Failed<Code>> {
+        let given = self.orders.send(order);
+        given.map_err(|_| Failed::new(Code::Unavailable, "nobody draws the wall"))
     }
 
     pub async fn run(
@@ -86,6 +109,7 @@ impl Owner {
                 Ok(()) = changed.changed() => self.look_up(),
                 Ok(()) = self.films.changed() => self.look_up(),
                 Ok(()) = self.silent.changed() => self.look_up(),
+                Ok(()) = self.is_on.changed() => self.look_up(),
                 Some(news) = heard.recv() => self.hear(news),
                 else => return,
             }
@@ -121,7 +145,22 @@ impl Owner {
     }
 
     fn obey(&mut self, command: Command) -> Result<(), Failed<Code>> {
+        let was = self.power;
         match command {
+            Command::Turn { on } => {
+                let to = if on { PowerState::On } else { PowerState::Off };
+                self.store.turn(to).map_err(failed)?;
+                info!(to = to.name(), was = was.name(), "turned");
+                self.power = to;
+                match (was, to) {
+                    (PowerState::Off, PowerState::On) => self.begin(),
+                    (PowerState::On, PowerState::Off) => self.order(Order::Off),
+                    _ => Ok(()),
+                }
+            }
+            Command::Start { .. } | Command::Again {} if was == PowerState::Off => {
+                Err(Failed::new(Code::Off, "the wall is off"))
+            }
             Command::Start { scene, day } => {
                 let day = day.unwrap_or_else(|| self.store.now().days.next((self.today)()));
                 self.start(&scene, day, false)
@@ -148,9 +187,7 @@ impl Owner {
     fn start(&mut self, key: &str, day: Day, at_once: bool) -> Result<(), Failed<Code>> {
         let started = prepared(&self.store.now(), key, day)
             .ok_or_else(|| Failed::new(Code::NotFound, format!("there is no scene {key:?}")))?;
-        let order = Order::Scene(Arc::new(started), at_once);
-        let given = self.orders.send(order);
-        given.map_err(|_| Failed::new(Code::Unavailable, "nobody draws the wall"))?;
+        self.order(Order::Scene(Arc::new(started), at_once))?;
         self.state.coming = Some(key.into());
         Ok(())
     }
@@ -185,6 +222,13 @@ impl Owner {
     /// Takes over what is in the files now, and what it means for the scene that is on.
     fn look_up(&mut self) {
         let book = self.store.now();
+        // At the start and while it is turned on it is not on yet, but it is not off either.
+        self.state.is_off = self.power == PowerState::Off && !*self.is_on.borrow_and_update();
+        if self.state.is_off {
+            (self.on, self.state.coming) = (None, None);
+            self.found.clear();
+            self.state.output = Output::default();
+        }
         let scenes = book.in_order().map(|(key, scene)| Named {
             key: key.into(),
             scene: scene.clone(),

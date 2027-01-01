@@ -35,6 +35,10 @@ pub struct Started {
 pub enum Order {
     /// This scene comes, at once or in its time.
     Scene(Arc<Started>, bool),
+    /// Opens the card and the sender, and draws.
+    On,
+    /// Gives back all that is open, and waits.
+    Off,
 }
 
 /// What the owner of the state is told.
@@ -54,6 +58,13 @@ pub struct Tools {
     pub sender: Option<Sender>,
 }
 
+/// Why the drawing has come to an end.
+enum End {
+    Off,
+    /// Nobody can give orders any more.
+    Over,
+}
+
 impl Tools {
     fn wall(&self) -> anyhow::Result<Wall> {
         let wall = Wall::new(&self.card, &self.media, &self.fonts).map_err(|why| anyhow!(why))?;
@@ -62,14 +73,39 @@ impl Tools {
     }
 }
 
-/// Draws and sends until nobody can give orders any more, or something breaks.
+/// Draws and sends whenever it is on, until nobody can give orders any more, or something breaks.
 pub fn run(
+    open: impl Fn() -> anyhow::Result<Tools>,
+    orders: &Receiver<Order>,
+    said: &watch::Receiver<Said>,
+    mut asked: mpsc::Receiver<oneshot::Sender<Still>>,
+    news: &mpsc::UnboundedSender<News>,
+    is_on: &watch::Sender<bool>,
+) -> anyhow::Result<()> {
+    while let Ok(order) = orders.recv() {
+        if !matches!(order, Order::On) {
+            continue;
+        }
+        let tools = open()?;
+        info!(card = tools.card.name, "the wall is on");
+        is_on.send_replace(true);
+        let end = work(tools, orders, said.clone(), &mut asked, news)?;
+        if matches!(end, End::Over) {
+            break;
+        }
+        info!("the wall is off");
+        is_on.send_replace(false);
+    }
+    Ok(())
+}
+
+fn work(
     mut tools: Tools,
     orders: &Receiver<Order>,
     said: watch::Receiver<Said>,
-    mut asked: mpsc::Receiver<oneshot::Sender<Still>>,
+    asked: &mut mpsc::Receiver<oneshot::Sender<Still>>,
     news: &mpsc::UnboundedSender<News>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<End> {
     let sender = tools.sender.take();
     let card = &tools.card;
     let ring = Ring::new(card, SIZE[0], SIZE[1]).solid();
@@ -81,7 +117,7 @@ pub fn run(
         let sending = thread::Builder::new()
             .name("send".into())
             .spawn_scoped(scope, move || {
-                send::run(&take, sender.as_ref(), &mut asked, news)
+                send::run(&take, sender.as_ref(), asked, news)
             })?;
         let drawn = draw(card, &ring, wall, orders, said, news, |going| {
             give.send(going).is_ok()
@@ -91,7 +127,7 @@ pub fn run(
             .join()
             .map_err(|_| anyhow!("the sending broke down"))?;
         // The reason for the end is most likely on the side where it began.
-        drawn.and(sent)
+        drawn.and_then(|end| sent.map(|()| end))
     })
 }
 
@@ -103,7 +139,7 @@ fn draw(
     mut said: watch::Receiver<Said>,
     news: &mpsc::UnboundedSender<News>,
     mut give: impl FnMut(Going) -> bool,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<End> {
     let start = Instant::now();
     let mut beat = Beat::new(RATE);
     let mut stage = Stage::default();
@@ -130,8 +166,10 @@ fn draw(
                     let _ = news.send(News::On(next));
                 }
                 Ok(Order::Scene(next, false)) => coming.instead(next, now),
+                Ok(Order::On) => {}
+                Ok(Order::Off) => return Ok(End::Off),
                 Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return Ok(()),
+                Err(TryRecvError::Disconnected) => return Ok(End::Over),
             }
         }
         // Who says it holds this only as long as a change of a text takes.
@@ -169,8 +207,9 @@ fn draw(
             drawn: ring.send(encoder, room).context("the card")?,
         };
         wall.sent();
+        // Who sends has the reason.
         if !give(going) {
-            return Ok(());
+            return Ok(End::Over);
         }
     }
 }

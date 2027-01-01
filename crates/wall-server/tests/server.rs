@@ -18,6 +18,7 @@ use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener as Listener;
 use tokio::sync::oneshot;
+use wall_server::config::Config;
 use wall_server::{Settings, run};
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::bytestream::ZCursor;
@@ -42,9 +43,10 @@ impl Server {
         let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         let settings = Settings {
             data: folder.into(),
-            ndi: None,
-            ffmpeg: folder::ffmpeg(),
-            card: None,
+            config: Config {
+                ffmpeg: folder::ffmpeg(),
+                ..Config::default()
+            },
             today: || "2027-01-02".parse().unwrap(),
         };
         let (stop, stopped) = oneshot::channel();
@@ -282,6 +284,77 @@ fn after_a_restart_the_same_scene_is_there_at_once() {
     assert_eq!(server.state()["on"], Value::Null);
     server.done("start", json!({"scene": "modra"}));
     server.wall(BLUE);
+    server.end();
+}
+
+/// As dcontroller does it. The time it took is that of the wall.
+fn turn(server: &Server, body: &str) -> (u16, Value) {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let asked = agent.put(format!("http://{}/api/state", server.address));
+    let mut answer = asked.send(body).unwrap();
+    let said = answer.body_mut().read_json().unwrap();
+    (answer.status().as_u16(), said)
+}
+
+#[test]
+fn what_is_off_stays_off_until_it_is_turned_on() {
+    const OFF: &str = r#"{"state": "off"}"#;
+    const ON: &str = r#"{"state": "on"}"#;
+    let dir = folder();
+    let server = Server::start(dir.path());
+    server.done("start", json!({"scene": "kazen"}));
+    server.wall(RED);
+    assert_eq!(server.state()["isOff"], false);
+
+    let (status, told) = turn(&server, r#"{"state": "maybe"}"#);
+    assert_eq!(status, 400);
+    assert!(told["error"].as_str().unwrap().contains("state"), "{told}");
+
+    for _ in 0..2 {
+        let (status, told) = turn(&server, OFF);
+        assert_eq!((status, &told["state"]), (202, &json!("off")), "{told}");
+        assert_eq!(
+            (&told["health"], &told["scene"]),
+            (&json!("ok"), &json!(null))
+        );
+    }
+    let state = server.state();
+    assert_eq!(
+        (&state["isOff"], &state["on"]),
+        (&json!(true), &json!(null))
+    );
+    // The last picture is kept for a moment, for all who ask for it.
+    let end = Instant::now() + SOON;
+    while ureq::get(server.url("/wall.jpg")).call().is_ok() {
+        assert!(Instant::now() < end, "there is still a picture");
+        sleep(Duration::from_millis(50));
+    }
+    for (name, args) in [("start", json!({"scene": "modra"})), ("again", json!({}))] {
+        let (status, why) = server.ask(name, args);
+        assert_eq!((status, &why["error"]["code"]), (409, &json!("off")));
+    }
+    // What is prepared can be looked at and changed all the time.
+    assert!(server.picture("/still/2027-01-03/kazen").is(10, 10, RED));
+    server.choose("2027-01-02", "film", "green.mov", None);
+    server.end();
+
+    let server = Server::start(dir.path());
+    assert_eq!(server.status()["state"], "off");
+    assert_eq!(server.state()["isOff"], true);
+    for _ in 0..2 {
+        let (status, told) = turn(&server, ON);
+        assert_eq!((status, &told["state"]), (202, &json!("on")), "{told}");
+    }
+    // The scene that was there, as it is prepared now.
+    let state = server.until(|state| state["on"] != Value::Null);
+    assert_eq!(
+        (&state["isOff"], &state["on"]["scene"]),
+        (&json!(false), &json!("kazen"))
+    );
+    server.wall(GREEN);
     server.end();
 }
 

@@ -5,6 +5,7 @@
 //! stills for the page on a card of its own ([`stills`]). The state has one owner ([`owner`]).
 
 mod beat;
+pub mod config;
 mod count;
 mod draw;
 pub mod films;
@@ -17,6 +18,7 @@ mod ndi;
 mod owner;
 mod patience;
 mod pictures;
+mod rig;
 mod send;
 pub mod sources;
 #[cfg(windows)]
@@ -25,10 +27,13 @@ mod stills;
 pub mod store;
 
 use anyhow::{Context, anyhow};
+use config::{Config, Ndi};
 use draw::Tools;
 use films::Films;
 use gpu_card::{Card, Wanted};
 use lines::{Lines, Pace, Program};
+use rig::Rig;
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -37,7 +42,7 @@ use std::thread;
 use std::time::Duration;
 use store::Store;
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tracing::{error, info};
 use wall_core::Day;
@@ -52,12 +57,7 @@ const SILENCE: Duration = Duration::from_secs(60);
 pub struct Settings {
     /// The folder with the scenes, films and everything else.
     pub data: PathBuf,
-    /// The name of the NDI source, and the library that sends it.
-    pub ndi: Option<(String, PathBuf)>,
-    /// The program that makes films into DXV, from version 8 on.
-    pub ffmpeg: PathBuf,
-    /// A part of the name of the graphics card, where there are more.
-    pub card: Option<String>,
+    pub config: Config,
     pub today: fn() -> Day,
 }
 
@@ -83,12 +83,8 @@ pub async fn run(
     let store = Store::open(&settings.data)
         .with_context(|| format!("the folder {}", settings.data.display()))?;
     let store = Arc::new(store);
-    let own = card(settings.card.as_deref())?;
-    info!(card = own.name, data = %settings.data.display(), "the wall starts");
-    let sender = match &settings.ndi {
-        Some((name, library)) => Some(ndi::Sender::open(library, name).map_err(|e| anyhow!(e))?),
-        None => None,
-    };
+    let config = settings.config;
+    info!(data = %settings.data.display(), ?config, "the wall starts");
 
     let (orders, to_draw) = std::sync::mpsc::channel();
     let (news, heard) = mpsc::unbounded_channel();
@@ -97,44 +93,49 @@ pub async fn run(
     let (media, fonts) = (store.folder("media"), store.folder("fonts"));
     let lines = Arc::new(Lines::default());
     let sources = store.now().sources.clone();
+    let (turned, is_on) = watch::channel(false);
     let wall = {
-        let tools = Tools {
-            card: own,
-            media: media.clone(),
-            fonts: fonts.clone(),
-            pictures: sources.pictures,
-            sender,
+        let (media, fonts) = (media.clone(), fonts.clone());
+        let (part, ndi, pictures) = (config.card.clone(), config.ndi.clone(), sources.pictures);
+        let open = move || {
+            let sender = ndi.as_ref().map(|Ndi { name, library }| {
+                ndi::Sender::open(library, name).map_err(|why| anyhow!(why))
+            });
+            Ok(Tools {
+                card: card(part.as_deref())?,
+                media: media.clone(),
+                fonts: fonts.clone(),
+                pictures: pictures.clone(),
+                sender: sender.transpose()?,
+            })
         };
         let said = lines.said.subscribe();
         // Both threads end with the last sender of orders.
         let work = move || {
-            let done = draw::run(tools, &to_draw, said, asked, &news);
+            let done = draw::run(open, &to_draw, &said, asked, &news, &turned);
             let _ = broke.send(done);
         };
         thread::Builder::new().name("wall".into()).spawn(work)?
     };
-    let stills = stills::start(settings.card.clone(), media, fonts)?;
+    let stills = stills::start(config.card.clone(), media, fonts)?;
 
-    let films = Arc::new(Films::new(store.clone(), settings.ffmpeg)?);
+    let films = Arc::new(Films::new(store.clone(), config.ffmpeg.clone())?);
     let (link, requests) = Link::new();
     let programs = [
         (Program::Presenter, sources.presenter),
         (Program::SongPlayer, sources.songplayer),
     ];
-    // They end with this.
-    let mut listening = JoinSet::new();
-    for (program, address) in programs {
-        if let Some(address) = address {
-            listening.spawn(lines::follow(
-                program,
-                address,
-                lines.clone(),
-                Pace::default(),
-            ));
-        }
-    }
-    let silent = lines.silent.subscribe();
-    let owner = owner::Owner::new(store.clone(), orders, films.watch(), silent, settings.today);
+    let programs = programs.map(|(program, address)| address.map(|address| (program, address)));
+    let programs: Vec<_> = programs.into_iter().flatten().collect();
+    let listening = tokio::spawn(listen(programs.clone(), lines.clone(), is_on.clone()));
+    let owner = owner::Owner::new(
+        store.clone(),
+        orders,
+        films.watch(),
+        lines.silent.subscribe(),
+        is_on.clone(),
+        settings.today,
+    );
     let owner = tokio::spawn(owner.run(requests, heard));
     let looks = {
         let (store, films) = (store.clone(), films.clone());
@@ -157,7 +158,8 @@ pub async fn run(
     info!(address = %listener.local_addr()?, "listens");
     let (end, ended) = oneshot::channel();
     let pictures = http::Pictures::new(pictures, stills);
-    let router = http::router(link, store, films.clone(), pictures, end);
+    let rig = Rig::new(&config, programs, lines.silent.subscribe(), is_on);
+    let router = http::router(link, store, films.clone(), pictures, rig, end);
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     let done = tokio::select! {
         served = axum::serve(listener, service).into_future() => served.context("the network"),
@@ -167,6 +169,7 @@ pub async fn run(
     };
     films.end();
     looks.abort();
+    listening.abort();
     owner.abort();
     // With the owner goes the last sender of orders, and with it the wall ends: first the picture that
     // is being sent, and then the source.
@@ -176,4 +179,26 @@ pub async fn run(
     let done = done.and(joined.context("the wall did not end well"));
     info!(?done, "the wall ends");
     done
+}
+
+/// Listens to the programs as long as the wall is on.
+async fn listen(
+    programs: Vec<(Program, String)>,
+    lines: Arc<Lines>,
+    mut is_on: watch::Receiver<bool>,
+) {
+    while is_on.wait_for(|is_on| *is_on).await.is_ok() {
+        // They end with this.
+        let mut listening = JoinSet::new();
+        for (program, address) in programs.clone() {
+            let (lines, pace) = (lines.clone(), Pace::default());
+            listening.spawn(lines::follow(program, address, lines, pace));
+        }
+        if is_on.wait_for(|is_on| !is_on).await.is_err() {
+            return;
+        }
+        listening.shutdown().await;
+        // Nobody asks them, so nobody misses them.
+        lines.silent.send_replace(BTreeSet::new());
+    }
 }

@@ -30,6 +30,21 @@ impl Program {
         }
     }
 
+    pub fn key(self) -> &'static str {
+        match self {
+            Program::Presenter => "presenter",
+            Program::SongPlayer => "songplayer",
+        }
+    }
+
+    /// For people.
+    pub fn gives(self) -> &'static str {
+        match self {
+            Program::Presenter => "verše a odpočet",
+            Program::SongPlayer => "názov piesne a titulky",
+        }
+    }
+
     /// What a message says, one text for each of the words that it is about.
     fn read(self, message: &str) -> serde_json::Result<Vec<(Words, String)>> {
         match self {

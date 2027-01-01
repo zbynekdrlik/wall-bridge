@@ -1,0 +1,22 @@
+# wall-bridge on this computer. Every key is optional, and as it stands in the remarks it is also
+# without it, if nothing else is said. It is read when the program starts.
+
+# The port of the page and of the interface.
+# port = 8930
+
+# A part of the name of the graphics card. Without it: the strongest one.
+# card = "NVIDIA"
+
+# The program that makes new films into DXV, version 8 or later. Without it: the one in PATH.
+# ffmpeg = 'C:\ProgramData\WallBridge\ffmpeg\ffmpeg.exe'
+
+# The NDI source of the wall, and the file of the library that sends it. Without it nothing is sent.
+# [ndi]
+# name = "wall-bridge"
+# library = 'C:\ProgramData\WallBridge\nstack\nstack.dll'
+
+# What the rig calls this computer, and its addresses there. Without it dcontroller does not know
+# that the other programs here run on the same computer.
+# [machine]
+# name = "songs-snv"
+# addresses = ["10.77.9.26"]

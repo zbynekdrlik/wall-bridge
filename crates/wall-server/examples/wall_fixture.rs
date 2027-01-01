@@ -7,6 +7,7 @@ mod folder;
 use folder::{SCENE, folder};
 use std::fs;
 use tokio::net::TcpListener;
+use wall_server::config::Config;
 use wall_server::{Settings, run};
 
 #[tokio::main]
@@ -20,9 +21,10 @@ async fn main() -> anyhow::Result<()> {
     fs::copy(fonts.join("Anton-Regular.ttf"), fonts.join("Druhe.ttf"))?;
     let settings = Settings {
         data: dir.path().into(),
-        ndi: None,
-        ffmpeg: folder::ffmpeg(),
-        card: None,
+        config: Config {
+            ffmpeg: folder::ffmpeg(),
+            ..Config::default()
+        },
         today: || {
             let today = chrono::Local::now().format("%Y-%m-%d").to_string();
             today.parse().expect("the day of the clock is a day")

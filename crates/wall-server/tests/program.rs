@@ -5,6 +5,7 @@ mod folder;
 use folder::{ffmpeg, folder};
 use std::fs;
 use std::net::TcpListener;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 const SOON: Duration = Duration::from_secs(30);
 
 fn program() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_wall-server"))
+    Command::new(env!("CARGO_BIN_EXE_wall-bridge"))
 }
 
 /// It is gone with the test.
@@ -27,14 +28,16 @@ impl Drop for Running {
 
 #[test]
 fn it_runs_until_it_is_asked_to_end_and_writes_its_log() {
-    let dir = folder();
+    let root = tempfile::tempdir().unwrap();
+    fs::rename(folder().keep(), root.path().join("wall")).unwrap();
     let free = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = free.local_addr().unwrap().port();
     drop(free);
+    let ffmpeg = ffmpeg();
+    let config = format!("port = {port}\nffmpeg = '{}'\n", ffmpeg.display());
+    fs::write(root.path().join("config.toml"), config).unwrap();
     let mut command = program();
-    command.arg("--data").arg(dir.path());
-    command.args(["--port", &port.to_string()]);
-    command.arg("--ffmpeg").arg(ffmpeg());
+    command.arg("--root").arg(root.path());
     let mut running = Running(command.spawn().unwrap());
 
     let end = Instant::now() + SOON;
@@ -53,22 +56,47 @@ fn it_runs_until_it_is_asked_to_end_and_writes_its_log() {
         sleep(Duration::from_millis(50));
     };
     assert!(ended.success(), "{ended:?}");
-    let logs = fs::read_dir(dir.path().join("logs")).unwrap();
-    let logs = logs.map(|log| fs::read_to_string(log.unwrap().path()).unwrap());
-    let log = logs.collect::<String>();
+    let log = log(root.path());
     assert!(
         log.contains("listens") && log.contains("the wall ends"),
         "{log}"
     );
 }
 
+fn log(root: &Path) -> String {
+    let logs = fs::read_dir(root.join("logs")).unwrap();
+    let logs = logs.map(|log| fs::read_to_string(log.unwrap().path()).unwrap());
+    logs.collect()
+}
+
 #[test]
-fn it_says_how_it_is_started() {
+fn a_mistake_in_the_settings_ends_the_start_and_is_in_the_log() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("config.toml"), "prot = 1").unwrap();
+    let mut command = program();
+    command.arg("--root").arg(root.path());
+    let ended = command.stderr(Stdio::piped()).output().unwrap();
+    assert!(!ended.status.success());
+    let said = String::from_utf8(ended.stderr).unwrap();
+    for text in [said, log(root.path())] {
+        assert!(
+            text.contains("prot") && text.contains("config.toml"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn it_says_how_it_is_started_and_which_version_it_is() {
     let ended = program().stderr(Stdio::piped()).output().unwrap();
     assert!(!ended.status.success());
     let said = String::from_utf8(ended.stderr).unwrap();
     assert!(
-        said.contains("--data is missing") && said.contains("--ffmpeg"),
+        said.contains("--root is missing") && said.contains("/api/v1/stop"),
         "{said}"
     );
+    let ended = program().arg("--version").output().unwrap();
+    assert!(ended.status.success());
+    let said = String::from_utf8(ended.stdout).unwrap();
+    assert_eq!(said.trim(), env!("CARGO_PKG_VERSION"));
 }

@@ -2,7 +2,11 @@
 name = "wall-server"
 description = "Keeps the scenes of the wall, draws them and sends them, and has the page where they are prepared"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
+
+[[bin]]
+name = "wall-bridge"
+path = "src/main.rs"
 
 # Shared parts come from their stacks by a pinned commit, until the releases are out.
 [dependencies]
@@ -15,6 +19,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 gpu-card = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "9213577" }
 jpeg-encoder = "0.7"
 libloading = "0.8"
+rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.0" }
 # The page (crates/wall-ui, built by Trunk) is in the program.
 rust-embed = { version = "8", features = ["include-exclude"] }
 schemars = "0.9"

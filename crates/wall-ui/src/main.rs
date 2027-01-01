@@ -12,7 +12,7 @@ use draft::{Drafts, Letters, Spot};
 use leptos::prelude::*;
 use live::Live;
 use prepare::Prepare;
-use wall_api::{Code, Named, State, Wall};
+use wall_api::{Code, Command, Named, State, Wall};
 use wall_core::Day;
 use wstack_look::page::{How, Message, Said, look};
 use wstack_state::page::{Notice, Page as Start, Remote};
@@ -77,6 +77,7 @@ fn words(notice: Notice<'_, Wall>) -> String {
             Code::Changed => "",
             Code::NotFound => "To už na stene nie je, niekto to medzitým zmenil",
             Code::NotSaved => "Nedá sa to uložiť, disk počítača so stenou odmieta zápis",
+            Code::Off => "Stena je vypnutá, najprv ju zapni",
             Code::Unavailable => "Program steny neodpovedá, skús to znova",
             _ => "Nepodarilo sa to",
         },
@@ -217,6 +218,7 @@ fn App() -> impl IntoView {
             </button>
         }
     };
+    let is_off = page.of(|state| Some(state.is_off));
     let is_there = Memo::new(move |_| remote.state.with(Option::is_some));
     let server = move || {
         remote
@@ -234,6 +236,18 @@ fn App() -> impl IntoView {
         </header>
         <Show when=move || remote.is_away.get()>
             <p class="away" role="alert">"Program steny neodpovedá, čo je tu, môže byť staré."</p>
+        </Show>
+        <Show when=move || is_off.get() == Some(true)>
+            <p class="off" role="alert">
+                "Stena je vypnutá, nič sa na ňu neposiela."
+                <button
+                    type="button"
+                    class="ws-button"
+                    on:click=move |_| remote.send(Command::Turn { on: true })
+                >
+                    "Zapnúť stenu"
+                </button>
+            </p>
         </Show>
         <Show
             when=move || is_there.get()
