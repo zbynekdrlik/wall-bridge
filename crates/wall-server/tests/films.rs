@@ -141,6 +141,9 @@ fn what_the_card_reads_already_stays_as_it_is() {
         fs::read(kit.dir.path().join("media/red (2).mov")).unwrap(),
         red
     );
+    // Under another name it gets the one of what it is.
+    kit.bring("hotový.qt", &red);
+    assert!(kit.store.now().media.contains(&"hotový.mov".into()));
     let photo = film("color=red:s=40x20:d=0.04", "a.png");
     kit.bring("Foto.PNG", &photo);
     assert_eq!(

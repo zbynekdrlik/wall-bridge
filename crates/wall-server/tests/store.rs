@@ -270,6 +270,16 @@ fn a_broken_file_leaves_the_last_good_one() {
     };
     assert_eq!(trouble.file, "scenes/uvitanie.toml");
     assert!(trouble.what.contains("stlye"), "{}", trouble.what);
+    // So it is with the other programs.
+    let sources = dir.path().join("sources.toml");
+    fs::write(&sources, "presenter = \"ws://a\"").unwrap();
+    store.look_again();
+    fs::write(&sources, "presenter = 1").unwrap();
+    store.look_again();
+    let book = store.now();
+    assert_eq!(book.sources.presenter.as_deref(), Some("ws://a"));
+    assert_eq!(book.troubles.len(), 2);
+    fs::remove_file(sources).unwrap();
     // It is made right again.
     fs::write(&scene, UVITANIE.replace("VITAJTE", "AHOJTE")).unwrap();
     store.look_again();

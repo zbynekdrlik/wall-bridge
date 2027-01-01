@@ -63,5 +63,9 @@ mod tests {
         waiting.instead("c", 7.5);
         assert_eq!(waiting.take(8.0, |what| *what == "b"), None);
         assert_eq!(waiting.take(8.5, |_| false), Some(("c", false)));
+        // And when nothing waits.
+        waiting.beside("d", 9.0);
+        assert_eq!(waiting.take(9.9, |_| false), None);
+        assert_eq!(waiting.take(10.0, |_| false), Some(("d", false)));
     }
 }

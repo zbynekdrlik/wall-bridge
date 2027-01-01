@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::future::pending;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -144,6 +144,18 @@ async fn a_message_that_cannot_be_read_does_no_harm() {
     presenter.says(verse("Pokoj")).await;
     // On the same line.
     until(&lines, |said| said.get(Words::Verse) == "Pokoj").await;
+    work.abort();
+}
+
+/// A program that starts again is not yet missed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_is_silent_only_after_a_while() {
+    let (listener, address) = listener().await;
+    drop(listener);
+    let began = Instant::now();
+    let (lines, work) = listen(Program::Presenter, address);
+    until_silent(&lines, true).await;
+    assert!(began.elapsed() >= PACE.silence, "{:?}", began.elapsed());
     work.abort();
 }
 

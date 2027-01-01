@@ -421,8 +421,7 @@ fn middle(glyph: &Shaped, centre: [f32; 2], word: [f32; 2], size: f32) -> [f32; 
 
 /// The distance to the edge of a letter, between the four points of the field around it.
 fn between(field: &Field, at: [f32; 2]) -> f32 {
-    let size = [field.width, field.height];
-    let [x, y] = [0, 1].map(|side| (at[side] - 0.5).clamp(0.0, size[side] as f32 - 1.0));
+    let [x, y] = at.map(|at| (at - 0.5).max(0.0));
     let (column, row) = (x as usize, y as usize);
     let point = |right: usize, down: usize| {
         let column = (column + right).min(field.width - 1);
