@@ -115,12 +115,6 @@ impl Wall {
         Some(self.letters.text(text, style, &room))
     }
 
-    /// So many points the place of an element has on the panels.
-    fn points(&self, laid: &Laid) -> [f32; 2] {
-        let grain = self.layout.grain(laid);
-        [laid.place.width * grain, laid.place.height * grain]
-    }
-
     /// Opens the films of these elements and paints their letters, with the words of `said`. True when
     /// all of them can be drawn, or never will be. To be asked again before each picture until then.
     pub fn get_ready<'a>(
@@ -132,7 +126,7 @@ impl Wall {
             let text = match &laid.element.source {
                 Source::File(file) => {
                     let which = Which { file, since: None };
-                    let now = self.reels.at(which, self.points(laid), 0.0);
+                    let now = self.reels.at(which, points(&self.layout, laid), 0.0);
                     return now.frame.is_some() || now.trouble.is_some();
                 }
                 Source::Text(text) => text,
@@ -169,7 +163,7 @@ impl Wall {
                         since: Some(one.since),
                     };
                     // What is wrong with it is told when it is drawn.
-                    self.reels.at(which, self.points(one.laid), now);
+                    self.reels.at(which, points(&self.layout, one.laid), now);
                 }
                 Source::Live(name) => names.push(name),
                 _ => {}
@@ -244,82 +238,10 @@ impl Wall {
             }
             pieces.extend(group);
         }
-        let mut views = self.views(&pieces);
-        self.finish(&mut views);
+        let mut views = views(&self.layout, &pieces);
+        finish(&self.layout, &self.dark, &mut views);
         self.compose(encoder, to, Ground::Black, &views);
         troubles
-    }
-
-    /// What is seen in each window, from back to front. Several windows after each other go to the same
-    /// place when some of it is laid on the stage and some in the map of films.
-    fn views(&self, pieces: &[Piece]) -> Vec<(Window, Vec<Layer>)> {
-        let mut views: Vec<(Window, Vec<Layer>)> = Vec::new();
-        let [width, height] = self.layout.points().map(|side| side as f32);
-        for window in self.layout.windows() {
-            let first = views.len();
-            for piece in pieces {
-                let (from, layer) = match piece {
-                    Piece::One(_, laid)
-                        if !laid.on.is_empty() && !laid.on.contains(&window.panel.name) =>
-                    {
-                        continue;
-                    }
-                    Piece::One(layer, laid) => {
-                        let (from, panel) = match laid.is_mapped {
-                            true => (window.map, window.panel.mapped()),
-                            false => (window.from, window.panel.place),
-                        };
-                        (from, upright::layer(layer.clone(), &panel, window.turn))
-                    }
-                    // It is there already as it is in this window.
-                    Piece::Change(picture) => {
-                        let cut = Cut {
-                            left: window.to.left / width,
-                            top: window.to.top / height,
-                            right: (window.to.left + window.to.width) / width,
-                            bottom: (window.to.top + window.to.height) / height,
-                        };
-                        let from = window.from;
-                        (from, over(picture.clone(), from, cut))
-                    }
-                };
-                match views[first..].last_mut() {
-                    Some((view, layers)) if view.from == four(from) => layers.push(layer),
-                    _ => {
-                        let view = Window {
-                            from: four(from),
-                            to: four(window.to),
-                        };
-                        views.push((view, vec![layer]));
-                    }
-                }
-            }
-        }
-        views
-    }
-
-    /// Takes away what the panels do not show: where they have no lights, and some of it where they are
-    /// to be darker.
-    fn finish(&self, views: &mut Vec<(Window, Vec<Layer>)>) {
-        for (window, dark) in self.layout.windows().into_iter().zip(&self.dark) {
-            let over_all = |picture| over(picture, window.panel.place, Cut::default());
-            let dark = dark.iter().map(|dark| over_all(dark.clone()));
-            let dimmed = (window.brightness < 1.0).then(|| Layer {
-                share: share(1.0 - window.brightness),
-                ..over_all(Picture::colour([0.0; 3]))
-            });
-            let layers = dark.chain(dimmed);
-            let place = &window.panel.place;
-            let layers = layers.map(|one| upright::layer(one, place, window.turn));
-            let layers: Vec<Layer> = layers.collect();
-            if !layers.is_empty() {
-                let view = Window {
-                    from: four(window.from),
-                    to: four(window.to),
-                };
-                views.push((view, layers));
-            }
-        }
     }
 
     fn compose(
@@ -350,7 +272,7 @@ impl Wall {
             self.changes.push((view, picture));
         }
         let (view, picture) = self.changes[number].clone();
-        let views = self.views(group);
+        let views = views(&self.layout, group);
         self.compose(encoder, &view, Ground::Nothing, &views);
         Ok(picture)
     }
@@ -372,7 +294,8 @@ impl Wall {
                     file,
                     since: Some(one.since),
                 };
-                let Now { frame, trouble } = self.reels.at(which, self.points(laid), now);
+                let points = points(&self.layout, laid);
+                let Now { frame, trouble } = self.reels.at(which, points, now);
                 if let Some(what) = trouble {
                     tell(what);
                 }
@@ -433,6 +356,95 @@ impl Wall {
     }
 }
 
+/// So many points the place of an element has on the panels.
+fn points(layout: &Layout, laid: &Laid) -> [f32; 2] {
+    let grain = layout.grain(laid);
+    [laid.place.width, laid.place.height].map(|side| side * grain)
+}
+
+/// What is seen in each window, from back to front. Several windows after each other go to the same
+/// place when some of it is laid on the stage and some in the map of films.
+fn views(layout: &Layout, pieces: &[Piece]) -> Vec<(Window, Vec<Layer>)> {
+    let mut views: Vec<(Window, Vec<Layer>)> = Vec::new();
+    let [width, height] = layout.points().map(|side| side as f32);
+    for window in layout.windows() {
+        let first = views.len();
+        for piece in pieces {
+            let (from, layer) = match piece {
+                Piece::One(_, laid)
+                    if !laid.on.is_empty() && !laid.on.contains(&window.panel.name) =>
+                {
+                    continue;
+                }
+                Piece::One(layer, laid) => {
+                    let (from, panel) = match laid.is_mapped {
+                        true => (window.map, window.panel.mapped()),
+                        false => (window.from, window.panel.place),
+                    };
+                    (from, upright::layer(layer.clone(), &panel, window.turn))
+                }
+                // It is there already as it is in this window.
+                Piece::Change(picture) => {
+                    let cut = Cut {
+                        left: window.to.left / width,
+                        top: window.to.top / height,
+                        right: (window.to.left + window.to.width) / width,
+                        bottom: (window.to.top + window.to.height) / height,
+                    };
+                    let from = window.from;
+                    (from, over(picture.clone(), from, cut))
+                }
+            };
+            match views[first..].last_mut() {
+                Some((view, layers)) if view.from == four(from) => layers.push(layer),
+                _ => {
+                    let view = Window {
+                        from: four(from),
+                        to: four(window.to),
+                    };
+                    views.push((view, vec![layer]));
+                }
+            }
+        }
+    }
+    views
+}
+
+/// Takes away what the panels do not show: where they have no lights, and some of it where they are
+/// to be darker.
+fn finish(layout: &Layout, dark: &[Option<Picture>], views: &mut Vec<(Window, Vec<Layer>)>) {
+    for (window, dark) in layout.windows().into_iter().zip(dark) {
+        let over_all = |picture| over(picture, window.panel.place, Cut::default());
+        let dark = dark.iter().map(|dark| over_all(dark.clone()));
+        let dimmed = (window.brightness < 1.0).then(|| Layer {
+            share: share(1.0 - window.brightness),
+            ..over_all(Picture::colour([0.0; 3]))
+        });
+        let layers = dark.chain(dimmed);
+        let place = &window.panel.place;
+        let layers = layers.map(|one| upright::layer(one, place, window.turn));
+        let layers: Vec<Layer> = layers.collect();
+        if !layers.is_empty() {
+            let view = Window {
+                from: four(window.from),
+                to: four(window.to),
+            };
+            views.push((view, layers));
+        }
+    }
+}
+
+/// So many points all of a panel would have, as fine as it is in this window. Never more than a picture of
+/// the card can have.
+fn fine(window: &wall_core::Window) -> [u32; 2] {
+    let (to, from) = (window.to, window.from);
+    let scale = [to.width / from.width, to.height / from.height];
+    let scale = window.turn.sides(scale);
+    let all = window.panel.place;
+    let size = [all.width * scale[0], all.height * scale[1]];
+    size.map(|side| side.round().clamp(1.0, LARGEST as f32) as u32)
+}
+
 /// The black pictures for the windows of a layout.
 fn dark(card: &Card, layout: &Layout) -> Result<Vec<Option<Picture>>, String> {
     let windows = layout.windows().into_iter();
@@ -440,13 +452,7 @@ fn dark(card: &Card, layout: &Layout) -> Result<Vec<Option<Picture>>, String> {
         if window.panel.shape.is_empty() {
             return Ok(None);
         }
-        // As fine as it is there, for all of the panel. A picture of the card cannot be larger.
-        let (to, from) = (window.to, window.from);
-        let scale = [to.width / from.width, to.height / from.height];
-        let scale = window.turn.sides(scale);
-        let all = window.panel.place;
-        let size = [all.width * scale[0], all.height * scale[1]];
-        let size = size.map(|side| side.round().clamp(1.0, LARGEST as f32) as u32);
+        let size = fine(&window);
         let rgba = shape::dark(&window.panel.shape, size);
         let usage = wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST);
         let texture = card.target("the shape of a panel", FORMAT, size, usage);
@@ -606,6 +612,90 @@ mod tests {
     fn near<const N: usize>(found: [f32; N], wanted: [f32; N]) {
         let same = found.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.001);
         assert!(same, "{found:?} and not {wanted:?}");
+    }
+
+    /// A white element that every panel shows.
+    fn white(four: [f32; 4], is_mapped: bool) -> Laid {
+        let (place, white) = (Place::from(four), Source::Colour(Colour([255; 3])));
+        Laid {
+            element: Element::new("biela", white, place),
+            place,
+            is_mapped,
+            on: Vec::new(),
+        }
+    }
+
+    fn piece(laid: &Laid) -> Piece<'_> {
+        let layer = over(Picture::colour([1.0; 3]), laid.place, Cut::default());
+        Piece::One(layer, laid)
+    }
+
+    #[test]
+    fn a_film_has_the_points_of_the_finest_panel_that_shows_it() {
+        let mut layout = Layout::default();
+        layout.panels[1].to[0].at = Place::from([0.0, 0.0, 2580.0, 1080.0]);
+        let laid = white([900.0, 0.0, 400.0, 100.0], false);
+        assert_eq!(points(&layout, &laid), [1200.0, 300.0]);
+    }
+
+    /// Each window costs the card work of its own.
+    #[test]
+    fn layers_of_one_panel_share_a_window_as_long_as_they_lie_on_the_same() {
+        let mut layout = Layout::default();
+        layout.panels[0].map = Some(Place::from([10.0, 20.0, 430.0, 180.0]));
+        let left = [0.0, 0.0, 200.0, 360.0];
+        let all = [false, false, true, false].map(|is_mapped| white(left, is_mapped));
+        let views = views(&layout, &all.each_ref().map(piece));
+        let stage = [0.0, 860.0, 1720.0].map(|left| [left, 0.0, 860.0, 360.0]);
+        let found: Vec<_> = views
+            .iter()
+            .map(|(window, layers)| (window.from, window.to, layers.len()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (stage[0], stage[0], 2),
+                ([10.0, 20.0, 430.0, 180.0], stage[0], 1),
+                (stage[0], stage[0], 1),
+                // Without a map it is the same as the stage.
+                (stage[1], stage[1], 4),
+                (stage[2], stage[2], 4),
+            ]
+        );
+        // And each layer stays where it was, to the bit.
+        let lie = |layer: &Layer| layer.place == placed(Place::from(left));
+        assert!(views.iter().all(|(_, layers)| layers.iter().all(lie)));
+    }
+
+    #[test]
+    fn only_a_panel_that_is_to_be_darker_gets_something_black_over_it() {
+        let mut layout = Layout::default();
+        let mut views = Vec::new();
+        finish(&layout, &[const { None }; 3], &mut views);
+        assert!(views.is_empty());
+        layout.panels[1].brightness = 0.75;
+        finish(&layout, &[const { None }; 3], &mut views);
+        let [(window, layers)] = &views[..] else {
+            panic!("{} windows", views.len())
+        };
+        assert_eq!(window.from, [860.0, 0.0, 860.0, 360.0]);
+        assert_eq!(layers.len(), 1);
+        assert!(layers[0].share == share(0.25));
+    }
+
+    #[test]
+    fn a_shape_is_as_fine_as_its_panel_is_in_the_output() {
+        let mut layout = Layout::default();
+        let size = |layout: &Layout| fine(&layout.windows()[0]);
+        layout.panels[0].place = Place::from([50.0, 40.0, 200.0, 100.0]);
+        // Three times as fine across and twice down, and a part of it is beside the output.
+        layout.panels[0].to[0].at = Place::from([-30.0, -20.0, 600.0, 200.0]);
+        assert_eq!(size(&layout), [600, 200]);
+        // It hangs on its side, so across it is fine as the output is down.
+        layout.panels[0].to[0].turn = wall_core::Turn::new(90.0).unwrap();
+        assert_eq!(size(&layout), [200, 600]);
+        layout.panels[0].to[0].at = Place::from([0.0, 0.0, 9000.0, 300.0]);
+        assert_eq!(size(&layout), [300, LARGEST]);
     }
 
     #[test]

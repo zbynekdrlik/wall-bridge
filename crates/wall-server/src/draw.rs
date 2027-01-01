@@ -205,9 +205,8 @@ fn draw(
                 Err(TryRecvError::Disconnected) => return Ok(End::Over),
             }
         }
-        // Who says it holds this only as long as a change of a text takes.
-        if !lines.is_old.load(Ordering::Acquire) && said.has_changed().unwrap_or(false) {
-            words.clone_from(&said.borrow_and_update());
+        if let Some(news) = lines.news(&mut said) {
+            words = news;
             new_words.beside((), now);
         }
         let ready = new_words.take(now, |()| wall.get_ready(stage.listeners(), &words));

@@ -70,6 +70,21 @@ mod tests {
     }
 
     #[test]
+    fn a_line_goes_in_and_out_where_it_meets_the_edges() {
+        // A triangle that points to the right, and none of its corners is at an end of the whole.
+        let triangle = vec![[0.25, 0.25], [0.75, 0.5], [0.25, 0.75]];
+        let across = |y: f32| across(std::slice::from_ref(&triangle), y);
+        for (y, wanted) in [
+            (0.375, [0.25, 0.5]),
+            (0.5, [0.25, 0.75]),
+            (0.6875, [0.25, 0.375]),
+        ] {
+            assert_eq!(across(y), [wanted], "{y}");
+        }
+        assert!(across(0.125).is_empty() && across(0.875).is_empty());
+    }
+
+    #[test]
     fn what_has_lights_is_clear_and_the_rest_is_black() {
         assert_eq!(points(&[whole()], [3, 2]), [0; 6]);
         // Without its lower corners.
