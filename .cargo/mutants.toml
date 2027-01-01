@@ -1,0 +1,8 @@
+# Only Windows compiles these files and only its tests run them (job windows-build). On Linux, where
+# the mutants are tested, every change in them would pass.
+exclude_globs = [
+    "crates/spout-in/src/live.rs",
+    "crates/spout-in/src/look.rs",
+    "crates/spout-in/src/reader.rs",
+    "crates/spout-in/src/shader.rs",
+]

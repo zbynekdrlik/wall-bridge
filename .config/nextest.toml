@@ -1,0 +1,7 @@
+# A picture on a software card uses every core, so only one test draws at a time.
+[test-groups]
+card = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "package(layers) & kind(test)"
+test-group = "card"

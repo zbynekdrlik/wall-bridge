@@ -1,0 +1,15 @@
+[package]
+name = "layers"
+description = "Puts several pictures on the graphics card together into one"
+version.workspace = true
+edition = "2024"
+
+# It stands alone: vstack takes it over (vstack#223).
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl"] }
+
+# The tests draw on the software card of the system: lavapipe, or the one of Windows.
+[dev-dependencies]
+pollster = "0.4"
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan", "dx12"] }
