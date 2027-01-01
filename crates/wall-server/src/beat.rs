@@ -8,22 +8,39 @@ pub struct Beat {
     a_second: u32,
     /// The number of the next picture.
     next: u64,
+    /// Left out since somebody asked.
+    missed: u64,
 }
 
 impl Beat {
     pub fn new(a_second: u32) -> Beat {
-        Beat { a_second, next: 0 }
+        Beat {
+            a_second,
+            next: 0,
+            missed: 0,
+        }
     }
 
-    /// `now` is the time since the start. Gives the time at which the next picture is due, and how
-    /// many were left out because their time and the one of their successor have passed.
-    pub fn next(&mut self, now: Duration) -> (Duration, u64) {
+    /// `now` is the time since the start. Gives the time at which the next picture is due. Those whose
+    /// time and the one of their successor have passed are left out.
+    pub fn next(&mut self, now: Duration) -> Duration {
         let passed = (now.as_nanos() * u128::from(self.a_second) / 1_000_000_000) as u64;
         // A picture is still worth drawing until the next one is due.
         let missed = passed.saturating_sub(self.next);
         let number = self.next + missed;
         self.next = number + 1;
-        (self.at(number), missed)
+        self.missed += missed;
+        self.at(number)
+    }
+
+    /// The picture that is due now is left out too.
+    pub fn leave_out(&mut self) {
+        self.missed += 1;
+    }
+
+    /// How many were left out since this was asked last.
+    pub fn missed(&mut self) -> u64 {
+        std::mem::take(&mut self.missed)
     }
 
     fn at(&self, number: u64) -> Duration {
@@ -44,11 +61,11 @@ mod tests {
         let mut beat = Beat::new(60);
         let mut now = Duration::ZERO;
         for number in 0..60 * 3600 * 3 {
-            let (due, missed) = beat.next(now);
-            assert_eq!(missed, 0, "{number}");
+            let due = beat.next(now);
             assert!(due >= now, "{number}");
             now = due;
         }
+        assert_eq!(beat.missed(), 0);
         // The last of three hours is due one picture before they end.
         assert_eq!(
             now,
@@ -59,10 +76,11 @@ mod tests {
     #[test]
     fn a_picture_that_is_a_little_late_is_still_drawn() {
         let mut beat = Beat::new(50);
-        assert_eq!(beat.next(MS(0)), (MS(0), 0));
+        assert_eq!(beat.next(MS(0)), MS(0));
         // The one of 20 ms is asked for at 39 ms.
-        assert_eq!(beat.next(MS(39)), (MS(20), 0));
-        assert_eq!(beat.next(MS(40)), (MS(40), 0));
+        assert_eq!(beat.next(MS(39)), MS(20));
+        assert_eq!(beat.next(MS(40)), MS(40));
+        assert_eq!(beat.missed(), 0);
     }
 
     #[test]
@@ -70,7 +88,13 @@ mod tests {
         let mut beat = Beat::new(50);
         beat.next(MS(0));
         // 20, 40 and 60 ms are over when the one of 80 ms is due.
-        assert_eq!(beat.next(MS(81)), (MS(80), 3));
-        assert_eq!(beat.next(MS(82)), (MS(100), 0));
+        assert_eq!(beat.next(MS(81)), MS(80));
+        assert_eq!(beat.next(MS(82)), MS(100));
+        assert_eq!(beat.missed(), 3);
+        // 120 ms is over, and for the one of 140 ms there is no room.
+        assert_eq!(beat.next(MS(145)), MS(140));
+        beat.leave_out();
+        beat.leave_out();
+        assert_eq!((beat.missed(), beat.missed()), (3, 0));
     }
 }

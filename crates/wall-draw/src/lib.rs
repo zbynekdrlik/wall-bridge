@@ -5,12 +5,15 @@
 
 mod letters;
 mod lines;
+mod live;
 mod reels;
 mod still;
 
 use gpu_card::Card;
 use layers::{Blend, Composer, Cut, Form, Ground, Layer, LayerError, Picture, Share};
 use letters::Letters;
+use live::Sources;
+pub use live::{Live, Newest};
 use reels::{Frame, Reels, Which};
 use std::path::Path;
 pub use still::Stills;
@@ -18,8 +21,8 @@ use wall_core::{
     CANVAS, Colour, Element, Fit, Look, Paint, Place, Said, Shadow, Shown, Source, Style,
 };
 
-/// The numbers of a picture of the wall.
-pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// What the wall is drawn into.
+pub use gpu_card::FORMAT;
 
 /// Why an element is not as it should be.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +37,7 @@ pub struct Wall {
     composer: Composer,
     reels: Reels,
     letters: Letters,
+    live: Sources,
     /// In which the elements of one change are put together, one for each change at the same time.
     changes: Vec<(wgpu::TextureView, Picture)>,
 }
@@ -48,8 +52,15 @@ impl Wall {
             composer,
             reels: Reels::new(card, media),
             letters: Letters::new(card, fonts),
+            live: Sources::default(),
             changes: Vec::new(),
         })
+    }
+
+    /// With the pictures of other programs. Without them their elements are left out.
+    pub fn with(mut self, live: Box<dyn Live>) -> Wall {
+        self.live.live = Some(live);
+        self
     }
 
     /// Opens the films of these elements and paints their letters, with the words of `said`. True when
@@ -85,22 +96,36 @@ impl Wall {
         elements.into_iter().filter(|one| !is_ready(*one)).count() == 0
     }
 
-    /// Brings the pictures of the films for this moment to the card. To be called as soon as the
-    /// picture before is on its way: they are large, and then drawing does not wait for them.
+    /// Brings the pictures of films and of other programs for this moment to the card. To be called as
+    /// soon as the picture before is on its way: they are large, and then drawing does not wait for them.
     pub fn look_ahead(&mut self, shown: &[Shown], now: f64) {
+        let mut names: Vec<&str> = Vec::new();
         for one in shown {
-            if let Source::File(file) = &one.element.source {
-                let which = Which {
-                    element: &one.element.name,
-                    file,
-                    since: Some(one.since),
-                };
-                // What is wrong with it is told when it is drawn.
-                let _ = self.reels.at(which, &one.element.place, now);
+            match &one.element.source {
+                Source::File(file) => {
+                    let which = Which {
+                        element: &one.element.name,
+                        file,
+                        since: Some(one.since),
+                    };
+                    // What is wrong with it is told when it is drawn.
+                    let _ = self.reels.at(which, &one.element.place, now);
+                }
+                Source::Live(name) => names.push(name),
+                _ => {}
             }
+        }
+        if let Some(live) = &mut self.live.live {
+            live.look(&names, now);
         }
         // What was written goes to the card only with some work.
         self.card.queue.submit([]);
+    }
+
+    /// To be called when the work that [`Wall::draw`] wrote is with the card. Until it is done, no other
+    /// program writes into the pictures in it.
+    pub fn sent(&mut self) {
+        self.live.sent(&self.card.queue);
     }
 
     /// Writes the work for one picture into `encoder`. What is not there yet is left out.
@@ -229,8 +254,18 @@ impl Wall {
                 let picture = Picture::colour(number(*colour));
                 (picture, element.place, Cut::default())
             }
-            // From other programs: they come with step 3 of #69.
-            Source::Live(_) => return Ok(None),
+            Source::Live(name) => {
+                let newest = self.live.newest(name);
+                if let Some(what) = newest.trouble {
+                    tell(what);
+                }
+                let Some(texture) = newest.picture else {
+                    return Ok(None);
+                };
+                let Frame { picture, size } = live::frame(&texture)?;
+                let (place, cut) = fit(element.fit, &element.place, size);
+                (picture, place, cut)
+            }
         };
         Ok(Some(Layer {
             picture,

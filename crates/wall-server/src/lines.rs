@@ -46,9 +46,8 @@ pub struct Pace {
     pub ask: Duration,
     /// Without any word, also as an answer. Then the line is dead.
     pub silence: Duration,
-    /// Before the first new attempt. The next one waits twice as long, up to `last`.
-    pub first: Duration,
-    pub last: Duration,
+    /// Between two attempts to open a line.
+    pub again: Duration,
 }
 
 impl Default for Pace {
@@ -56,8 +55,7 @@ impl Default for Pace {
         Pace {
             ask: Duration::from_secs(2),
             silence: Duration::from_secs(5),
-            first: Duration::from_secs(1),
-            last: Duration::from_secs(5),
+            again: Duration::from_secs(2),
         }
     }
 }
@@ -84,24 +82,32 @@ pub async fn follow(
         heard: Instant::now(),
         is_open: false,
     };
-    let mut pause = pace.first;
-    let mut last = String::new();
+    let mut reasons = Reasons::default();
     loop {
         let Err(why) = line.listen().await;
         if std::mem::take(&mut line.is_open) {
-            (pause, last) = (pace.first, String::new());
+            reasons = Reasons::default();
         }
-        // The same reason at every attempt is told once.
-        if why != last {
+        if reasons.is_new(&why) {
             warn!(program = program.name(), why, "the line is broken");
-            last = why;
         }
         if line.heard.elapsed() >= pace.silence {
             let is_new = |silent: &mut BTreeSet<Program>| silent.insert(program);
             line.lines.silent.send_if_modified(is_new);
         }
-        sleep(pause).await;
-        pause = (pause * 2).min(pace.last);
+        sleep(pace.again).await;
+    }
+}
+
+/// For a log that does not say the same thing at every attempt.
+#[derive(Default)]
+struct Reasons(String);
+
+impl Reasons {
+    fn is_new(&mut self, why: &str) -> bool {
+        let is_new = self.0 != why;
+        self.0 = why.into();
+        is_new
     }
 }
 
@@ -152,17 +158,15 @@ impl Line {
     }
 
     fn tell(&self, news: &[(Words, String)]) {
-        self.lines.said.send_if_modified(|said| {
+        let is_new = self.lines.said.send_if_modified(|said| {
             let before = said.clone();
             for (which, text) in news {
                 said.set(*which, text);
             }
             *said != before
         });
-        for (which, text) in news {
-            if *which != Words::Countdown {
-                debug!(program = self.program.name(), ?which, text, "says");
-            }
+        if is_new {
+            debug!(program = self.program.name(), ?news, "says");
         }
     }
 }
@@ -270,6 +274,13 @@ fn songplayer(message: SongPlayer) -> Vec<(Words, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_reason_is_new_only_once() {
+        let mut reasons = Reasons::default();
+        let found = ["a", "a", "b", "a"].map(|why| reasons.is_new(why));
+        assert_eq!(found, [true, false, true, true]);
+    }
 
     #[test]
     fn a_countdown_is_written_as_presenter_writes_it() {

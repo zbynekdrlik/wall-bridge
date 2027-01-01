@@ -63,15 +63,16 @@
 
 ### Task 4: pictures of other programs
 
-**Files:** modify `crates/wall-draw/src/lib.rs`, `crates/wall-server/src/draw.rs`; create `crates/wall-server/src/spout.rs`.
+**Files:** modify `crates/wall-draw/src/lib.rs`, `crates/wall-server/src/draw.rs`; create `crates/wall-draw/src/live.rs`, `crates/wall-server/src/pictures.rs`, `crates/wall-server/src/spout.rs`.
 
-**Produces:** in `wall-draw`: `trait Live { fn look(&mut self, name: &str); fn newest(&mut self, name: &str) -> Result<Option<wgpu::Texture>, String>; fn used(&mut self, work: &wgpu::SubmissionIndex) }`.
+**Produces:** in `wall-draw`: `trait Live { fn look(&mut self, names: &[&str], now: f64); fn newest(&mut self, name: &str) -> Newest; fn used(&mut self, work: &wgpu::SubmissionIndex) }`, where `Newest` has the picture and what is wrong.
 
-- [ ] A picture is looked for right after the one before went away, as films are (`look_ahead`), and only when an element of the wall or of the scene that comes shows it.
-- [ ] Two elements of one source (the blurred one and the one in front) show the same picture.
-- [ ] Tests: a source of the test on Linux (size, cut, another size, none); on Windows the sender of `spout-in`'s tests through `wall-server`.
+- [x] A picture is looked for right after the one before went away, as films are (`look_ahead`). One that nobody shows is looked at once a second, so it is open when a scene needs it.
+- [x] The last picture of a program that went away stays while it is on the wall, and the page says so. It does not come back in a scene that starts later.
+- [x] Two elements of one source (the blurred one and the one in front) show the same picture.
+- [x] Tests: a source of the test on Linux (size, cut, another size, none); on Windows the sender of `spout-in`'s tests through `wall-server`.
 
 ### Task 5: shared parts from their releases
 
-- [ ] `gpu-card` and `lettering` from the release of wall-songs in place of the commit `4a9c788` (`Ring::new` without a format, `Setting::over`).
-- [ ] `sources.toml` of this wall lies in `installer/wall/`, and the test that reads the scenes checks that each `live` name is in it.
+- [x] `gpu-card` and `lettering` from wall-songs 1.10.6 (`main`, commit `9213577`; there are no tags) in place of the commit `4a9c788`.
+- [x] `sources.toml` of this wall lies in `installer/wall/`, and the test that reads the scenes checks that each `live` name is in it.

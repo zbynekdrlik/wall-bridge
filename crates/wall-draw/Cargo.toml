@@ -8,9 +8,9 @@ edition = "2024"
 [dependencies]
 bytemuck = "1"
 film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.0" }
-gpu-card = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "4a9c788" }
+gpu-card = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "9213577" }
 layers = { path = "../layers" }
-lettering = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "4a9c788" }
+lettering = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "9213577" }
 wall-core = { path = "../wall-core" }
 
 [target.'cfg(windows)'.dependencies]

@@ -1,12 +1,18 @@
 //! The whole program over the network, on the software card, with films of its own.
 
 mod folder;
+#[cfg(windows)]
+#[path = "../../spout-in/tests/help/mod.rs"]
+mod help;
 
+use film_source::Kind;
+use film_source::write::{Loop, alike, plain};
 use folder::{SCENE, folder};
 use serde_json::{Value, json};
 use std::fs;
-use std::net::{SocketAddr, TcpListener};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
+use std::sync::mpsc::{Sender, TryRecvError, channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
@@ -42,7 +48,7 @@ impl Server {
             today: || "2027-01-02".parse().unwrap(),
         };
         let (stop, stopped) = oneshot::channel();
-        let (tell, told) = std::sync::mpsc::channel();
+        let (tell, told) = channel();
         let thread = std::thread::spawn(move || {
             tokio::runtime::Runtime::new().unwrap().block_on(async {
                 let listener = Listener::bind("127.0.0.1:0").await.unwrap();
@@ -63,7 +69,7 @@ impl Server {
 
     fn end(self) {
         self.stop.send(()).unwrap();
-        self.thread.join().unwrap().unwrap();
+        ends(self.thread);
     }
 
     fn url(&self, path: &str) -> String {
@@ -155,6 +161,15 @@ impl Server {
             sleep(Duration::from_millis(50));
         }
     }
+}
+
+fn ends(thread: JoinHandle<anyhow::Result<()>>) {
+    let end = Instant::now() + SOON;
+    while !thread.is_finished() {
+        assert!(Instant::now() < end, "it does not end");
+        sleep(Duration::from_millis(10));
+    }
+    thread.join().unwrap().unwrap();
 }
 
 struct Picture(Vec<u8>);
@@ -340,7 +355,7 @@ fn a_change_is_told_to_who_listens_and_nothing_else_is() {
     let server = Server::start(dir.path());
     let url = format!("ws://{}/api/v1/ws", server.address);
     let (mut socket, _) = tungstenite::connect(url).unwrap();
-    let (tell, told) = std::sync::mpsc::channel();
+    let (tell, told) = channel();
     // Who does not read is hung up on, so this happens all the time.
     std::thread::spawn(move || {
         while let Ok(message) = socket.read() {
@@ -367,7 +382,8 @@ fn a_change_is_told_to_who_listens_and_nothing_else_is() {
     assert_eq!(set.keys().collect::<Vec<_>>(), ["scenes"]);
     assert_eq!(set["scenes"][2]["key"], "nova");
     // At most the numbers came between them.
-    assert!(change["rev"].as_u64().unwrap() <= rev + 2);
+    let next_rev = change["rev"].as_u64().unwrap();
+    assert!((rev + 1..=rev + 2).contains(&next_rev), "{rev} {next_rev}");
     // A film that is not there is told with its element.
     server.choose("2027-01-02", "film", "nie.mov", None);
     assert_eq!(
@@ -408,7 +424,86 @@ fn it_ends_when_the_same_computer_asks_for_it() {
     let dir = folder();
     let server = Server::start(dir.path());
     ureq::post(server.url("/stop")).send_empty().unwrap();
-    server.thread.join().unwrap().unwrap();
+    ends(server.thread);
+}
+
+#[test]
+fn the_page_and_the_description_of_the_api_are_there() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let page = ureq::get(format!("http://{}/", server.address)).call();
+    let page = page.unwrap().body_mut().read_to_string().unwrap();
+    assert!(page.contains("<html"), "{page}");
+
+    let about = ureq::get(server.url("/openapi.json")).call();
+    let about: Value = about.unwrap().body_mut().read_json().unwrap();
+    let info = &about["info"];
+    assert_eq!(info["title"], "wall-bridge");
+    assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+    assert!(info["description"].as_str().unwrap().contains("LED"));
+    // Who prepares a scene with it has to know what an element can be.
+    let element = &about["components"]["schemas"]["Element"]["properties"];
+    for field in ["file", "text", "live", "words", "place"] {
+        assert!(element[field].is_object(), "{field}: {element}");
+    }
+    server.end();
+}
+
+#[test]
+fn a_film_comes_over_the_network() {
+    let dir = folder();
+    // A part may be larger than what axum takes without being told.
+    let film = Loop {
+        size: [1920, 1080],
+        rate: 30,
+        pictures: vec![plain(Kind::Bc1, &alike([1920, 1080], 0)); 5],
+    };
+    let path = dir.path().join("big.mov");
+    film.save(&path).unwrap();
+    let bytes = fs::read(path).unwrap();
+    let half = bytes.len() / 2;
+    assert!(half > 2 << 20, "{half}");
+    let server = Server::start(dir.path());
+    let put = |name: &str, from: usize, part: &[u8]| {
+        let path = format!("/media/{name}/{from}/{}", bytes.len());
+        match ureq::put(server.url(&path)).send(part) {
+            Ok(_) => 200,
+            Err(ureq::Error::StatusCode(code)) => code,
+            Err(why) => panic!("{why}"),
+        }
+    };
+    assert_eq!(put("nova.mov", half, &bytes[half..]), 409);
+    assert_eq!(put("a%3Ab.mov", 0, &bytes[..half]), 400);
+    assert_eq!(put("nova.mov", 0, &bytes[..half]), 200);
+    let state = server.until(|state| state["arriving"] != json!([]));
+    assert_eq!(state["arriving"][0]["file"], "nova.mov");
+    assert_eq!(put("nova.mov", half, &bytes[half..]), 200);
+    let all = json!(["green.mov", "nova.mov", "red.mov"]);
+    server.until(|state| state["media"] == all && state["arriving"] == json!([]));
+    server.end();
+}
+
+/// Presenter of the test. It says what it is given, and it is there until nobody can give it more.
+fn presenter(stream: TcpStream) -> Sender<Value> {
+    let (say, to_say) = channel::<Value>();
+    std::thread::spawn(move || {
+        let mut socket = tungstenite::accept(stream).unwrap();
+        let wait = Some(Duration::from_millis(20));
+        socket.get_ref().set_read_timeout(wait).unwrap();
+        loop {
+            match to_say.try_recv() {
+                Ok(message) => {
+                    let message = tungstenite::Message::text(message.to_string());
+                    socket.send(message).unwrap();
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => return,
+            }
+            // It answers when it is asked whether it is there.
+            let _ = socket.read();
+        }
+    });
+    say
 }
 
 #[test]
@@ -429,11 +524,8 @@ fn a_verse_of_presenter_is_on_the_wall_until_it_goes() {
     );
     let server = Server::start(dir.path());
     let (stream, _) = listener.accept().unwrap();
-    let mut presenter = tungstenite::accept(stream).unwrap();
-    let mut says = |message: Value| {
-        let message = tungstenite::Message::text(message.to_string());
-        presenter.send(message).unwrap();
-    };
+    let presenter = presenter(stream);
+    let says = |message: Value| presenter.send(message).unwrap();
     let verse = |text: &str| {
         json!({"type": "bible_slide", "output": {
             "mainText": text, "mainReference": "", "secondaryText": "", "secondaryReference": "",
@@ -453,5 +545,62 @@ fn a_verse_of_presenter_is_on_the_wall_until_it_goes() {
     let state = server.until(|state| state["troubles"] != json!([]));
     assert_eq!(state["troubles"][0]["place"], "Presenter");
     server.wall_with(RED, |wall| wall.letters() > 1000);
+    server.end();
+}
+
+const CLIP: &str = r#"
+name = "Klip"
+fade = 0.1
+
+[[element]]
+name = "klip"
+live = "songplayer"
+place = [0, 0, 2580, 360]
+
+[[element]]
+name = "iný"
+live = "nikto"
+place = [0, 0, 100, 100]
+"#;
+
+/// A wall with that scene on it, before anybody sends.
+fn clip(dir: &Path) -> Server {
+    fs::write(dir.join("scenes/klip.toml"), CLIP).unwrap();
+    let sources = "[pictures]\nsongplayer = \"wall-test\"\n";
+    fs::write(dir.join("sources.toml"), sources).unwrap();
+    let server = Server::start(dir);
+    server.done("start", json!({"scene": "klip"}));
+    let state = server.until(|state| state["troubles"].as_array().unwrap().len() == 2);
+    let troubles = [&state["troubles"][0], &state["troubles"][1]];
+    assert_eq!(troubles.map(|one| &one["place"]), ["klip", "iný"]);
+    let what = troubles.map(|one| one["what"].as_str().unwrap());
+    assert!(what[0].contains("wall-test"), "{}", what[0]);
+    assert!(what[1].contains("sources.toml"), "{}", what[1]);
+    assert!(server.picture("/wall.jpg").is(10, 10, BLACK));
+    server
+}
+
+#[test]
+fn a_program_that_does_not_send_its_picture_is_told() {
+    let dir = folder();
+    clip(dir.path()).end();
+}
+
+/// On Windows with its software card (CI windows-latest).
+#[cfg(windows)]
+#[test]
+fn a_spout_sender_is_on_the_wall_and_its_end_is_told() {
+    let dir = folder();
+    let server = clip(dir.path());
+    let troubles =
+        |count| server.until(|state| state["troubles"].as_array().unwrap().len() == count);
+    let (dev, ctx) = help::device();
+    let program = help::sender(&dev, "wall-test", 640, 360);
+    program.write(&dev, &ctx, || help::fill(&ctx, &program.tex, 640, 360, 200));
+    server.wall([200; 3]);
+    troubles(1);
+    drop(program);
+    troubles(2);
+    server.wall([200; 3]);
     server.end();
 }

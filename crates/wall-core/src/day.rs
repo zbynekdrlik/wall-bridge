@@ -50,19 +50,17 @@ impl Day {
     /// 0 is Sunday.
     pub fn of_week(self) -> u8 {
         // By Sakamoto: January and February belong to the year before.
-        const SHIFT: [u32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-        let year = u32::from(self.year) + 400 - u32::from(self.month < 3);
+        const SHIFT: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+        let year = i32::from(self.year) - i32::from(self.month < 3);
         let shift = SHIFT[usize::from(self.month) - 1];
-        ((year + year / 4 - year / 100 + year / 400 + shift + u32::from(self.day)) % 7) as u8
+        (year + year / 4 - year / 100 + year / 400 + shift + i32::from(self.day)).rem_euclid(7)
+            as u8
     }
 
     /// This day when it is a Sunday, or else the next one.
     pub fn sunday(self) -> Day {
-        let mut day = self;
-        while day.of_week() != 0 {
-            day = day.after();
-        }
-        day
+        let days = (7 - self.of_week()) % 7;
+        (0..days).fold(self, |day, _| day.after())
     }
 
     fn after(self) -> Day {

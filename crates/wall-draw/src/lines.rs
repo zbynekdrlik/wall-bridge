@@ -6,12 +6,16 @@ use wall_core::{Across, Down};
 
 /// One size after the other is tried, each this much of the one before.
 const STEP: f32 = 0.97;
+/// So many sizes at most: from five times the height of the wall down to the least.
+const SIZES: i32 = 200;
 /// Smaller letters nobody reads.
 const LEAST: f32 = 4.0;
 /// Rows are made even when there are at most this many. In a longer text only the last one is short.
 const EVEN: usize = 4;
 /// Letters get this much smaller at most to keep off the gaps. A word on an edge is better than that.
 const SMALLER: f32 = 0.75;
+/// A row may have so many words less than it could when that keeps it off the gaps.
+const SHORTER: usize = 4;
 /// Beside a gap there is no more room between two words than this, in sizes of the letters.
 const HOLE: f32 = 0.7;
 /// A word goes this far at most, in sizes of the letters.
@@ -70,24 +74,32 @@ pub struct Set {
 /// Sets the words of some lines. A line that is too long goes on in the next row. `None` when they do
 /// not even fit with the smallest letters.
 pub fn set(lines: &[Vec<Word>], heights: &Heights, frame: &Frame) -> Option<Set> {
-    let first = |fields: Vec<[f32; 2]>, largest: f32, least: f32| {
-        let mut try_it = Try {
-            size: largest,
+    let fields = frame.fields();
+    let sizes = |largest: f32, least: f32| {
+        let sizes = (0..SIZES).map(move |number| largest * STEP.powi(number));
+        sizes.take_while(move |size| *size >= least)
+    };
+    let of = |size: f32, shorter: usize| {
+        let it = Try {
+            size,
+            shorter,
             heights,
             frame,
-            fields,
+            fields: &fields,
         };
-        while try_it.size >= least {
-            if let Some(set) = try_it.set(lines) {
-                return Some(set);
-            }
-            try_it.size *= STEP;
-        }
-        None
+        it.set(lines)
     };
-    let usual = first(vec![[frame.left, frame.right]], frame.size, LEAST)?;
-    let beside = first(frame.fields(), usual.size, usual.size * SMALLER);
-    Some(beside.unwrap_or(usual))
+    let (mut best, mut on_gaps) = sizes(frame.size, LEAST).find_map(|size| of(size, 0))?;
+    // The largest letters with which the fewest rows are on a gap.
+    for size in sizes(best.size, best.size * SMALLER) {
+        if on_gaps == 0 {
+            break;
+        }
+        if let Some((set, number)) = of(size, SHORTER).filter(|(_, number)| *number < on_gaps) {
+            (best, on_gaps) = (set, number);
+        }
+    }
+    Some(best)
 }
 
 impl Frame {
@@ -108,13 +120,16 @@ impl Frame {
 /// One size that is tried.
 struct Try<'a> {
     size: f32,
+    /// A row may have so many words less than it could.
+    shorter: usize,
     heights: &'a Heights,
     frame: &'a Frame,
-    fields: Vec<[f32; 2]>,
+    fields: &'a [[f32; 2]],
 }
 
 impl Try<'_> {
-    fn set(&self, lines: &[Vec<Word>]) -> Option<Set> {
+    /// Says also how many rows have a word on a gap.
+    fn set(&self, lines: &[Vec<Word>]) -> Option<(Set, usize)> {
         let wide = f32::INFINITY;
         let mut rows = Vec::new();
         for line in lines {
@@ -145,41 +160,58 @@ impl Try<'_> {
                 first.clamp(highest, lowest)
             }
         };
-        let mut words = Vec::new();
+        let (mut words, mut on_gaps) = (Vec::new(), 0);
         for (number, row) in rows.iter().enumerate() {
             let line = first + pitch * number as f32;
-            words.extend(self.row(row)?.into_iter().map(|x| [x, line]));
+            let starts = match self.beside(row) {
+                Some(starts) => starts,
+                None => {
+                    on_gaps += 1;
+                    self.within(row)?
+                }
+            };
+            words.extend(starts.into_iter().map(|x| [x, line]));
         }
-        Some(Set {
-            size: self.size,
-            words,
-        })
+        let size = self.size;
+        Some((Set { size, words }, on_gaps))
     }
 
-    /// Cuts a line into rows, each as long as it can be. A word that is too long alone has a row too.
+    /// Cuts a line into rows, each as long as it can be, or a little shorter when that keeps it off the
+    /// gaps. A word that is too long alone has a row too.
     fn breaks(&self, line: &[Word], widest: f32) -> Vec<Range<usize>> {
-        let fits = |row: &[Word]| self.width(row) <= widest && self.row(row).is_some();
         let mut rows = Vec::new();
         let mut start = 0;
-        for end in 2..=line.len() {
-            let row = &line[start..end];
-            if row.len() > 1 && !fits(row) {
-                rows.push(start..end - 1);
-                start = end - 1;
-            }
+        while rows.is_empty() || start < line.len() {
+            let rest = &line[start..];
+            let fits = |count: &usize| {
+                let row = &rest[..*count];
+                self.width(row) <= widest && self.within(row).is_some()
+            };
+            let most = (2..=rest.len()).take_while(fits).last();
+            let most = most.unwrap_or(1).min(rest.len());
+            let mut less = (1..=most).rev().take(self.shorter + 1);
+            let count = less.find(|count| self.beside(&rest[..*count]).is_some());
+            let end = start + count.unwrap_or(most);
+            rows.push(start..end);
+            start = end;
         }
-        rows.push(start..line.len());
         rows
     }
 
     /// As many rows, about as long as each other: a single word below a long row looks like a mistake.
     fn even(&self, line: &[Word], rows: Vec<Range<usize>>) -> Vec<Range<usize>> {
+        let on_gaps = |rows: &[Range<usize>]| {
+            let on_gaps = rows.iter();
+            let on_gaps = on_gaps.filter(|row| self.beside(&line[(*row).clone()]).is_none());
+            on_gaps.count()
+        };
+        let most = (rows.len(), on_gaps(&rows));
         let mut best = rows;
         let (mut low, mut high) = (0.0, self.width(line));
         for _ in 0..12 {
             let middle = (low + high) / 2.0;
             let rows = self.breaks(line, middle);
-            if rows.len() <= best.len() {
+            if rows.len() <= most.0 && on_gaps(&rows) <= most.1 {
                 (best, high) = (rows, middle);
             } else {
                 low = middle;
@@ -194,9 +226,41 @@ impl Try<'_> {
         (words + self.heights.space * row.len().saturating_sub(1) as f32) * self.size
     }
 
+    /// Where the words of a row start, whatever the gaps are. `None` when it is too long.
+    fn within(&self, row: &[Word]) -> Option<Vec<f32>> {
+        let (starts, inks) = self.usual(row);
+        let all = [self.frame.left, self.frame.right];
+        let (_, moves) = self.moves(&[all], &inks, &[0, row.len()])?;
+        Some(moved(&starts, &moves))
+    }
+
     /// Where the words of a row start. Where a gap would go through a word, some stay before it and the
     /// others go behind it, near to each other. `None` when that is not possible.
-    fn row(&self, row: &[Word]) -> Option<Vec<f32>> {
+    fn beside(&self, row: &[Word]) -> Option<Vec<f32>> {
+        let (starts, inks) = self.usual(row);
+        // So many words stand before each gap when nothing moves.
+        let mut ways = vec![vec![0]];
+        for two in self.fields.windows(2) {
+            let middle = two[0][1] + two[1][0];
+            let usual = inks.partition_point(|[from, to]| from + to < middle);
+            let near = usual.saturating_sub(NEAR)..=(usual + NEAR).min(row.len());
+            let longer = ways.iter().flat_map(|way| {
+                let least = way[way.len() - 1];
+                let ends = near.clone().filter(move |end| *end >= least);
+                ends.map(|end| way.iter().copied().chain([end]).collect())
+            });
+            ways = longer.collect();
+        }
+        let ways = ways.into_iter().filter_map(|mut way| {
+            way.push(row.len());
+            self.moves(self.fields, &inks, &way)
+        });
+        let (_, moves) = ways.min_by(|a, b| a.0.total_cmp(&b.0))?;
+        Some(moved(&starts, &moves))
+    }
+
+    /// Where the words of a row start and what they cover when nothing moves.
+    fn usual(&self, row: &[Word]) -> (Vec<f32>, Vec<[f32; 2]>) {
         let frame = self.frame;
         let free = frame.right - frame.left - self.width(row);
         let mut x = frame.left
@@ -215,31 +279,18 @@ impl Try<'_> {
             let [from, to] = word.ink.map(|end| start + end * self.size);
             [from - frame.outline, to + frame.outline]
         });
-        let inks: Vec<[f32; 2]> = inks.collect();
-        // So many words stand before each gap when nothing moves.
-        let mut ways = vec![vec![0]];
-        for two in self.fields.windows(2) {
-            let middle = two[0][1] + two[1][0];
-            let usual = inks.partition_point(|[from, to]| from + to < middle);
-            let near = usual.saturating_sub(NEAR)..=(usual + NEAR).min(row.len());
-            let longer = ways.iter().flat_map(|way| {
-                let least = way[way.len() - 1];
-                let ends = near.clone().filter(move |end| *end >= least);
-                ends.map(|end| way.iter().copied().chain([end]).collect())
-            });
-            ways = longer.collect();
-        }
-        let ways = ways.into_iter().filter_map(|mut way| {
-            way.push(row.len());
-            self.moves(&inks, &way)
-        });
-        let (_, moves) = ways.min_by(|a, b| a.0.total_cmp(&b.0))?;
-        Some((starts.iter().zip(moves)).map(|(x, by)| x + by).collect())
+        let inks = inks.collect();
+        (starts, inks)
     }
 
-    /// How far each word moves when those from one number of `way` to the next stand in a field
+    /// How far each word moves when those from one number of `way` to the next stand in one of `fields`
     /// together, and how bad that looks.
-    fn moves(&self, inks: &[[f32; 2]], way: &[usize]) -> Option<(f32, Vec<f32>)> {
+    fn moves(
+        &self,
+        fields: &[[f32; 2]],
+        inks: &[[f32; 2]],
+        way: &[usize],
+    ) -> Option<(f32, Vec<f32>)> {
         struct Group {
             words: Range<usize>,
             field: usize,
@@ -256,7 +307,7 @@ impl Try<'_> {
             if words.is_empty() {
                 continue;
             }
-            let [from, to] = self.fields[field];
+            let [from, to] = *fields.get(field)?;
             let (least, most) = (from - inks[words.start][0], to - inks[words.end - 1][1]);
             if least > most {
                 return None;
@@ -293,7 +344,7 @@ impl Try<'_> {
         }
         let mut cost = 0.0;
         for group in &groups {
-            if self.fields.len() > 1 && group.by.abs() > FAR * self.size {
+            if fields.len() > 1 && group.by.abs() > FAR * self.size {
                 return None;
             }
             cost += group.words.len() as f32 * group.by * group.by;
@@ -302,7 +353,7 @@ impl Try<'_> {
             let (one, next) = (&two[0], &two[1]);
             let wider = next.by - one.by;
             let room = inks[next.words.start][0] - inks[one.words.end - 1][1] + wider;
-            let gap = self.fields[one.field + 1][0] - self.fields[one.field][1];
+            let gap = fields[one.field + 1][0] - fields[one.field][1];
             if room > gap + HOLE * self.size {
                 return None;
             }
@@ -312,6 +363,10 @@ impl Try<'_> {
         let moves = moves.flat_map(|group| std::iter::repeat_n(group.by, group.words.len()));
         Some((cost, moves.collect()))
     }
+}
+
+fn moved(starts: &[f32], moves: &[f32]) -> Vec<f32> {
+    starts.iter().zip(moves).map(|(x, by)| x + by).collect()
 }
 
 #[cfg(test)]
@@ -496,7 +551,7 @@ mod tests {
                 };
                 if !ends.iter().all(is_free) {
                     on_edges += 1;
-                    // Nothing was tried by halves.
+                    // Nothing else changes when that does not help.
                     let gaps = Vec::new();
                     let usual = Frame { gaps, ..frame };
                     let usual = super::set(std::slice::from_ref(&line), &HEIGHTS, &usual);
@@ -506,6 +561,39 @@ mod tests {
         }
         // Of 870: in the middle of the long words, and near to the margin.
         assert!(on_edges < 120, "{on_edges}");
+    }
+
+    #[test]
+    fn a_long_text_over_the_whole_wall_keeps_off_its_edges() {
+        let heights = Heights {
+            space: 0.2,
+            ..HEIGHTS
+        };
+        let (mut rows, mut on_edges) = (0, 0);
+        for count in (8..100).step_by(4) {
+            // As long as the words of a verse.
+            let widths = (0..count).map(|number| [0.8, 2.1, 1.3, 2.9, 0.4, 1.7, 1.1][number % 7]);
+            let line = words(&widths.collect::<Vec<_>>());
+            let frame = Frame {
+                gaps: vec![[848.0, 872.0], [1708.0, 1732.0]],
+                size: 90.0,
+                across: Across::Middle,
+                ..frame(2580.0, 360.0)
+            };
+            let set = set(std::slice::from_ref(&line), &heights, &frame).unwrap();
+            let inks = ends(&set, &line);
+            let on_edge = inks.iter().zip(&set.words).filter(|(ink, _)| {
+                let mut gaps = frame.gaps.iter();
+                gaps.any(|[begin, end]| ink[1] > begin + 1e-2 && ink[0] < end - 1e-2)
+            });
+            let mut of_edges: Vec<f32> = on_edge.map(|(_, [_, y])| *y).collect();
+            of_edges.dedup();
+            on_edges += of_edges.len();
+            let mut lines: Vec<f32> = set.words.iter().map(|[_, y]| *y).collect();
+            lines.dedup();
+            rows += lines.len();
+        }
+        assert!(rows > 60 && on_edges == 0, "{on_edges} of {rows}");
     }
 
     #[test]
@@ -617,6 +705,32 @@ mod tests {
         };
         let set = set(&[vec![italic]], &HEIGHTS, &frame(100.0, 100.0)).unwrap();
         assert!((set.words[0][0] - 3.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_gap_at_the_margin_leaves_no_field_beside_it() {
+        let gaps = vec![[0.0, 5.0], [40.0, 45.0], [95.0, 100.0]];
+        let frame = Frame {
+            gaps,
+            ..frame(100.0, 100.0)
+        };
+        assert_eq!(frame.fields(), [[5.0, 40.0], [45.0, 95.0]]);
+    }
+
+    #[test]
+    fn the_largest_and_the_smallest_letters_are_tried() {
+        let of = |size: f32, right: f32, bottom: f32| {
+            let frame = Frame {
+                size,
+                ..frame(right, bottom)
+            };
+            set(&[vec![ONE]], &HEIGHTS, &frame).map(|set| set.size)
+        };
+        assert_eq!(of(LEAST, 8.0, 360.0), Some(LEAST));
+        assert_eq!(of(LEAST, 7.9, 360.0), None);
+        // A style with letters that are much too large for the wall.
+        let size = of(1500.0, 2580.0, 10.0).unwrap();
+        assert!((8.0..=8.34).contains(&size), "{size}");
     }
 
     #[test]

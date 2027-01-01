@@ -18,8 +18,7 @@ const SOON: Duration = Duration::from_secs(20);
 const PACE: Pace = Pace {
     ask: Duration::from_millis(100),
     silence: Duration::from_millis(1000),
-    first: Duration::from_millis(50),
-    last: Duration::from_millis(200),
+    again: Duration::from_millis(100),
 };
 
 /// The other end of a line.

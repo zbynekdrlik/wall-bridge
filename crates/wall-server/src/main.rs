@@ -121,3 +121,44 @@ fn log(folder: &Path) -> anyhow::Result<tracing_appender::non_blocking::WorkerGu
         .init();
     Ok(guard)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(line: &str) -> Result<Args, String> {
+        let given = line.split_whitespace().map(String::from);
+        Args::read(given).map_err(|why| format!("{why:#}"))
+    }
+
+    #[test]
+    fn all_that_is_given_is_taken() {
+        let Args { settings, port } =
+            read("--data d --ndi WALL --library l.dll --card 4060 --ffmpeg f.exe --port 18930")
+                .unwrap();
+        assert_eq!(settings.data, Path::new("d"));
+        assert_eq!(settings.ndi, Some(("WALL".into(), "l.dll".into())));
+        assert_eq!(settings.card.as_deref(), Some("4060"));
+        assert_eq!(settings.ffmpeg, Path::new("f.exe"));
+        assert_eq!(port, 18930);
+
+        let Args { settings, port } = read("--data d").unwrap();
+        assert_eq!((settings.ndi, settings.card), (None, None));
+        assert_eq!((&*settings.ffmpeg, port), (Path::new("ffmpeg"), 8930));
+    }
+
+    #[test]
+    fn what_is_wrong_is_told() {
+        for (line, what) in [
+            ("", "--data is missing"),
+            ("--data", "--data says nothing"),
+            ("--data d --ndi WALL", "belong together"),
+            ("--data d --library l.dll", "belong together"),
+            ("--data d --port x", "--port"),
+            ("--data d --x y", "--x is not known"),
+        ] {
+            let why = read(line).err().unwrap();
+            assert!(why.contains(what), "{line}: {why}");
+        }
+    }
+}

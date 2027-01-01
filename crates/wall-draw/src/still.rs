@@ -1,6 +1,6 @@
 //! The wall as it will be in a scene, as a still for the page.
 
-use crate::{FORMAT, Trouble, Wall};
+use crate::{Trouble, Wall};
 use gpu_card::{Card, GpuError, Ring, Still};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -22,7 +22,7 @@ impl Stills {
         let [width, height] = CANVAS.map(|side| side as u32);
         Ok(Stills {
             card: card.clone(),
-            ring: Ring::new(card, FORMAT, width, height).solid(),
+            ring: Ring::new(card, width, height).solid(),
             wall: Wall::new(card, media, fonts)?,
         })
     }

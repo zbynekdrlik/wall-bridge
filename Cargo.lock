@@ -1277,8 +1277,8 @@ dependencies = [
 
 [[package]]
 name = "gpu-card"
-version = "1.10.5"
-source = "git+https://github.com/zbynekdrlik/wall-songs?rev=4a9c788#4a9c788d5f7fdec91c7009837ed398a51fbd6de1"
+version = "1.10.6"
+source = "git+https://github.com/zbynekdrlik/wall-songs?rev=9213577#92135770a2855d5811ee8a79ea09361c1bc4c90e"
 dependencies = [
  "png",
  "pollster",
@@ -1866,8 +1866,8 @@ dependencies = [
 
 [[package]]
 name = "lettering"
-version = "1.10.5"
-source = "git+https://github.com/zbynekdrlik/wall-songs?rev=4a9c788#4a9c788d5f7fdec91c7009837ed398a51fbd6de1"
+version = "1.10.6"
+source = "git+https://github.com/zbynekdrlik/wall-songs?rev=9213577#92135770a2855d5811ee8a79ea09361c1bc4c90e"
 dependencies = [
  "half",
  "harfrust",
@@ -4017,6 +4017,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "spout-in",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4032,7 +4033,7 @@ dependencies = [
  "wall-draw",
  "wgpu",
  "windows",
- "wstack-page 0.28.0",
+ "wstack-page 0.28.1",
  "wstack-state",
  "zune-jpeg",
 ]
@@ -4620,8 +4621,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-look"
-version = "0.28.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.0#65c8f64749ac02bca8707898e3e923130d68f4c0"
+version = "0.28.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.1#72974db963b4164ca4f84b70b72350869b602053"
 dependencies = [
  "js-sys",
  "leptos",
@@ -4639,16 +4640,16 @@ dependencies = [
 
 [[package]]
 name = "wstack-page"
-version = "0.28.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.0#65c8f64749ac02bca8707898e3e923130d68f4c0"
+version = "0.28.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.1#72974db963b4164ca4f84b70b72350869b602053"
 dependencies = [
  "axum",
 ]
 
 [[package]]
 name = "wstack-state"
-version = "0.28.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.0#65c8f64749ac02bca8707898e3e923130d68f4c0"
+version = "0.28.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.28.1#72974db963b4164ca4f84b70b72350869b602053"
 dependencies = [
  "aide",
  "axum",

@@ -1,0 +1,264 @@
+//! The pictures that other programs on this computer share, over Spout on Windows.
+
+#[cfg(windows)]
+use crate::spout::follow;
+use std::collections::BTreeMap;
+use tracing::{info, warn};
+use wall_draw::{Live, Newest};
+
+/// A picture that nobody shows is looked at so often, in seconds: so it is there when a scene needs it.
+const IDLE: f64 = 1.0;
+
+/// What a look at a sender found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seen {
+    pub is_there: bool,
+    /// Without a new picture there can still be one, and it cannot be had now.
+    pub is_new: bool,
+}
+
+/// Follows one sender through its ends and returns.
+pub trait Sender {
+    fn look(&mut self) -> Result<Seen, String>;
+    /// The last one that is whole, also when the sender is gone.
+    fn newest(&mut self) -> Option<wgpu::Texture>;
+    fn used(&mut self, work: wgpu::SubmissionIndex);
+}
+
+pub struct Pictures<S>(Vec<One<S>>);
+
+struct One<S> {
+    /// In the scenes.
+    name: String,
+    /// The name of its sender.
+    of: String,
+    sender: S,
+    looked: Option<f64>,
+    /// The sender went while nobody showed it, so its last picture is of another time.
+    is_old: bool,
+    trouble: Option<String>,
+}
+
+impl<S: Sender> Pictures<S> {
+    /// Each is the name in the scenes, the name of the sender, and who follows it.
+    pub fn new(all: impl IntoIterator<Item = (String, String, S)>) -> Pictures<S> {
+        let all = all.into_iter().map(|(name, of, sender)| One {
+            name,
+            of,
+            sender,
+            looked: None,
+            is_old: false,
+            trouble: None,
+        });
+        Pictures(all.collect())
+    }
+}
+
+impl<S: Sender> One<S> {
+    fn look(&mut self, is_shown: bool, now: f64) {
+        let is_soon = |looked: f64| now - looked < IDLE;
+        if !is_shown && self.looked.is_some_and(is_soon) {
+            return;
+        }
+        self.looked = Some(now);
+        let trouble = match self.sender.look() {
+            Ok(Seen { is_new: true, .. }) => {
+                self.is_old = false;
+                None
+            }
+            // After a failure it may only wait for the next attempt.
+            Ok(Seen { is_there: true, .. }) => return,
+            Ok(_) => {
+                self.is_old |= !is_shown;
+                Some(format!("„{}“ neposiela obraz", self.of))
+            }
+            Err(why) => Some(why),
+        };
+        if trouble != self.trouble {
+            match &trouble {
+                Some(what) => warn!(picture = self.name, what, "no picture"),
+                None => info!(picture = self.name, sender = self.of, "the picture comes"),
+            }
+            self.trouble = trouble;
+        }
+    }
+}
+
+impl<S: Sender> Live for Pictures<S> {
+    fn look(&mut self, names: &[&str], now: f64) {
+        for one in &mut self.0 {
+            one.look(names.contains(&&*one.name), now);
+        }
+    }
+
+    fn newest(&mut self, name: &str) -> Newest {
+        let Some(one) = self.0.iter_mut().find(|one| one.name == name) else {
+            return Newest {
+                picture: None,
+                trouble: Some(format!("zdroj „{name}“ v súbore sources.toml nie je")),
+            };
+        };
+        Newest {
+            picture: one.sender.newest().filter(|_| !one.is_old),
+            trouble: one.trouble.clone(),
+        }
+    }
+
+    fn used(&mut self, work: &wgpu::SubmissionIndex) {
+        for one in &mut self.0 {
+            one.sender.used(work.clone());
+        }
+    }
+}
+
+/// Follows the senders that `sources.toml` names.
+pub fn open(
+    card: &gpu_card::Card,
+    senders: &BTreeMap<String, String>,
+) -> anyhow::Result<Box<dyn Live>> {
+    let all = senders.iter().map(|(name, of)| {
+        let sender = follow(card, of)?;
+        Ok((name.clone(), of.clone(), sender))
+    });
+    let all: Vec<_> = all.collect::<anyhow::Result<_>>()?;
+    Ok(Box::new(Pictures::new(all)))
+}
+
+#[cfg(not(windows))]
+use without::follow;
+
+/// Spout is only there on Windows.
+#[cfg(not(windows))]
+mod without {
+    use super::{Seen, Sender};
+
+    pub struct Nobody;
+
+    pub fn follow(_: &gpu_card::Card, _: &str) -> anyhow::Result<Nobody> {
+        Ok(Nobody)
+    }
+
+    impl Sender for Nobody {
+        fn look(&mut self) -> Result<Seen, String> {
+            Ok(Seen {
+                is_there: false,
+                is_new: false,
+            })
+        }
+
+        fn newest(&mut self) -> Option<wgpu::Texture> {
+            None
+        }
+
+        fn used(&mut self, _: wgpu::SubmissionIndex) {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    const NOBODY: Seen = Seen {
+        is_there: false,
+        is_new: false,
+    };
+    const SAME: Seen = Seen {
+        is_there: true,
+        is_new: false,
+    };
+    const NEW: Seen = Seen {
+        is_there: true,
+        is_new: true,
+    };
+
+    /// A sender of the test: what the looks at it find, one after the other.
+    #[derive(Default)]
+    struct Told {
+        finds: Vec<Result<Seen, String>>,
+        looks: usize,
+        used: usize,
+        picture: Option<wgpu::Texture>,
+    }
+
+    struct Test(Rc<RefCell<Told>>);
+
+    impl Sender for Test {
+        fn look(&mut self) -> Result<Seen, String> {
+            let mut told = self.0.borrow_mut();
+            told.looks += 1;
+            told.finds.remove(0)
+        }
+
+        fn newest(&mut self) -> Option<wgpu::Texture> {
+            self.0.borrow().picture.clone()
+        }
+
+        fn used(&mut self, _: wgpu::SubmissionIndex) {
+            self.0.borrow_mut().used += 1;
+        }
+    }
+
+    fn pictures() -> (Pictures<Test>, Rc<RefCell<Told>>, gpu_card::Card) {
+        let card = gpu_card::Card::with(wgpu::Features::empty()).expect("a card");
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let told = Rc::new(RefCell::new(Told {
+            picture: Some(card.target("a picture", format, [4, 4], usage)),
+            ..Told::default()
+        }));
+        let one = ("klip".into(), "SP-MAX".into(), Test(told.clone()));
+        (Pictures::new([one]), told, card)
+    }
+
+    #[test]
+    fn what_is_shown_is_looked_at_each_time_and_the_rest_once_a_second() {
+        let (mut pictures, told, card) = pictures();
+        told.borrow_mut().finds = vec![Ok(SAME); 9];
+        for (names, now, looks) in [
+            (&[][..], 0.0, 1),
+            (&["iný"], 0.9, 1),
+            (&[], 1.0, 2),
+            (&[], 1.9, 2),
+            (&["iný", "klip"], 1.95, 3),
+            (&["klip"], 1.96, 4),
+            (&[], 1.97, 4),
+            (&[], 2.97, 5),
+        ] {
+            pictures.look(names, now);
+            assert_eq!(told.borrow().looks, looks, "{now}");
+        }
+        pictures.used(&card.queue.submit([]).unwrap());
+        assert_eq!(told.borrow().used, 1);
+    }
+
+    #[test]
+    fn the_last_picture_stays_only_where_it_is_seen() {
+        let (mut pictures, told, _card) = pictures();
+        let gone = Some("„SP-MAX“ neposiela obraz".to_string());
+        for (names, find, has_picture, trouble) in [
+            (&["klip"][..], Ok(NEW), true, None),
+            // It goes while it is on the wall, and comes back.
+            (&["klip"], Ok(NOBODY), true, gone.clone()),
+            (&["klip"], Ok(SAME), true, gone.clone()),
+            (&["klip"], Ok(NEW), true, None),
+            (&["klip"], Ok(SAME), true, None),
+            // Later somebody starts a scene with it, and it is not there.
+            (&[], Ok(NOBODY), false, gone.clone()),
+            (&["klip"], Ok(NOBODY), false, gone),
+            (&["klip"], Ok(NEW), true, None),
+            (&["klip"], Err("x".into()), true, Some("x".into())),
+        ] {
+            told.borrow_mut().finds = vec![find.clone()];
+            let now = told.borrow().looks as f64 * 10.0;
+            pictures.look(names, now);
+            let newest = pictures.newest("klip");
+            let found = (newest.picture.is_some(), newest.trouble);
+            assert_eq!(found, (has_picture, trouble), "{names:?} {find:?}");
+        }
+        let other = pictures.newest("iný");
+        assert!(other.picture.is_none());
+        assert!(other.trouble.unwrap().contains("iný"));
+    }
+}

@@ -12,7 +12,7 @@ axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.0" }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-gpu-card = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "4a9c788" }
+gpu-card = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "9213577" }
 jpeg-encoder = "0.7"
 libloading = "0.8"
 # The page (crates/wall-ui, built by Trunk) is in the program.
@@ -31,15 +31,21 @@ wall-api = { path = "../wall-api", features = ["schema"] }
 wall-core = { path = "../wall-core" }
 wall-draw = { path = "../wall-draw" }
 wgpu = { version = "31", default-features = false, features = ["std"] }
-wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.28.0" }
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.28.0", features = ["serve"] }
+wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.28.1" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.28.1", features = ["serve"] }
 
 [target.'cfg(windows)'.dependencies]
+spout-in = { path = "../spout-in", features = ["wgpu"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [dev-dependencies]
 film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.0", features = ["write"] }
 tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
 tungstenite = "0.29"
 ureq = { version = "3", default-features = false, features = ["json"] }
 zune-jpeg = "0.5"
+
+# The tests have a Spout sender of their own.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Security", "Win32_System_Memory"] }

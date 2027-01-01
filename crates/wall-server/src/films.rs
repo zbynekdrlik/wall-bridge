@@ -162,7 +162,7 @@ impl Films {
         let has_stopped = |one: &One| {
             one.told.step == Step::Coming
                 && one.told.trouble.is_none()
-                && one.last.elapsed() > after
+                && one.last.elapsed() >= after
         };
         let stopped: Vec<_> = {
             let all = self.all.borrow();
@@ -256,8 +256,8 @@ impl Films {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            // Idle and without a window: everything that plays is more important.
-            command.creation_flags(0x0000_0040 | 0x0800_0000);
+            // IDLE_PRIORITY_CLASS and CREATE_NO_WINDOW: everything that plays is more important.
+            command.creation_flags(0x0800_0040);
         }
         command
     }
@@ -275,8 +275,8 @@ impl Films {
         if !told.contains("Video: ") {
             return Err("V tomto súbore nie je video ani obrázok");
         }
-        let seconds = seconds(&told).unwrap_or(f64::INFINITY);
-        if seconds.is_finite() && seconds > LONGEST {
+        let seconds = seconds(&told);
+        if !seconds.is_none_or(|seconds| (0.0..=LONGEST).contains(&seconds)) {
             return Err("Video je dlhšie ako 10 minút, zabralo by priveľa miesta na disku");
         }
         // Into a file: a pipe that nobody reads would hold ffmpeg up.
@@ -301,7 +301,8 @@ impl Films {
         for line in out.into_iter().flat_map(|out| BufReader::new(out).lines()) {
             if let Some(done) = line.ok().as_deref().and_then(done) {
                 self.tell(file, |told| {
-                    told.part = (done / seconds).clamp(0.0, 1.0) as f32
+                    let part = seconds.map_or(0.0, |seconds| done / seconds);
+                    told.part = part.clamp(0.0, 1.0) as f32;
                 });
             }
         }

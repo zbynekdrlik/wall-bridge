@@ -11,14 +11,21 @@ pub mod films;
 mod http;
 pub mod lines;
 mod memory;
+#[cfg(windows)]
+mod memory_windows;
 mod ndi;
 mod owner;
+mod patience;
+mod pictures;
 mod send;
 pub mod sources;
+#[cfg(windows)]
+mod spout;
 mod stills;
 pub mod store;
 
 use anyhow::{Context, anyhow};
+use draw::Tools;
 use films::Films;
 use gpu_card::{Card, Wanted};
 use lines::{Lines, Pace, Program};
@@ -89,12 +96,19 @@ pub async fn run(
     let (broke, mut broken) = oneshot::channel();
     let (media, fonts) = (store.folder("media"), store.folder("fonts"));
     let lines = Arc::new(Lines::default());
+    let sources = store.now().sources.clone();
     let wall = {
-        let (media, fonts) = (media.clone(), fonts.clone());
+        let tools = Tools {
+            card: own,
+            media: media.clone(),
+            fonts: fonts.clone(),
+            pictures: sources.pictures,
+            sender,
+        };
         let said = lines.said.subscribe();
         // Both threads end with the last sender of orders.
         let work = move || {
-            let done = draw::run(&own, [&media, &fonts], &to_draw, said, sender, asked, &news);
+            let done = draw::run(tools, &to_draw, said, asked, &news);
             let _ = broke.send(done);
         };
         thread::Builder::new().name("wall".into()).spawn(work)?
@@ -103,7 +117,6 @@ pub async fn run(
 
     let films = Arc::new(Films::new(store.clone(), settings.ffmpeg)?);
     let (link, requests) = Link::new();
-    let sources = store.now().sources.clone();
     let programs = [
         (Program::Presenter, sources.presenter),
         (Program::SongPlayer, sources.songplayer),
@@ -159,9 +172,8 @@ pub async fn run(
     // is being sent, and then the source.
     let _ = owner.await;
     let joined = tokio::task::spawn_blocking(move || wall.join()).await;
-    if !matches!(joined, Ok(Ok(()))) {
-        error!("the wall did not end well");
-    }
+    let joined = joined.ok().and_then(Result::ok);
+    let done = done.and(joined.context("the wall did not end well"));
     info!(?done, "the wall ends");
     done
 }

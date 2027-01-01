@@ -21,6 +21,7 @@ pub struct Scene {
     pub order: u16,
     /// From back to front.
     #[serde(default, rename = "element")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<Written>"))]
     pub elements: Vec<Element>,
 }
 
@@ -171,20 +172,10 @@ fn is_hard(soft: &[f32; 4]) -> bool {
     *soft == [0.0; 4]
 }
 
-#[cfg(feature = "schema")]
-impl schemars::JsonSchema for Element {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "Element".into()
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        Written::json_schema(generator)
-    }
-}
-
 /// An element as it is in the file: one of `file` to `words` says what it is.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Element"))]
 #[serde(deny_unknown_fields)]
 struct Written {
     name: String,

@@ -23,9 +23,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use tracing::info;
 use wall_api::{Code, Command, Wall};
 use wall_core::{CANVAS, Day, Element, Fit, Look, Paint, Scene, Source};
@@ -65,9 +65,8 @@ impl Pictures {
     async fn of_the_wall(&self) -> Option<Bytes> {
         // One asks for all who came meanwhile.
         let mut last = self.last.lock().await;
-        if let Some((when, picture)) = &*last
-            && when.elapsed() < FRESH
-        {
+        last.take_if(|(when, _)| when.elapsed() >= FRESH);
+        if let Some((_, picture)) = &*last {
             return Some(picture.clone());
         }
         let (who, still) = oneshot::channel();
@@ -334,4 +333,39 @@ pub fn router(
         .with_state(link)
         .fallback(page);
     door.router(about, own, beside)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    #[tokio::test(start_paused = true)]
+    async fn one_picture_of_the_wall_is_for_all_who_ask_at_about_the_same_time() {
+        let (wall, mut asked) = mpsc::channel::<oneshot::Sender<Still>>(8);
+        let pictures = Pictures::new(wall, mpsc::channel(1).0);
+        let taken = Arc::new(AtomicUsize::new(0));
+        let count = taken.clone();
+        tokio::spawn(async move {
+            while let Some(who) = asked.recv().await {
+                count.fetch_add(1, SeqCst);
+                let [width, height] = SIZE;
+                let rgba = vec![0; (width * height * 4) as usize];
+                let _ = who.send(Still {
+                    width,
+                    height,
+                    rgba,
+                });
+            }
+        });
+        let ask = async || {
+            assert!(pictures.of_the_wall().await.is_some());
+            taken.load(SeqCst)
+        };
+        assert_eq!([ask().await, ask().await], [1, 1]);
+        tokio::time::advance(FRESH - Duration::from_millis(1)).await;
+        assert_eq!(ask().await, 1);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert_eq!([ask().await, ask().await], [2, 2]);
+    }
 }

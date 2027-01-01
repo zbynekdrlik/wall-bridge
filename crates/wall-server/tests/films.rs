@@ -206,6 +206,37 @@ fn a_part_that_does_not_fit_is_refused() {
 }
 
 #[test]
+fn a_film_can_begin_again_with_another_size() {
+    let kit = kit();
+    kit.films.take("a.mp4", 0, 10, b"12345").unwrap();
+    assert!(!kit.films.take("a.mp4", 0, 8, b"abcd").unwrap());
+    assert_eq!(kit.arriving()[0].part, 0.5);
+    assert!(kit.films.take("a.mp4", 4, 8, b"efgh").unwrap());
+    let path = kit.dir.path().join("new/a.mp4");
+    assert_eq!(fs::read(path).unwrap(), b"abcdefgh");
+}
+
+#[test]
+fn a_failure_stays_until_somebody_sends_something_new() {
+    let kit = kit();
+    let names = || {
+        let all = kit.arriving().into_iter();
+        let mut names: Vec<_> = all.map(|one| (one.file, one.trouble.is_some())).collect();
+        names.sort();
+        names
+    };
+    let of = |file: &str, has_failed| (file.to_owned(), has_failed);
+    kit.films.take("b.mp4", 0, 10, b"12345").unwrap();
+    kit.bring("a.mp4", b"no film");
+    assert_eq!(names(), [of("a.mp4", true), of("b.mp4", false)]);
+    // It goes on, which says nothing about who saw what.
+    kit.films.take("b.mp4", 5, 10, b"678").unwrap();
+    assert_eq!(names(), [of("a.mp4", true), of("b.mp4", false)]);
+    kit.films.take("c.mp4", 0, 10, b"12345").unwrap();
+    assert_eq!(names(), [of("b.mp4", false), of("c.mp4", false)]);
+}
+
+#[test]
 fn a_film_that_stops_coming_is_given_up_and_can_come_again() {
     let kit = kit();
     kit.films.take("a.mp4", 0, 10, b"12345").unwrap();

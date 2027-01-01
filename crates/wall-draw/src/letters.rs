@@ -500,8 +500,8 @@ mod tests {
 
     #[test]
     fn a_text_lies_in_its_box_and_its_words_keep_off_the_edges_of_the_screens() {
-        let long = "Dal som sa hľadať tým, čo sa na mňa nepýtali. ".repeat(9);
-        let endless = "Najneobhospodarovávateľnejšieho".repeat(2);
+        let long = "Dal som sa hľadať tým, čo sa na mňa nepýtali. ".repeat(5);
+        let endless = "Najneobhospodarovávateľnejšieho".repeat(5);
         let mut painter = Painter::new(&fonts());
         for text in ["Á", "POKOJ VÁM VŠETKÝM!", &long, &endless] {
             for place in [
@@ -573,6 +573,30 @@ mod tests {
     }
 
     #[test]
+    fn a_distance_lies_between_those_of_the_four_points_around_it() {
+        let field = Field {
+            width: 3,
+            height: 2,
+            centre: [0.0; 2],
+            distance: vec![0.0, 2.0, 4.0, 10.0, 12.0, 20.0],
+        };
+        for (at, distance) in [
+            // The middle of a point is half a point from its edge.
+            ([0.5, 0.5], 0.0),
+            ([1.5, 1.5], 12.0),
+            ([1.0, 0.5], 1.0),
+            ([0.5, 0.75], 2.5),
+            ([2.25, 1.0], 10.75),
+            // Beside the field there is what is at its edge.
+            ([-9.0, -9.0], 0.0),
+            ([2.5, 1.5], 20.0),
+            ([99.0, 99.0], 20.0),
+        ] {
+            assert_eq!(between(&field, at), distance, "{at:?}");
+        }
+    }
+
+    #[test]
     fn a_text_without_words_and_one_beside_the_wall_are_nothing() {
         let mut painter = Painter::new(&fonts());
         for job in [
@@ -618,7 +642,7 @@ mod tests {
         // Anton's "I" is a rectangle, here in parts of the size.
         let [from, to, height] = [0.030273438, 0.19628906, 0.859375];
         let size = 240.0;
-        for (width, from_left, seen) in [(0.0, 56.0, [42, 208]), (6.0, 50.0, [54, 220])] {
+        for (width, from_left, seen) in [(0.0, 56.0, [42, 207]), (6.0, 50.0, [54, 219])] {
             let mut job = job("I", [50.3, 10.0, 400.0, 340.0]);
             job.style.size = size;
             job.style.across = Across::Left;
@@ -628,10 +652,11 @@ mod tests {
                 colour: Colour([0, 0, 200]),
             });
             let painted = Painter::new(&fonts()).paint(&job);
-            assert_eq!([painted.left, painted.top], [from_left, 67.0]);
+            assert_eq!([painted.left, painted.top], [from_left, 98.0]);
             assert_eq!(painted.size, seen);
 
-            let line = 10.0 + 1.1005859 * size + width;
+            // Above it there is room for the highest accent, the one of "Ů".
+            let line = 10.0 + 1.2285156 * size + width;
             let (left, right) = (50.3 + from * size, 50.3 + to * size);
             let top = line - height * size;
             for (at, found) in painted.rgba.as_chunks::<4>().0.iter().enumerate() {
@@ -654,9 +679,10 @@ mod tests {
                     200.0 * around,
                     255.0 * (inside + around),
                 ];
-                // The field knows an edge to a third of its points, and each is 1.25 here.
+                // The field knows a corner to a third of its points, and each is 1.25 here.
+                let most = 255.0 * 1.25 / 3.0;
                 let is_near =
-                    (found.iter().zip(wanted)).all(|(a, b)| (f32::from(*a) - b).abs() < 70.0);
+                    (found.iter().zip(wanted)).all(|(a, b)| (f32::from(*a) - b).abs() < most);
                 assert!(is_near, "{x} {y}: {found:?} and not {wanted:?}");
             }
         }

@@ -1,10 +1,12 @@
 //! The files of the wall, in a real folder.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
-use wall_core::{Colour, Day, Source, Style};
+use wall_core::{Colour, Day, Scene, Source, Style};
+use wall_server::sources::Sources;
 use wall_server::store::{Book, Kept, SaveError, Store, Trouble};
 
 const LOOK: &str = "seam = 10\n[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
@@ -363,4 +365,28 @@ fn what_was_on_the_wall_last_is_remembered() {
     fs::write(dir.path().join("now.toml"), "scene = ").unwrap();
     assert_eq!(store.kept(), None);
     assert_eq!(store.now().troubles, []);
+}
+
+#[test]
+fn every_program_that_the_scenes_show_is_in_the_sources_that_come_with_them() {
+    let wall = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../installer/wall");
+    let read = |path: &Path| fs::read_to_string(path).unwrap();
+    let sources: Sources = toml::from_str(&read(&wall.join("sources.toml"))).unwrap();
+    for address in [sources.presenter, sources.songplayer] {
+        assert!(address.unwrap().starts_with("ws://"));
+    }
+    let mut names = BTreeSet::new();
+    for file in fs::read_dir(wall.join("scenes")).unwrap() {
+        let scene: Scene = toml::from_str(&read(&file.unwrap().path())).unwrap();
+        names.extend(
+            scene
+                .elements
+                .into_iter()
+                .filter_map(|one| match one.source {
+                    Source::Live(name) => Some(name),
+                    _ => None,
+                }),
+        );
+    }
+    assert!(names.into_iter().eq(sources.pictures.into_keys()));
 }

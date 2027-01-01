@@ -11,7 +11,7 @@ use wall_core::{
     CANVAS, Colour, Element, Fit, Look, Paint, Place, Said, Scene, Shadow, Source, Stage, Style,
     Words,
 };
-use wall_draw::{FORMAT, Stills, Wall};
+use wall_draw::{FORMAT, Newest, Stills, Wall};
 
 const ALL: [f32; 4] = [0.0, 0.0, 2580.0, 360.0];
 const BLACK: [u8; 4] = [0, 0, 0, 255];
@@ -288,7 +288,7 @@ impl Live {
         let [width, height] = CANVAS.map(|side| side as u32);
         Live {
             card: card.clone(),
-            ring: Ring::new(card, FORMAT, width, height).solid(),
+            ring: Ring::new(card, width, height).solid(),
             wall: Wall::new(card, media, &fonts()).unwrap(),
             stage: Stage::default(),
             said: Said::default(),
@@ -325,12 +325,22 @@ impl Live {
     }
 
     fn draw(&mut self, at: f64) -> Still {
+        let (still, troubles) = self.draw_with(at);
+        assert_eq!(troubles, [""; 0]);
+        still
+    }
+
+    /// Also with what was wrong.
+    fn draw_with(&mut self, at: f64) -> (Still, Vec<String>) {
         let room = self.ring.room().unwrap().unwrap();
         let mut encoder = self.card.device.create_command_encoder(&Default::default());
         let shown = self.stage.at(at);
         let troubles = (self.wall).draw(&mut encoder, &self.ring.view, &shown, at);
-        assert_eq!(troubles, []);
-        self.ring.send(encoder, room).unwrap().try_into().unwrap()
+        let drawn = self.ring.send(encoder, room).unwrap();
+        self.wall.sent();
+        let troubles = troubles.into_iter();
+        let troubles = troubles.map(|one| format!("{}: {}", one.element, one.what));
+        (drawn.try_into().unwrap(), troubles.collect())
     }
 }
 
@@ -435,7 +445,7 @@ fn a_film_that_was_looked_for_ahead_is_in_the_first_picture() {
     let (_one, card) = card();
     let media = media();
     let mut wall = Wall::new(&card, media.path(), &fonts()).unwrap();
-    let ring = Ring::new(&card, FORMAT, CANVAS[0] as u32, CANVAS[1] as u32).solid();
+    let ring = Ring::new(&card, CANVAS[0] as u32, CANVAS[1] as u32).solid();
     let (scene, look) = (scene(&[film("film", "red.mov", ALL)]), Arc::new(look()));
     let mut stage = Stage::default();
     stage.go(scene, &look, 0.0);
@@ -478,4 +488,102 @@ fn words_of_other_programs_turn_into_each_other() {
     assert_eq!(letters(&live.draw(20.5)), many);
     live.hear(Words::Verse, "", 30.0);
     assert_eq!(letters(&live.draw(31.0)), 0);
+}
+
+/// What another program of the test has drawn, and what it was asked for.
+#[derive(Default)]
+struct Given {
+    picture: Option<wgpu::Texture>,
+    trouble: Option<String>,
+    looks: Vec<Vec<String>>,
+    taken: usize,
+    used: usize,
+}
+
+struct Other(Arc<Mutex<Given>>);
+
+impl wall_draw::Live for Other {
+    fn look(&mut self, names: &[&str], _: f64) {
+        let names = names.iter().map(|name| (*name).into());
+        self.0.lock().unwrap().looks.push(names.collect());
+    }
+
+    fn newest(&mut self, name: &str) -> Newest {
+        assert_eq!(name, "klip");
+        let mut given = self.0.lock().unwrap();
+        given.taken += 1;
+        Newest {
+            picture: given.picture.clone(),
+            trouble: given.trouble.clone(),
+        }
+    }
+
+    fn used(&mut self, _: &wgpu::SubmissionIndex) {
+        self.0.lock().unwrap().used += 1;
+    }
+}
+
+/// A picture of another program: all of it in one colour.
+fn plain_texture(card: &Card, [width, height]: [u32; 2], colour: [u8; 4]) -> wgpu::Texture {
+    let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+    let texture = card.target("klip", FORMAT, [width, height], usage);
+    let layout = wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(width * 4),
+        rows_per_image: None,
+    };
+    let bytes = colour.repeat((width * height) as usize);
+    (card.queue).write_texture(texture.as_image_copy(), &bytes, layout, texture.size());
+    texture
+}
+
+#[test]
+fn the_picture_of_another_program_is_on_the_wall() {
+    let (_one, card) = card();
+    let given = Arc::new(Mutex::new(Given::default()));
+    let media = media();
+    let mut wall = Live::new(&card, media.path());
+    wall.wall = Wall::new(&card, media.path(), &fonts())
+        .unwrap()
+        .with(Box::new(Other(given.clone())));
+    let live = |name, place| element(name, Source::Live("klip".into()), place);
+    let mut whole = live("celý", [0.0, 0.0, 860.0, 360.0]);
+    whole.fit = Fit::Whole;
+    let under = element("pod", Source::Colour(Colour([0, 0, 255])), ALL);
+    let both = scene(&[under, whole, live("vedľa", [1720.0, 0.0, 860.0, 360.0])]);
+    wall.stage.go(both, &wall.look.clone(), 0.0);
+
+    // Nobody sends: what is under it is seen.
+    let none = wall.draw(5.0);
+    near(none.pixel(400, 180), BLUE, 0);
+    let counts = || {
+        let given = given.lock().unwrap();
+        (given.taken, given.used)
+    };
+    // A square: whole in the middle of its place, and filling the other one.
+    given.lock().unwrap().picture = Some(plain_texture(&card, [64, 64], RED));
+    (given.lock().unwrap()).looks.clear();
+    wall.wall.look_ahead(&wall.stage.at(6.0), 6.0);
+    assert_eq!(given.lock().unwrap().looks, [["klip", "klip"]]);
+    let before = counts();
+    let seen = wall.draw(6.0);
+    for (x, colour) in [
+        (240, BLUE),
+        (260, RED),
+        (600, RED),
+        (620, BLUE),
+        (1730, RED),
+    ] {
+        near(seen.pixel(x, 180), colour, 0);
+    }
+    // Both show the same one, and it is given back once.
+    assert_eq!(counts(), (before.0 + 1, before.1 + 1));
+    // Its colours are multiplied already: half of a green point lets half of the blue through.
+    given.lock().unwrap().picture = Some(plain_texture(&card, [128, 64], [0, 128, 0, 128]));
+    near(wall.draw(7.0).pixel(100, 180), [0, 128, 127, 255], 1);
+    // What is wrong is told, and the last picture is seen all the same.
+    given.lock().unwrap().trouble = Some("nikto".into());
+    let (still, troubles) = wall.draw_with(8.0);
+    near(still.pixel(100, 180), [0, 128, 127, 255], 1);
+    assert_eq!(troubles, ["celý: nikto", "vedľa: nikto"]);
 }
