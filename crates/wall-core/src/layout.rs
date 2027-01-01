@@ -377,7 +377,8 @@ fn columns(outputs: &[Output], high: u32) -> impl Iterator<Item = ([u32; 2], &Ou
     let [mut left, mut top, mut wide] = [0_u32; 3];
     outputs.iter().map(move |output| {
         let [width, height] = output.size;
-        if top > 0 && top.saturating_add(height) > high {
+        // At the top of a column nothing is `wide` yet, so one that is too high for any stays there.
+        if top.saturating_add(height) > high {
             left = left.saturating_add(wide);
             [top, wide] = [0, 0];
         }

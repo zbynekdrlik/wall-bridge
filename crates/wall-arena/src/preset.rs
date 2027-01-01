@@ -186,7 +186,7 @@ fn rect(corners: &[[f32; 2]]) -> Option<Box4> {
     let [x, y] = across.map(|side| if is_mirrored { -side } else { side });
     let turn = y.atan2(x).to_degrees();
     let whole = (turn / 90.0).round() * 90.0;
-    let turn = if (turn - whole).abs() < STRAIGHT {
+    let turn = if (turn - whole).abs() <= STRAIGHT {
         whole
     } else {
         turn
@@ -546,16 +546,118 @@ fn output(screen: &mut Screen, notes: &mut Vec<String>) -> Option<Output> {
 fn only_once<'a>(names: impl Iterator<Item = &'a mut String>, notes: &mut Vec<String>) {
     let mut seen = BTreeSet::new();
     for name in names {
-        let old = name.clone();
-        let mut number = 2;
-        while !seen.insert(name.clone()) {
-            *name = format!("{old} {number}");
-            number += 1;
+        if seen.insert(name.clone()) {
+            continue;
         }
-        if *name != old {
+        let mut others = (2..).map(|number| format!("{name} {number}"));
+        if let Some(new) = others.find(|other| seen.insert(other.clone())) {
             notes.push(format!(
-                "„{old}“ je v súbore viackrát, tento sa volá „{name}“"
+                "„{name}“ je v súbore viackrát, tento sa volá „{new}“"
             ));
+            *name = new;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The corners of a box around (600, 400) that was turned so far with the clock.
+    fn turned([width, height]: [f32; 2], degrees: f32) -> [[f32; 2]; 4] {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(|[a, b]| {
+            let (x, y) = (a * width, b * height);
+            [600.0 + x * cos - y * sin, 400.0 + x * sin + y * cos]
+        })
+    }
+
+    #[test]
+    fn a_box_is_known_by_the_order_of_its_corners() {
+        let [left, right, top, bottom] = [10.0, 50.0, 20.0, 50.0];
+        let corners = [[left, top], [right, top], [right, bottom], [left, bottom]];
+        let all = [10.0, 20.0, 40.0, 30.0];
+        for (order, turn, is_mirrored) in [
+            ([0, 1, 2, 3], 0.0, false),
+            ([1, 2, 3, 0], 90.0, false),
+            ([2, 3, 0, 1], 180.0, false),
+            ([3, 0, 1, 2], -90.0, false),
+            ([1, 0, 3, 2], 0.0, true),
+            ([0, 3, 2, 1], -90.0, true),
+        ] {
+            let found = rect(&order.map(|index| corners[index])).unwrap();
+            assert_eq!(found.place, Place::from(all), "{order:?}");
+            assert_eq!(
+                (found.turn, found.is_mirrored, found.is_even),
+                (turn, is_mirrored, true),
+                "{order:?}"
+            );
+        }
+        // One without a size was neither turned nor mirrored.
+        let point = rect(&[[5.0, 6.0]; 4]).unwrap();
+        assert_eq!(point.place, Place::from([5.0, 6.0, 0.0, 0.0]));
+        assert_eq!((point.turn, point.is_mirrored), (0.0, false));
+        assert!(rect(&corners[..3]).is_none());
+    }
+
+    #[test]
+    fn an_angle_that_was_meant_to_be_whole_is_whole() {
+        for (degrees, whole) in [(0.02, 0.0), (90.02, 90.0), (89.96, 90.0), (-90.03, -90.0)] {
+            let found = rect(&turned([1000.0, 500.0], degrees)).unwrap();
+            assert_eq!(found.turn, whole, "{degrees}");
+        }
+        for degrees in [0.1, 89.9, 90.1, 30.0] {
+            let found = rect(&turned([1000.0, 500.0], degrees)).unwrap();
+            assert!((found.turn - degrees).abs() < 0.01, "{}", found.turn);
+        }
+    }
+
+    #[test]
+    fn a_box_that_leans_or_has_a_corner_elsewhere_is_askew() {
+        let is_even = |corners: [[f32; 2]; 4]| rect(&corners).unwrap().is_even;
+        let [right, last, down] = [[1000.0, 0.0], [1000.0, 500.0], [0.0, 500.0]];
+        // What one corner is beside its place, all four are by a quarter of that beside an even box.
+        assert!(is_even([[3.0, 0.0], right, last, down]));
+        assert!(!is_even([[4.0, 0.0], right, last, down]));
+        assert!(!is_even([
+            [0.0, 0.0],
+            right,
+            [1100.0, 500.0],
+            [100.0, 500.0]
+        ]));
+    }
+
+    #[test]
+    fn a_net_has_as_many_rows_as_columns_and_four_corners() {
+        let net = [[0.0, 0.0], [10.0, 1.0], [2.0, 5.0], [12.0, 6.0]];
+        let [first, right, down, last] = net;
+        assert_eq!(corners(&net), Some([first, right, last, down]));
+        for points in [0, 1, 5] {
+            assert_eq!(corners(&vec![[1.0; 2]; points]), None, "{points}");
+        }
+    }
+
+    #[test]
+    fn places_are_near_when_all_four_sides_are() {
+        let one = Place::from([100.0, 50.0, 40.0, 30.0]);
+        for (other, is) in [
+            ([102.0, 48.0, 40.0, 30.0], true),
+            ([103.0, 50.0, 40.0, 30.0], false),
+            // Each of them is moved and larger by a little, and its end by too much.
+            ([102.0, 50.0, 42.0, 30.0], false),
+            ([100.0, 52.0, 40.0, 32.0], false),
+        ] {
+            assert_eq!(is_near(&one, &Place::from(other), 2.0), is, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_there_already_gets_the_next_free_number() {
+        let mut names = ["TV", "LED", "TV", "TV 2", "TV"].map(String::from);
+        let mut notes = Vec::new();
+        only_once(names.iter_mut(), &mut notes);
+        assert_eq!(names, ["TV", "LED", "TV 2", "TV 2 2", "TV 3"]);
+        assert_eq!(notes.len(), 3);
+        assert!(notes[1].contains("„TV 2“ je") && notes[1].contains("volá „TV 2 2“"));
     }
 }

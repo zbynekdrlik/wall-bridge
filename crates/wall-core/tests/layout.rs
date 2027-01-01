@@ -102,6 +102,8 @@ fn a_stage_is_read_as_it_is_written() {
         text.contains("brightness = 0.8\n") && text.contains("[0.6, 0.4]"),
         "{text}"
     );
+    // What is as usual nobody has to read.
+    assert_eq!(text.matches("brightness").count(), 1, "{text}");
     // The page gets it so.
     let text = serde_json::to_string(&layout).unwrap();
     assert_eq!(serde_json::from_str::<Layout>(&text).unwrap(), layout);
@@ -157,6 +159,20 @@ fn outputs_lie_below_each_other_and_an_overview_shows_every_panel() {
     assert_eq!(to(7), ("stred", place([325.0, 1870.0, 300.0, 100.0])));
     assert_eq!(windows[7].from, place([650.0, 250.0, 600.0, 200.0]));
     assert_eq!(windows[7].map, place([1289.0, 320.0, 1792.0, 512.0]));
+}
+
+/// It has another shape than the stage: as large as it fits, in the middle.
+#[test]
+fn an_overview_that_is_too_wide_has_room_on_both_sides() {
+    let mut stage = layout();
+    stage.outputs[2].size = [1920, 250];
+    let windows = stage.windows();
+    let window = windows.last().unwrap();
+    // Half as large: 950 x 250 points.
+    assert_eq!(
+        (&*window.panel.name, window.to),
+        ("pravé", place([1285.0, 1735.0, 150.0, 150.0]))
+    );
 }
 
 #[test]
@@ -246,6 +262,27 @@ fn letters_are_as_fine_as_the_finest_panel_and_keep_off_the_gaps() {
     assert_eq!(layout.gaps(&low), [] as [[f32; 2]; 0]);
     let high = only("place = [0, 100, 1900, 300]");
     assert_eq!(layout.gaps(&high), [[300.0, 600.0], [1300.0, 1600.0]]);
+    // Nor is one that it only touches, with its lower edge or its upper one.
+    for touches in ["place = [0, 0, 1900, 30]", "place = [0, 330, 1900, 20]"] {
+        assert_eq!(
+            layout.gaps(&only(touches)),
+            [] as [[f32; 2]; 0],
+            "{touches}"
+        );
+    }
+}
+
+/// Who measures by hand is wrong by a little.
+#[test]
+fn panels_that_lie_over_each_other_by_less_than_half_a_point_touch() {
+    let gaps = |left: f32| {
+        let mut hall = Layout::default();
+        hall.panels[1].place.left = left;
+        let all = hall.lay(&scene("place = [0, 0, 1720, 360]")).remove(0);
+        hall.gaps(&all)
+    };
+    assert_eq!(gaps(859.75)[0], [859.75, 860.0]);
+    assert_eq!(gaps(859.5), [[1719.5, 1720.0]]);
 }
 
 #[test]
@@ -471,6 +508,74 @@ fn the_page_has_a_picture_of_every_stage() {
     assert_eq!(turned.whole(), None);
 }
 
+/// A picture that is a whole row or column short of the shape of the stage has another shape.
+#[test]
+fn an_overview_has_the_shape_of_the_stage_to_a_point() {
+    for (stage, output, is_whole) in [
+        ([2000.0, 1000.0], [1000, 500], true),
+        ([2000.0, 1000.0], [1000, 499], false),
+        ([1000.0, 2000.0], [500, 1000], true),
+        ([1000.0, 2000.0], [499, 1000], false),
+        // 339.47 columns would be right. With 339 it is almost two rows off, but less than a column.
+        ([500.0, 1900.0], [339, 1290], true),
+    ] {
+        let mut layout = Layout {
+            size: stage,
+            ..Layout::default()
+        };
+        (layout.outputs[0].size, layout.outputs[0].overview) = (output, true);
+        assert_eq!(layout.whole().is_some(), is_whole, "{stage:?} {output:?}");
+    }
+}
+
+/// Outputs of these sizes and nothing on them.
+fn outputs(sizes: &[[u32; 2]]) -> Layout {
+    let outputs = sizes.iter().enumerate().map(|(number, size)| Output {
+        name: number.to_string(),
+        size: *size,
+        overview: false,
+    });
+    Layout {
+        outputs: outputs.collect(),
+        panels: Vec::new(),
+        ..Layout::default()
+    }
+}
+
+#[test]
+fn outputs_lie_so_that_the_picture_of_them_is_the_smallest() {
+    let begins = |layout: &Layout| layout.places().map(|(begin, _)| begin).collect::<Vec<_>>();
+    // Nine are too many for one column. Behind the second and the third one there is a row more.
+    let mut nine = outputs(&[[1000; 2]; 9]);
+    let wanted = [0, 1000, 2000].map(|left| [0, 1000, 2000].map(|top| [left, top]));
+    assert_eq!(begins(&nine), wanted.concat());
+    assert_eq!(nine.points(), [3000, 3001]);
+    let mut panel = Layout::default().panels.remove(0);
+    let to = &mut panel.to[0];
+    (to.output, to.at) = ("7".into(), place([10.0, 20.0, 300.0, 100.0]));
+    nine.panels.push(panel);
+    assert_eq!(nine.windows()[0].to, place([2010.0, 1020.0, 300.0, 100.0]));
+    // Beside each other these would have a row more, although that is nearer to a square.
+    let narrow = outputs(&[[100, 1000]; 3]);
+    assert_eq!(begins(&narrow), [[0, 0], [0, 1000], [0, 2000]]);
+    assert_eq!(narrow.points(), [100, 3000]);
+    // Three columns that all end at the same row.
+    let even = outputs(&[3000, 3000, 4000, 2000, 2000, 4000].map(|high| [1000, high]));
+    let wanted = [
+        [0, 0],
+        [0, 3000],
+        [1000, 0],
+        [1000, 4000],
+        [2000, 0],
+        [2000, 2000],
+    ];
+    assert_eq!(begins(&even), wanted);
+    // The third one would fit below the second, but not the row behind them.
+    let full = outputs(&[3000, 6000, LARGEST - 6000, 3000].map(|high| [1000, high]));
+    assert_eq!(begins(&full), [[0, 0], [1000, 0], [2000, 0], [2000, 2192]]);
+    assert_eq!(full.points(), [3000, 6001]);
+}
+
 /// Eight televisions, a wall and a picture for the one who mixes, as they were at an event.
 #[test]
 fn many_outputs_lie_in_columns() {
@@ -531,13 +636,16 @@ fn a_turned_panel_and_one_over_the_edge_show_their_part_of_the_stage() {
     // A quarter of it is beside the left edge of the output.
     let of_lying = [[800.0, 250.0, 450.0, 200.0], [1737.0, 320.0, 1344.0, 512.0]];
     let of_upright = [[900.0, 50.0, 150.0, 600.0], [2057.0, -320.0, 384.0, 1792.0]];
-    for (turn, all, part) in [
-        (0.0, lying, of_lying),
-        (1.5, lying, of_lying),
-        (90.0, upright, of_upright),
-        (180.0, lying, of_lying),
-        (270.0, upright, of_upright),
-        (-89.0, upright, of_upright),
+    // And here a quarter is above it as well.
+    let low_lying = [[800.0, 300.0, 450.0, 150.0], [1737.0, 448.0, 1344.0, 384.0]];
+    let low_upright = [[900.0, 200.0, 150.0, 450.0], [2057.0, 128.0, 384.0, 1344.0]];
+    for (turn, all, part, low) in [
+        (0.0, lying, of_lying, low_lying),
+        (1.5, lying, of_lying, low_lying),
+        (90.0, upright, of_upright, low_upright),
+        (180.0, lying, of_lying, low_lying),
+        (270.0, upright, of_upright, low_upright),
+        (-89.0, upright, of_upright, low_upright),
     ] {
         let [from, map] = all.map(place);
         let to = place([100.0, 1120.0, 600.0, 600.0]);
@@ -546,6 +654,10 @@ fn a_turned_panel_and_one_over_the_edge_show_their_part_of_the_stage() {
         let [from, map] = part.map(place);
         let to = place([0.0, 1080.0, 300.0, 400.0]);
         let found = with([-100.0, 0.0, 400.0, 400.0], turn);
+        assert_eq!(found, (from, map, to, vec!["stred stred".into()]), "{turn}");
+        let [from, map] = low.map(place);
+        let to = place([0.0, 1080.0, 300.0, 300.0]);
+        let found = with([-100.0, -100.0, 400.0, 400.0], turn);
         assert_eq!(found, (from, map, to, vec!["stred stred".into()]), "{turn}");
     }
     // Its 600 points down are the 600 of its width on the stage.
@@ -568,6 +680,8 @@ fn a_turned_panel_and_one_over_the_edge_show_their_part_of_the_stage() {
         turn.quarters()
     });
     assert_eq!(turns, [0, 0, 0, 0, 0, 0, 1, 0]);
+    let degrees = [-90.0, 30.5, 540.0].map(|degrees| Turn::new(degrees).unwrap().degrees());
+    assert_eq!(degrees, [270.0, 30.5, 180.0]);
     // Nobody sees the stage as it is in an output that turns it.
     let mut hall = Layout::default();
     hall.panels[1].to[0].turn = Turn::new(180.0).unwrap();

@@ -143,4 +143,52 @@ mod tests {
         );
         assert!(name.width > 2.0 * name.height);
     }
+
+    #[test]
+    fn the_edge_and_the_cross_are_two_points_wide_and_the_name_has_room_around_it() {
+        let parts_of = |place: [f32; 4], points: [f32; 2]| {
+            let mut panel = Layout::default().panels.remove(0);
+            panel.place = Place::from(place);
+            panel.to[0].at = Place::from([0.0, 0.0, points[0], points[1]]);
+            parts(1, &panel)
+        };
+        let places = |parts: &[Element]| {
+            let places = parts.iter().map(|part| part.place.unwrap());
+            places
+                .map(|one| ([one.left, one.top, one.width, one.height], one.turn))
+                .collect::<Vec<_>>()
+        };
+        // Two points of it are 3 across on the stage, and 5 down.
+        let all = parts_of([10.0, 20.0, 600.0, 400.0], [400.0, 160.0]);
+        assert_eq!(
+            places(&all),
+            [
+                ([10.0, 20.0, 600.0, 400.0], 0.0),
+                ([13.0, 25.0, 594.0, 390.0], 0.0),
+                ([308.5, 20.0, 3.0, 400.0], 0.0),
+                ([10.0, 217.5, 600.0, 5.0], 0.0),
+                // 48 on each side of the name.
+                ([58.0, 68.0, 504.0, 304.0], 0.0),
+            ]
+        );
+        let white = Source::Colour(Colour([255; 3]));
+        assert_eq!([0, 2, 3].map(|part| &all[part].source), [&white; 3]);
+        assert_eq!(all[1].source, Source::Colour(shade(1)));
+        let name = |place, points| places(&parts_of(place, points)[4..])[0];
+        // Turned it lies along the panel, and it is turned from half as high again as wide on.
+        assert_eq!(
+            name([0.0, 0.0, 100.0, 200.0], [100.0, 200.0]),
+            ([-38.0, 62.0, 176.0, 76.0], -90.0)
+        );
+        assert_eq!(
+            name([0.0, 0.0, 200.0, 300.0], [200.0, 300.0]),
+            ([36.0, 36.0, 128.0, 228.0], 0.0)
+        );
+    }
+
+    #[test]
+    fn colours_go_around_the_circle_and_are_never_light() {
+        let shades = [1, 2, 3].map(|number| shade(number).0);
+        assert_eq!(shades, [[26, 58, 131], [77, 122, 15], [109, 10, 95]]);
+    }
 }
