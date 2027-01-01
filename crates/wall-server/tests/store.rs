@@ -196,12 +196,12 @@ fn a_new_version_brings_its_look_and_what_people_changed_stays() {
     store.style("nadpis", large.clone(), &was).unwrap();
     assert_eq!(fs::read_to_string(&look).unwrap(), LOOK);
     let newer =
-        LOOK.replace("seam = 10", "seam = 20") + "[style.verš]\nfont = \"b.ttf\"\nsize = 50\n";
+        LOOK.replace("seam = 10", "seam = 20") + "[style.vers]\nfont = \"b.ttf\"\nsize = 50\n";
     fs::write(&look, newer).unwrap();
     store.look_again();
     let now = store.now().look.clone();
     assert_eq!((now.seam, &now.styles["nadpis"]), (20.0, &large));
-    assert_eq!(now.styles["verš"].size, 50.0);
+    assert_eq!(now.styles["vers"].size, 50.0);
     // Who changes it back has the style of the version again, also the one of the next.
     store.style("nadpis", was, &large).unwrap();
     fs::write(&look, LOOK.replace("size = 90", "size = 70")).unwrap();

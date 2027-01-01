@@ -19,7 +19,10 @@ use wall_core::{Day, Days, Look, Prepared, Scene, Style};
 const KEPT: usize = 30;
 /// So many names are tried for an old version.
 const TRIES: usize = 1000;
+/// The look as it came with the program, and beside it the styles that people changed on the page: so a
+/// new version can bring another look, and theirs stays.
 const LOOK: &str = "look.toml";
+const STYLES: &str = "styles.toml";
 const NOW: &str = "now.toml";
 const SOURCES: &str = "sources.toml";
 const POWER: &str = "power.json";
@@ -30,7 +33,10 @@ const FONTS: [&str; 2] = ["ttf", "otf"];
 /// All that lies in the folder.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Book {
+    /// As it counts: with the styles that people changed.
     pub look: Look,
+    pub came: Look,
+    pub changed: BTreeMap<String, Style>,
     /// By the name of their file, without its end.
     pub scenes: BTreeMap<String, Scene>,
     pub days: Days,
@@ -163,8 +169,8 @@ impl Store {
     /// Changes one style of the look. `was` is how the writer saw it.
     pub fn style(&self, name: &str, style: Style, was: &Style) -> Result<(), SaveError> {
         let _at_work = self.at_work.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut look = self.now().look.clone();
-        let Some(now) = look.styles.get_mut(name) else {
+        let book = self.now();
+        let Some(now) = book.look.styles.get(name) else {
             return Err(SaveError::Nothing(name.into()));
         };
         if *now == style {
@@ -174,8 +180,13 @@ impl Store {
             return Err(SaveError::Changed(format!("{now:?}")));
         }
         info!(name, ?style, "a style is changed");
-        *now = style;
-        self.write(LOOK, &look)
+        let mut changed = book.changed.clone();
+        if book.came.styles.get(name) == Some(&style) {
+            changed.remove(name);
+        } else {
+            changed.insert(name.into(), style);
+        }
+        self.write(STYLES, &changed)
     }
 
     pub fn kept(&self) -> Option<Kept> {
@@ -289,13 +300,17 @@ impl Store {
             });
         };
         // At the start there was none before.
-        let look = (last.look != Look::default()).then_some(&last.look);
+        let came = (last.came != Look::default()).then_some(&last.came);
+        let changed = (!last.changed.is_empty()).then_some(&last.changed);
         let sources = (last.sources != Sources::default()).then_some(&last.sources);
         let mut book = Book {
-            look: self.part(LOOK, look, &mut trouble).unwrap_or_default(),
+            came: self.part(LOOK, came, &mut trouble).unwrap_or_default(),
+            changed: (self.part(STYLES, changed, &mut trouble)).unwrap_or_default(),
             sources: (self.part(SOURCES, sources, &mut trouble)).unwrap_or_default(),
             ..Default::default()
         };
+        book.look = book.came.clone();
+        book.look.styles.extend(book.changed.clone());
         for (file, key) in self.files("scenes", &mut trouble) {
             if let Some(scene) = self.part::<Scene>(&file, last.scenes.get(&key), &mut trouble) {
                 for wrong in scene.check(&book.look) {
