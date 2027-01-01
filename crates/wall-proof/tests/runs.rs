@@ -52,3 +52,20 @@ fn a_film_that_is_not_there_ends_it_with_the_reason() {
     let wrong = String::from_utf8_lossy(&program.stderr);
     assert!(wrong.contains("nowhere.mov"), "{wrong}");
 }
+
+#[test]
+fn it_ends_soon_when_it_is_told_to() {
+    let stop = std::env::temp_dir().join(format!("wall-proof-stop-{}", std::process::id()));
+    std::fs::write(&stop, "").unwrap();
+    let program = Command::new(env!("CARGO_BIN_EXE_wall-proof"))
+        .args(["--seconds", "600", "--stop"])
+        .arg(&stop)
+        .output()
+        .unwrap();
+    std::fs::remove_file(&stop).unwrap();
+    let said = String::from_utf8_lossy(&program.stdout);
+    assert!(
+        program.status.success() && said.contains("stopped after 1 s"),
+        "{said}"
+    );
+}

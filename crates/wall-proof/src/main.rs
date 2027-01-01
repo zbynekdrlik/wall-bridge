@@ -71,9 +71,7 @@ fn run(args: &Args) -> Result<(), String> {
         let (give, take) = sync_channel(gpu_card::RING);
         let still = args.still.as_deref();
         let sending = scope.spawn(move || receive(&take, sender.as_ref(), still));
-        let drawing = draw(&ring, &mut scene, args.time, |going| {
-            give.send(going).is_ok()
-        });
+        let drawing = draw(&ring, &mut scene, args, |going| give.send(going).is_ok());
         drop(give);
         let sent = sending.join().map_err(|_| "the sending broke down")?;
         // The reason for the end is most likely on the side where it began.
@@ -82,7 +80,11 @@ fn run(args: &Args) -> Result<(), String> {
     println!("drawn and back: {}", done.drawn);
     println!("sent: {}", done.sent);
     #[cfg(windows)]
-    println!("looks at Spout: {}", scene.looks.report());
+    println!(
+        "looks at Spout: {}, new pictures {}",
+        scene.looks.report(),
+        scene.fresh
+    );
     if let Some(film) = &scene.film {
         println!("pictures of the film that came late: {}", film.missed());
     }
@@ -106,22 +108,31 @@ fn open(args: &Args) -> Result<Card, String> {
     Card::wanted(wanted).map_err(|e| e.to_string())
 }
 
-/// Draws until the time is over, or nobody takes the pictures any more.
+/// Draws until the time is over, somebody stops it, or nobody takes the pictures any more.
 fn draw(
     ring: &Ring,
     scene: &mut Scene,
-    time: Duration,
+    args: &Args,
     mut give: impl FnMut(Going) -> bool,
 ) -> Result<(), String> {
     let start = Instant::now();
     let mut beat = Beat::new(RATE);
     // Those that the receiver was not told of yet.
     let mut missed = 0;
+    let mut second = 0;
     loop {
         let (due, left_out) = beat.next(start.elapsed());
         missed += left_out;
-        if due >= time {
+        if due >= args.time {
             return Ok(());
+        }
+        // A look at the disk is not for every picture.
+        if due.as_secs() != second {
+            second = due.as_secs();
+            if args.stop.as_ref().is_some_and(|file| file.exists()) {
+                println!("stopped after {second} s");
+                return Ok(());
+            }
         }
         thread::sleep(due.saturating_sub(start.elapsed()));
         let began = Instant::now();
@@ -215,6 +226,8 @@ struct Scene {
     /// How long it took to ask the sender, and to copy its picture when it was a new one.
     #[cfg(windows)]
     looks: Counter,
+    #[cfg(windows)]
+    fresh: u64,
     card: Card,
 }
 
@@ -245,6 +258,8 @@ impl Scene {
             live: live.transpose()?,
             #[cfg(windows)]
             looks: Counter::default(),
+            #[cfg(windows)]
+            fresh: 0,
             card: card.clone(),
         })
     }
@@ -272,7 +287,8 @@ impl Scene {
         #[cfg(windows)]
         if let Some(live) = &mut self.live {
             let began = Instant::now();
-            live.look().map_err(|e| e.to_string())?;
+            let seen = live.look().map_err(|e| e.to_string())?;
+            self.fresh += u64::from(seen == spout_in::Seen::New);
             self.looks.drawn(began.elapsed(), 0);
             if let Some(texture) = live.newest() {
                 let size = [texture.width(), texture.height()];
