@@ -12,6 +12,7 @@ use film_source::write::{Loop, alike, plain};
 use folder::{SCENE, folder};
 use serde_json::{Value, json};
 use std::fs;
+use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::mpsc::{Sender, TryRecvError, channel};
@@ -602,6 +603,26 @@ fn a_film_comes_over_the_network() {
     server.end();
 }
 
+/// Who calls first. A wall that never calls fails the test and does not hold it.
+fn called(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let end = Instant::now() + SOON;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                // On Windows it has this from the listener.
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(why) if why.kind() == ErrorKind::WouldBlock => {
+                assert!(Instant::now() < end, "nobody has called");
+                sleep(Duration::from_millis(20));
+            }
+            Err(why) => panic!("{why}"),
+        }
+    }
+}
+
 /// Presenter of the test. It says what it is given, and it is there until nobody can give it more.
 fn presenter(stream: TcpStream) -> Sender<Value> {
     let (say, to_say) = channel::<Value>();
@@ -642,8 +663,7 @@ fn a_verse_of_presenter_is_on_the_wall_until_it_goes() {
         scene.strip_suffix("prepared = true\n").unwrap(),
     );
     let server = Server::start(dir.path());
-    let (stream, _) = listener.accept().unwrap();
-    let presenter = presenter(stream);
+    let presenter = presenter(called(&listener));
     let says = |message: Value| presenter.send(message).unwrap();
     let verse = |text: &str| {
         json!({"type": "bible_slide", "output": {

@@ -174,14 +174,27 @@ async function elsewhere(page: Page, day: string, value: string, was: string | n
 }
 
 test("nobody overwrites anybody else unseen", async ({ page }) => {
+  // What the page asks for waits here for as long as this is a list.
+  let held: (() => void)[] | null = null;
+  await page.routeWebSocket("**/api/v1/ws", (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      const pass = () => server.send(message);
+      if (held) held.push(pass);
+      else pass();
+    });
+  });
   await prepareFor(page, "2033-01-02");
   const field = page.getByLabel("nazov");
   const saved = async () => (await state(page)).days["2033-01-02"]?.kazen?.nazov;
   await field.fill("PRVÝ");
   await expect.poll(saved).toBe("PRVÝ");
-  // Somebody else changes it while it is written here.
+  // Somebody else changes it while it is written here, and is the first also on a slow computer.
+  const waiting: (() => void)[] = (held = []);
   await field.fill("MÔJ");
   await elsewhere(page, "2033-01-02", "CUDZÍ", "PRVÝ");
+  held = null;
+  waiting.forEach((pass) => pass());
   await expect(page.getByText("„nazov“ medzitým zmenil niekto iný")).toBeVisible();
   await expect(field).toHaveValue("CUDZÍ");
   await page.getByRole("button", { name: "Nechať moje" }).click();
