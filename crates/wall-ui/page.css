@@ -80,12 +80,18 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .board.over g.spot.chosen > path:first-of-type { stroke: var(--accent); stroke-width: 2; }
 .board.over text { display: none; }
 .board text { fill: #fff; font-family: var(--ui); font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.board.photo g:not(.spot) > path:first-of-type { fill-opacity: .55; }
 .below { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; justify-content: space-between; margin: 6px 0 0; color: var(--muted); font-size: var(--text-note); }
 .keys.new { margin: -8px 0 18px; }
 .part .field { margin-top: 12px; }
 .part .choose { display: flex; margin-top: 12px; }
 .part .choose > button { flex: 1; justify-content: center; padding: 0 8px; }
+.part .choose.pairs { display: grid; grid-template-columns: 1fr 1fr; }
+.part .choose + .hint { margin-top: 8px; }
 .part .ws-tick { margin-top: 4px; }
+.part h3 + .ws-select, .part .keys + .ws-select { margin-top: 8px; }
+.part .numbers + .bring, .part .ws-tick + .bring, .part .ws-select + .bring { margin-top: 14px; }
+.top:has(> .below) + .parts { margin-top: 14px; }
 .ws-tick input[type="color"] { width: 44px; height: 32px; margin-right: 10px; padding: 3px; border: 0; border-radius: var(--round-key); background: var(--hi); }
 .badge.new { background: var(--warn); color: #1b1403; }
 .keys { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }

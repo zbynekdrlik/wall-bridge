@@ -2,6 +2,7 @@
 
 use crate::board::place::around;
 use crate::edit::Work;
+use crate::names::{Names, call, name_before, names_since};
 use crate::words::free;
 use std::collections::{BTreeMap, BTreeSet};
 use wall_api::{Command, State};
@@ -14,9 +15,6 @@ use wall_core::{
 const STEP: u16 = 10;
 /// A copy lies so far beside what it is a copy of.
 const BESIDE: f32 = 20.0;
-
-/// The new names of things, and those that they had before.
-type Names = BTreeMap<String, String>;
 
 #[derive(Debug, Clone, Default)]
 pub struct Making {
@@ -48,6 +46,8 @@ pub enum Lies {
     Over,
     /// Whole in each panel.
     Each,
+    /// As an arrangement of the stage says.
+    Arranged,
 }
 
 /// What can be put into a scene.
@@ -58,24 +58,6 @@ pub enum Kind {
     Colour,
     Live,
     Words,
-}
-
-/// How something is called that had this name.
-fn name_now<'a>(names: &'a Names, was: &'a str) -> &'a str {
-    let mut names = names.iter();
-    names
-        .find(|(_, before)| *before == was)
-        .map_or(was, |(now, _)| now)
-}
-
-/// The names of `now` for who knows only those of `was`.
-fn names_since(now: &Names, was: &Names) -> Names {
-    let first: BTreeSet<&String> = now.values().chain(was.values()).collect();
-    let both = first
-        .into_iter()
-        .map(|first| [name_now(now, first), name_now(was, first)]);
-    let others = both.filter(|[now, was]| now != was);
-    others.map(|one| one.map(str::to_owned).into()).collect()
 }
 
 /// Takes from one into another what is called so, also that there is none.
@@ -231,12 +213,10 @@ impl Making {
 
     /// How the server calls an element. None when it has another one of this name.
     pub fn saved_name(&self, key: &str, name: &str) -> Option<String> {
-        let names = self.renamed.get(key);
-        if let Some(was) = names.and_then(|names| names.get(name)) {
-            return Some(was.clone());
+        match self.renamed.get(key) {
+            Some(names) => name_before(names, name),
+            None => Some(name.into()),
         }
-        let is_of_another = names.is_some_and(|names| names.values().any(|was| was == name));
-        (!is_of_another).then(|| name.into())
     }
 
     /// Gives a scene its place among the others: where it stands in `keys`.
@@ -451,13 +431,8 @@ impl Making {
             }
         }
         let names = self.renamed.entry(key.into()).or_default();
-        let old = names.remove(&was);
-        // A new element, which was called as another one had been before.
-        let is_new = old.is_none() && names.values().any(|first| *first == was);
-        let first = old.unwrap_or(was);
-        if first != to && !is_new {
-            names.insert(to.into(), first);
-        } else if names.is_empty() {
+        call(names, was, to);
+        if names.is_empty() {
             self.renamed.remove(key);
         }
     }
@@ -525,6 +500,7 @@ fn within(place: Place) -> Place {
 
 pub fn lies(element: &Element) -> Lies {
     match (element.place, element.each) {
+        _ if element.arranged.is_some() => Lies::Arranged,
         (Some(_), _) => Lies::Free,
         (None, false) => Lies::Over,
         (None, true) => Lies::Each,
@@ -592,15 +568,30 @@ pub fn grow(element: &mut Element, by: f32) {
     }
 }
 
+/// It lies as this arrangement says, and as nothing else.
+pub fn arrange(element: &mut Element, name: &str) {
+    (element.place, element.each, element.mapped) = (None, false, false);
+    element.on.clear();
+    element.arranged = Some(name.into());
+}
+
 /// It lies otherwise from now on, and is seen where it was as far as that can be.
 pub fn lie(element: &mut Element, how: Lies, stage: &Layout) {
     let [width, height] = stage.size;
     let whole = Place::from([0.0, 0.0, width, height]);
+    if how == Lies::Arranged {
+        if let Some(first) = stage.arrangements.first().filter(|_| lies(element) != how) {
+            arrange(element, &first.name);
+        }
+        return;
+    }
     if how == Lies::Free {
         let place = element.place.or_else(|| bounds(laid(element, stage)));
         (element.place, element.each) = (Some(place.unwrap_or(whole)), false);
+        element.arranged = None;
         return;
     }
+    element.arranged = None;
     if element.on.is_empty() {
         element.on = stage.panels.iter().map(|one| one.name.clone()).collect();
     }
@@ -632,7 +623,7 @@ pub fn show_on(element: &mut Element, name: &str, stage: &Layout) {
 mod tests {
     use super::*;
     use wall_api::Named;
-    use wall_core::{Day, Prepared, Spot};
+    use wall_core::{Arrangement, Day, Part, Prepared, Spot};
 
     fn four(place: Option<Place>) -> Option<[f32; 4]> {
         place.map(|is| [is.left, is.top, is.width, is.height])
@@ -1013,6 +1004,47 @@ mod tests {
         show_everywhere(&mut one, &stage);
         assert_eq!(four(one.place), Some([860.0, 0.0, 860.0, 360.0]));
         assert!(one.on.is_empty());
+    }
+
+    #[test]
+    fn an_element_lies_as_an_arrangement_says_and_as_nothing_else() {
+        let mut stage = Layout::default();
+        let mut one = film("film");
+        let was = one.clone();
+        lie(&mut one, Lies::Arranged, &stage);
+        assert_eq!(one, was, "there is none");
+        let part = |on: &str| Part {
+            on: vec![on.into()],
+            place: None,
+        };
+        let arrangement = |name: &str, parts: &[&str]| Arrangement {
+            name: name.into(),
+            parts: parts.iter().map(|on| part(on)).collect(),
+        };
+        stage.arrangements = vec![
+            arrangement("raz", &["stred"]),
+            arrangement("dva razy", &["stred", "vpravo"]),
+        ];
+        (one.each, one.place, one.mapped) = (true, None, true);
+        one.on = vec!["vľavo".into()];
+        lie(&mut one, Lies::Arranged, &stage);
+        let now = (one.place, one.each, one.mapped, &*one.on);
+        assert_eq!(now, (None, false, false, &[][..]));
+        assert_eq!(
+            (lies(&one), one.arranged.as_deref()),
+            (Lies::Arranged, Some("raz"))
+        );
+        assert_eq!(four(seen(&one, &stage)), Some([860.0, 0.0, 860.0, 360.0]));
+        arrange(&mut one, "dva razy");
+        lie(&mut one, Lies::Arranged, &stage);
+        assert_eq!(one.arranged.as_deref(), Some("dva razy"));
+        // It is where it was when it lies by itself again.
+        let mut free = one.clone();
+        lie(&mut free, Lies::Free, &stage);
+        assert_eq!(four(free.place), Some([860.0, 0.0, 1720.0, 360.0]));
+        assert_eq!((lies(&free), free.arranged), (Lies::Free, None));
+        lie(&mut one, Lies::Each, &stage);
+        assert_eq!((lies(&one), one.on.len()), (Lies::Each, 3));
     }
 
     #[test]

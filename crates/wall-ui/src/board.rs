@@ -32,6 +32,8 @@ pub struct Part<I> {
     pub shape: Vec<Vec<[f32; 2]>>,
     /// Something else says where it is, so it does not go with the mouse.
     pub is_held: bool,
+    /// It may lie partly beside the picture.
+    pub is_open: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -45,6 +47,7 @@ struct Drag<I> {
     /// Chosen when it was nothing more than a press.
     press: I,
     is_held: bool,
+    is_open: bool,
     /// More than a press.
     is_moving: bool,
 }
@@ -117,8 +120,59 @@ pub struct Hands<Is, Choose, Put, End> {
 pub struct Under {
     pub picture: Signal<String>,
     pub panels: Signal<Vec<Place>>,
-    /// So much is looked at: more than all of it, when a box is larger.
-    pub view: Signal<Place>,
+}
+
+/// A photo behind the boxes, which are seen through.
+#[derive(Clone, Copy)]
+pub struct Photo {
+    /// Nothing while there is none.
+    pub address: Signal<String>,
+    pub place: Signal<Place>,
+    /// 1 as it is, 0 nothing of it.
+    pub brightness: Signal<f32>,
+}
+
+/// When more than the picture is looked at, there is so much of it around everything.
+const AROUND: f32 = 0.04;
+
+/// How much is looked at: the picture, or also what of the boxes lies beside it.
+pub fn view<I: Send + Sync + 'static>(
+    size: impl Fn() -> [f32; 2] + Send + Sync + 'static,
+    parts: impl Fn() -> Vec<Part<I>> + Send + Sync + 'static,
+    is_wide: RwSignal<bool>,
+) -> Signal<Place> {
+    Signal::derive(move || {
+        let [width, height] = size();
+        let whole = Place::from([0.0, 0.0, width, height]);
+        if !is_wide.get() {
+            return whole;
+        }
+        let places = parts().into_iter().map(|one| one.place);
+        let all = places.fold(whole, |all, one| all.around(&one));
+        let rim = all.width.max(all.height) * AROUND;
+        let sides = [
+            all.left - rim,
+            all.top - rim,
+            all.width + 2.0 * rim,
+            all.height + 2.0 * rim,
+        ];
+        Place::from(sides)
+    })
+}
+
+/// The key for it.
+#[component]
+pub fn Wide(is_wide: RwSignal<bool>) -> impl IntoView {
+    view! {
+        <button
+            type="button"
+            class="ws-button ws-quiet"
+            aria-pressed=move || is_wide.get().to_string()
+            on:click=move |_| is_wide.update(|is| *is = !*is)
+        >
+            "Vidieť aj mimo steny"
+        </button>
+    }
 }
 
 #[component]
@@ -127,9 +181,11 @@ pub fn Board<I, Is, Choose, Put, End>(
     #[prop(into)] size: Signal<[f32; 2]>,
     #[prop(into)] parts: Signal<Vec<Part<I>>>,
     hands: Hands<Is, Choose, Put, End>,
-    /// With it a box may lie partly beside the picture.
-    #[prop(optional)]
-    under: Option<Under>,
+    #[prop(optional)] under: Option<Under>,
+    #[prop(optional_no_strip)] photo: Option<Photo>,
+    /// Without it that is the picture.
+    #[prop(optional_no_strip)]
+    view: Option<Signal<Place>>,
 ) -> impl IntoView
 where
     I: Copy + Eq + Hash + Send + Sync + 'static,
@@ -146,16 +202,18 @@ where
     } = hands;
     let board = NodeRef::<Svg>::new();
     let drag = StoredValue::new(None::<Drag<I>>);
-    let view = Signal::derive(move || match under {
-        Some(under) => under.view.get(),
-        None => {
+    let view = view.unwrap_or_else(|| {
+        Signal::derive(move || {
             let [width, height] = size.get();
             Place::from([0.0, 0.0, width, height])
-        }
+        })
     });
-    let ground = move || Ground {
+    // While something goes with the mouse the ground stays under it.
+    let held = RwSignal::new(None::<Place>);
+    let view = Signal::derive(move || held.get().unwrap_or_else(|| view.get()));
+    let ground = move |is_open| Ground {
         size: size.get_untracked(),
-        is_open: under.is_some(),
+        is_open,
     };
     // What a box can hold on to beside the others.
     let lines = move || under.map_or_else(Vec::new, |under| under.panels.get_untracked());
@@ -216,6 +274,7 @@ where
                     .or(place::hit(&places, None, at, reach))
                     .unwrap_or(id),
                 is_held: part.is_held,
+                is_open: part.is_open,
                 is_moving: false,
             }
         }));
@@ -236,6 +295,9 @@ where
         if now.is_held || !now.is_moving && !is_far {
             return;
         }
+        if !now.is_moving {
+            held.set(Some(view.get_untracked()));
+        }
         now.is_moving = true;
         drag.set_value(Some(now));
         let others: Vec<_> = parts.with_untracked(|parts| {
@@ -247,7 +309,7 @@ where
         } else {
             place::moved
         };
-        let to = how(now.was, by, &others, ground(), HOLD * grain);
+        let to = how(now.was, by, &others, ground(now.is_open), HOLD * grain);
         let to = match now.is_corner && event.shift_key() {
             true => place::in_shape(now.was, to),
             false => to,
@@ -258,7 +320,10 @@ where
         let its = |now: &mut Drag<I>| now.pointer == event.pointer_id();
         let last = drag.try_update_value(|now| now.take_if(its));
         match last.flatten() {
-            Some(last) if last.is_moving => end(),
+            Some(last) if last.is_moving => {
+                held.set(None);
+                end();
+            }
             Some(last) => choose(Some(last.press)),
             None => {}
         }
@@ -284,7 +349,8 @@ where
             choose(Some(id));
             let part = part.get_untracked().filter(|part| !part.is_held);
             if let Some(part) = part.filter(|_| by != [0.0; 2]) {
-                put(id, place::moved(part.place, by, &[], ground(), 0.0));
+                let ground = ground(part.is_open);
+                put(id, place::moved(part.place, by, &[], ground, 0.0));
                 end();
             }
         };
@@ -293,7 +359,8 @@ where
         });
         let words = move || {
             // Spots lie over the panels and over each other: their names would cover everything.
-            let part = part.get().filter(|_| !is_spot.get() || is_chosen(id))?;
+            let is_named = |part: &Part<I>| !is_spot.get() || is_chosen(id) && !part.is_open;
+            let part = part.get().filter(is_named)?;
             let (large, turn) = letters(&part, size.get())?;
             let Place {
                 left,
@@ -354,44 +421,62 @@ where
         ids.sort_by_key(|id| is_chosen(*id));
         ids
     });
-    let below = under.map(
-        |Under {
-             picture, panels, ..
-         }| {
-            let beside = move || {
-                let [width, height] = size.get();
-                let whole = Place::from([0.0, 0.0, width, height]);
-                let all = panels.get().into_iter().chain([whole]);
-                let all = all.map(|one| {
-                    let Place {
-                        left,
-                        top,
-                        width,
-                        height,
-                        ..
-                    } = one;
-                    format!("M{left} {top}h{width}v{height}h-{width}z")
-                });
-                all.collect::<String>()
-            };
-            view! {
-                <Show when=move || !picture.with(String::is_empty)>
-                    <image
-                        href=picture
-                        width=move || size.get()[0]
-                        height=move || size.get()[1]
-                        preserveAspectRatio="none"
-                    />
-                </Show>
-                <path class="beside" d=beside fill-rule="evenodd" />
-            }
-        },
-    );
+    let behind = photo.map(|photo| {
+        let Photo {
+            address,
+            place,
+            brightness,
+        } = photo;
+        view! {
+            <Show when=move || !address.with(String::is_empty)>
+                <image
+                    href=address
+                    x=move || place.get().left
+                    y=move || place.get().top
+                    width=move || place.get().width
+                    height=move || place.get().height
+                    opacity=brightness
+                    preserveAspectRatio="none"
+                />
+            </Show>
+        }
+    });
+    let has_photo = move || photo.is_some_and(|photo| !photo.address.with(String::is_empty));
+    let below = under.map(|Under { picture, panels }| {
+        let beside = move || {
+            let [width, height] = size.get();
+            let whole = Place::from([0.0, 0.0, width, height]);
+            let all = panels.get().into_iter().chain([whole]);
+            let all = all.map(|one| {
+                let Place {
+                    left,
+                    top,
+                    width,
+                    height,
+                    ..
+                } = one;
+                format!("M{left} {top}h{width}v{height}h-{width}z")
+            });
+            all.collect::<String>()
+        };
+        view! {
+            <Show when=move || !picture.with(String::is_empty)>
+                <image
+                    href=picture
+                    width=move || size.get()[0]
+                    height=move || size.get()[1]
+                    preserveAspectRatio="none"
+                />
+            </Show>
+            <path class="beside" d=beside fill-rule="evenodd" />
+        }
+    });
     view! {
         <svg
             node_ref=board
             class="board"
             class:over=under.is_some()
+            class:photo=has_photo
             role="group"
             aria-label=name
             viewBox=move || {
@@ -404,6 +489,7 @@ where
             on:pointercancel=up
         >
             <rect class="ground" width=move || size.get()[0] height=move || size.get()[1] />
+            {behind}
             {below}
             <For each=move || ids.get() key=|id| *id children=part />
         </svg>
@@ -423,7 +509,24 @@ mod tests {
             colour: None,
             shape: Vec::new(),
             is_held: false,
+            is_open: false,
         }
+    }
+
+    #[test]
+    fn more_than_the_picture_is_seen_when_somebody_wants_it() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let parts = || vec![part("a", [-100.0, 50.0, 400.0, 300.0])];
+            let is_wide = RwSignal::new(false);
+            let view = view(|| [1000.0, 200.0], parts, is_wide);
+            assert_eq!(view.get_untracked(), Place::from([0.0, 0.0, 1000.0, 200.0]));
+            is_wide.set(true);
+            assert_eq!(
+                view.get_untracked(),
+                Place::from([-144.0, -44.0, 1188.0, 438.0])
+            );
+        });
     }
 
     #[test]

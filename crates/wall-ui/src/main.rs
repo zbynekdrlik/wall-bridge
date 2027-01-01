@@ -8,6 +8,7 @@ mod field;
 mod keys;
 mod live;
 mod make;
+mod names;
 mod prepare;
 mod stage;
 mod words;
@@ -20,7 +21,7 @@ use leptos::prelude::*;
 use live::Live;
 use make::{Drawn, Make, Making};
 use prepare::Prepare;
-use stage::Stage;
+use stage::{Laying, Sample, Stage};
 use wall_api::{Code, Command, Named, State, Wall};
 use wall_core::{Day, Layout, Place};
 
@@ -51,7 +52,8 @@ pub struct Page {
     pub making: Edit<Making>,
     /// Scenes that are drawn as they are made here.
     pub drawn: Drawn,
-    pub stage: Edit<Layout>,
+    pub stage: Edit<Laying>,
+    pub sample: Sample,
     /// That is prepared for.
     pub day: RwSignal<Day>,
     /// The scene that somebody prepares or makes, when they have chosen one.
@@ -288,6 +290,7 @@ fn App() -> impl IntoView {
         making: Edit::new(remote, said),
         drawn: Drawn::new(),
         stage: Edit::new(remote, said),
+        sample: Sample::new(),
         day: RwSignal::new(today().to_prepare()),
         chosen: RwSignal::new(None),
     };

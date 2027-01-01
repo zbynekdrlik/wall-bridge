@@ -655,6 +655,14 @@ impl Layout {
         self.groups.contains_key(name) || self.named(name).is_some()
     }
 
+    /// Everything that an element can be on: groups, panels and spots.
+    pub fn names(&self) -> Vec<String> {
+        let panels = self.panels.iter().map(|one| &one.name);
+        let spots = self.spots.iter().map(|one| &one.name);
+        let all = self.groups.keys().chain(panels).chain(spots);
+        all.cloned().collect()
+    }
+
     /// Whether an element can lie as this.
     pub fn has_arrangement(&self, name: &str) -> bool {
         self.arrangements.iter().any(|one| one.name == name)

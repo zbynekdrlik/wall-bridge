@@ -496,6 +496,41 @@ fn when_no_picture_goes_out_any_more_the_rig_is_told() {
     server.end();
 }
 
+/// So the page shows the photo of the stage as it is behind the panels.
+#[test]
+fn a_photo_fills_a_place_of_any_shape() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let ask = |path: &str| match ureq::get(server.url(path)).call() {
+        Ok(mut answer) => {
+            let packed = answer.body_mut().read_to_vec().unwrap();
+            let mut decoder = JpegDecoder::new(ZCursor::new(packed));
+            let rgb = decoder.decode().unwrap();
+            Ok((decoder.dimensions().unwrap(), rgb))
+        }
+        Err(ureq::Error::StatusCode(code)) => Err(code),
+        Err(why) => panic!("{why}"),
+    };
+    for size in [(300, 400), (700, 20)] {
+        let (width, height) = size;
+        let (is, rgb) = ask(&format!("/fitted/{width}/{height}/green.mov")).unwrap();
+        // As large as the page needs it, in this shape.
+        let beside = (is.0 * height).abs_diff(is.1 * width);
+        assert!(beside <= width + height, "{is:?} {size:?}");
+        // Nothing of the place is left dark at the edges.
+        let is_green = |rgb: &[u8]| rgb[0] < 12 && rgb[1] > 243 && rgb[2] < 12;
+        assert!(rgb.chunks(3).all(is_green), "{size:?}");
+    }
+    for (path, code) in [
+        ("/fitted/300/0/green.mov", 400),
+        ("/fitted/0/300/green.mov", 400),
+        ("/fitted/300/400/none.mov", 404),
+    ] {
+        assert_eq!(ask(path).unwrap_err(), code, "{path}");
+    }
+    server.end();
+}
+
 #[test]
 fn a_film_and_a_font_that_come_later_are_taken_when_the_scene_is_asked_for_again() {
     let dir = folder();

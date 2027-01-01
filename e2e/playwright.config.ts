@@ -12,6 +12,7 @@ export default defineConfig({
   projects: [
     { name: "wall", testMatch: "wall.spec.ts" },
     { name: "scenes", testMatch: "scenes.spec.ts" },
+    { name: "stage", testMatch: "stage.spec.ts" },
   ],
   use: { baseURL: `http://127.0.0.1:${port}`, timezoneId: "Europe/Bratislava" },
   webServer: {

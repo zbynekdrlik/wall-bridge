@@ -78,8 +78,9 @@ impl Waiting {
     }
 }
 
+/// Where a file is chosen, and how it comes.
 #[component]
-pub fn NewFilm() -> impl IntoView {
+pub fn Bring(name: &'static str, words: &'static str) -> impl IntoView {
     let page = expect_context::<Page>();
     let choose = move |event: Event| {
         let input: HtmlInputElement = event_target(&event);
@@ -112,19 +113,29 @@ pub fn NewFilm() -> impl IntoView {
         arriving.chain(waiting).map(line).collect_view()
     };
     view! {
+        <label class="bring">
+            <input
+                type="file"
+                multiple
+                accept="video/*,image/jpeg,image/png"
+                aria-label=name
+                on:change=choose
+            />
+            {words}
+        </label>
+        <ul class="arriving">{lines}</ul>
+    }
+}
+
+#[component]
+pub fn NewFilm() -> impl IntoView {
+    view! {
         <section class="part" aria-label="Pridať film">
             <h2>"Pridať film"</h2>
-            <label class="bring">
-                <input
-                    type="file"
-                    multiple
-                    accept="video/*,image/jpeg,image/png"
-                    aria-label="Pridať film alebo obrázok"
-                    on:change=choose
-                />
-                "Presuň sem video alebo obrázok, alebo klikni a vyber ho"
-            </label>
-            <ul class="arriving">{lines}</ul>
+            <Bring
+                name="Pridať film alebo obrázok"
+                words="Presuň sem video alebo obrázok, alebo klikni a vyber ho"
+            />
             <p class="hint">"Prerobí sa sám a potom je v ponuke filmov."</p>
         </section>
     }

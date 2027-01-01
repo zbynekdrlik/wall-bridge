@@ -5,24 +5,20 @@ mod drawn;
 mod element;
 mod letters;
 
-use crate::board::{Board, Hands, Part, Under};
+use crate::board::{self, Board, Hands, Part, Under, Wide};
 use crate::edit::Edit;
 use crate::field::{Number, text};
 use crate::keys::{Keys, Wrong};
 use crate::{Card, Page, Scenes, named, still, words};
-use change::{At, Kind, bounds, seen};
-pub use change::{Making, same_place};
-pub use drawn::Drawn;
-use drawn::Wanted;
+use change::{At, Kind};
+pub use change::{Making, same_place, seen};
+pub use drawn::{Drawn, Wanted};
 use element::OneElement;
 use leptos::prelude::*;
 use letters::Styles;
 use wall_api::{Command, Draft, Named, State};
-use wall_core::{Element, Layout, Place, Scene, Source, Turn, in_order};
+use wall_core::{Element, Layout, Scene, Source, Turn, in_order};
 use wstack_look::page::Careful;
-
-/// When more than the stage is looked at, there is so much of it around everything.
-const AROUND: f32 = 0.04;
 
 /// The scene that is made, and what is needed for it.
 #[derive(Clone, Copy)]
@@ -134,6 +130,7 @@ impl Here {
                     let draft = Draft {
                         scene: scene.sample(chosen),
                         look: now.show.look.clone(),
+                        stage: None,
                     };
                     Some((key.clone(), draft))
                 })
@@ -365,27 +362,12 @@ fn Picture() -> impl IntoView {
                 colour: None,
                 shape: Vec::new(),
                 is_held: one.place.is_none(),
+                is_open: true,
             })
         });
         parts.collect::<Vec<_>>()
     });
-    let view = Signal::derive(move || {
-        let [width, height] = size.get();
-        let whole = Place::from([0.0, 0.0, width, height]);
-        if !is_wide.get() {
-            return whole;
-        }
-        let places = parts.with(|parts| parts.iter().map(|one| one.place).collect::<Vec<_>>());
-        let all = bounds(places.into_iter().chain([whole])).unwrap_or(whole);
-        let rim = all.width.max(all.height) * AROUND;
-        let sides = [
-            all.left - rim,
-            all.top - rim,
-            all.width + 2.0 * rim,
-            all.height + 2.0 * rim,
-        ];
-        Place::from(sides)
-    });
+    let view = board::view(move || size.get(), move || parts.get(), is_wide);
     let under = Under {
         picture: Signal::derive(move || {
             let drawn = scene.get().and_then(|scene| page.drawn.address(&scene));
@@ -394,7 +376,6 @@ fn Picture() -> impl IntoView {
         panels: Signal::derive(move || {
             stage.with(|stage| stage.panels.iter().map(|one| one.place).collect())
         }),
-        view,
     };
     let hands = Hands {
         is_chosen: move |one| at.get() == Some(one),
@@ -413,17 +394,10 @@ fn Picture() -> impl IntoView {
         end: move || edit.end(),
     };
     view! {
-        <Board name="Scéna".to_owned() size parts hands under />
+        <Board name="Scéna".to_owned() size parts hands under view=Some(view) />
         <p class="below">
             <span>{move || format!("Náhľad s obsahom na deň: {}", words::day(page.day.get()))}</span>
-            <button
-                type="button"
-                class="ws-button ws-quiet"
-                aria-pressed=move || is_wide.get().to_string()
-                on:click=move |_| is_wide.update(|is| *is = !*is)
-            >
-                "Vidieť aj mimo steny"
-            </button>
+            <Wide is_wide />
         </p>
     }
 }

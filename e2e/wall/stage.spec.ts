@@ -1,0 +1,161 @@
+import { expect, Page } from "@playwright/test";
+import { execFileSync } from "child_process";
+import { Colour, GREEN, RED, colour, drag, expectColour, standAsInTheHall, state, test } from "./tools";
+
+const WHOLE = [2580, 360];
+const BLACK: Colour = [0, 0, 0];
+
+const press = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
+const part = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+
+/** The picture that lies under the boxes. */
+const under = (page: Page) => async () => (await page.locator(".top .board image").getAttribute("href"))!;
+
+async function write(page: Page, name: string, field: string, value: string) {
+  await part(page, name).getByLabel(field, { exact: true }).fill(value);
+  await part(page, name).getByLabel(field, { exact: true }).press("Tab");
+}
+
+async function save(page: Page) {
+  await press(page, "Uložiť");
+  await expect(page.getByText("Neuložené zmeny")).toBeHidden();
+}
+
+test("a film is twice on the stage, and the scenes know the arrangement by its name", async ({ page }) => {
+  await page.goto("/");
+  const { stage: hall, scenes } = await state(page);
+  const red = scenes.find((one: { key: string }) => one.key === "oznamy").scene;
+  await press(page, "Pódium");
+  await press(page, "+ Rozloženie");
+  const one = part(page, "Rozloženie");
+  const on = one.getByRole("group", { name: "Na čom je táto časť" });
+  await write(page, "Rozloženie", "Meno", "dva razy");
+  await one.getByLabel("Film na ukážku").selectOption("red.mov");
+  await expectColour(page, under(page), RED);
+  await on.getByRole("button", { name: "vľavo" }).click();
+  await expectColour(page, under(page), BLACK, [0.9, 0.5]);
+  await press(page, "+ Časť");
+  // A new part is where nothing was, and lies over all that it is on.
+  await expect(on.getByRole("button", { name: "stred" })).toHaveAttribute("aria-pressed", "true");
+  await on.getByRole("button", { name: "vpravo" }).click();
+  await on.getByRole("button", { name: "stred" }).click();
+  await expectColour(page, under(page), RED, [0.9, 0.5]);
+  expect(await colour(page, await under(page)(), [0.5, 0.5])).toEqual(BLACK);
+  const board = page.getByRole("group", { name: "Rozloženie na pódiu" });
+  await expect(board.getByRole("button")).toHaveCount(2);
+
+  // It goes with the mouse once somebody says so, also beside the stage.
+  await drag(page, board, WHOLE, [2150, 180], [2250, 180]);
+  await one.getByRole("button", { name: "Voľne" }).click();
+  await expect(one.getByLabel("Zľava")).toHaveValue("1720");
+  await drag(page, board, WHOLE, [2150, 180], [2450, 180]);
+  await expect.poll(async () => Number(await one.getByLabel("Zľava").inputValue())).toBeGreaterThan(1950);
+  await expectColour(page, under(page), BLACK, [0.7, 0.5]);
+  // Who presses beside all of it stays here, and a press on the other part takes that.
+  await drag(page, board, WHOLE, [1290, 180], [1290, 180]);
+  await expect(one).toBeVisible();
+  await drag(page, board, WHOLE, [200, 180], [200, 180]);
+  await expect(on.getByRole("button", { name: "vľavo" })).toHaveAttribute("aria-pressed", "true");
+  await save(page);
+
+  // A scene takes it by its name.
+  await press(page, "Scény");
+  await page.locator(".scene", { hasText: "Oznamy" }).click();
+  await part(page, "Prvky").getByRole("button", { name: /^film/ }).click();
+  await part(page, "Prvok").getByRole("button", { name: "Rozloženie" }).click();
+  await expect(part(page, "Prvok").getByLabel("Rozloženie", { exact: true })).toHaveValue("dva razy");
+  await expect(part(page, "Prvok").getByText("Na čom ho vidno")).toHaveCount(0);
+  await expectColour(page, under(page), BLACK, [0.7, 0.5]);
+  await expectColour(page, under(page), RED, [0.1, 0.5]);
+  await save(page);
+  const lies = async () => {
+    const all = (await state(page)).scenes;
+    return all.find((one: { key: string }) => one.key === "oznamy").scene.element[0].arranged;
+  };
+  expect(await lies()).toBe("dva razy");
+
+  // It gets another name on the stage, and is the same for the scene.
+  await press(page, "Pódium");
+  await expect(one.getByText("Používajú ho scény: Oznamy.")).toBeVisible();
+  await write(page, "Rozloženie", "Meno", "krídla");
+  await expect(one.getByText("Používajú ho scény: Oznamy.")).toBeVisible();
+  await save(page);
+  expect(await lies()).toBe("krídla");
+
+  const now = (await state(page)).scenes.find((one: { key: string }) => one.key === "oznamy").scene;
+  const data = { name: "change", args: { scenes: { oznamy: { to: red, was: now } } } };
+  expect((await page.request.post("/api/v1/command", { data })).ok()).toBe(true);
+  await expect(one.getByText("Používajú ho scény")).toHaveCount(0);
+  await press(page, "Kópia");
+  await expect(one.getByLabel("Meno")).toHaveValue("krídla kópia");
+  await press(page, "Odobrať časť");
+  await expect(board.getByRole("button")).toHaveCount(1);
+  await press(page, "Odstrániť");
+  await press(page, "Naozaj odstrániť");
+  await expect(one).toHaveCount(0);
+  await expect(part(page, "Čo je na pódiu").getByRole("button", { name: /rozloženie/ })).toHaveCount(1);
+  await expect(page.getByText("Neuložené zmeny")).toBeHidden();
+  await standAsInTheHall(page, hall);
+});
+
+test("panels are laid out over a photo of the stage, which no panel shows", async ({ page }, info) => {
+  const photo = info.outputPath("hala.png");
+  const half = ["-f", "lavfi", "-i", "color=lime:s=400x400,drawbox=x=0:y=0:w=400:h=200:color=red:t=fill"];
+  const ffmpeg = process.env.WALL_FFMPEG ?? "ffmpeg";
+  execFileSync(ffmpeg, ["-v", "error", "-y", ...half, "-frames:v", "1", "-pix_fmt", "rgb24", photo]);
+  await page.goto("/");
+  const hall = (await state(page)).stage;
+  await press(page, "Pódium");
+  const one = part(page, "Fotka pódia");
+  await one.getByLabel("Pridať fotku pódia").setInputFiles(photo);
+  const which = one.getByLabel("Fotka alebo nákres");
+  await expect(which.getByRole("option", { name: "hala" })).toHaveCount(1, { timeout: 20_000 });
+  await which.selectOption("hala.png");
+  // It fills the stage, which is wide and low: only its middle is seen.
+  await expectColour(page, under(page), GREEN, [0.5, 0.9]);
+  const board = page.getByRole("group", { name: "Pódium", exact: true });
+  await expect(board.getByRole("button")).toHaveCount(3);
+
+  // It is larger than the stage, and goes with the mouse.
+  await one.getByLabel("Cez celé pódium").uncheck();
+  await write(page, "Fotka pódia", "Výška", "2580");
+  await write(page, "Fotka pódia", "Zhora", "-180");
+  await press(page, "Vidieť aj mimo steny");
+  await expect(board.getByRole("button", { name: "Fotka pódia" })).toHaveAttribute("aria-pressed", "true");
+  const view = async () => (await board.getAttribute("viewBox"))!.split(" ").map(Number);
+  /** Where on the screen this spot of the stage is. */
+  const at = async (x: number, y: number) => {
+    const [left, top, width, height] = await view();
+    const box = (await board.boundingBox())!;
+    const grain = Math.max(width / box.width, height / box.height);
+    return [
+      box.x + box.width / 2 + (x - left - width / 2) / grain,
+      box.y + box.height / 2 + (y - top - height / 2) / grain,
+    ] as const;
+  };
+  const wide = await view();
+  expect([wide[0] < 0, wide[1] < -180, wide[1] + wide[3] > 2400]).toEqual([true, true, true]);
+  await page.mouse.move(...(await at(1290, 1500)));
+  await page.mouse.down();
+  await page.mouse.move(...(await at(1290, 1000)));
+  // What is under the mouse stays there while it goes.
+  expect(await view()).toEqual(wide);
+  await page.mouse.move(...(await at(1290, 500)));
+  await page.mouse.up();
+  const beside = async () => Math.abs(Number(await one.getByLabel("Zhora").inputValue()) + 1180);
+  await expect.poll(beside).toBeLessThan(10);
+  expect(await view()).not.toEqual(wide);
+  // A press takes the panel that is in front of it.
+  await page.mouse.click(...(await at(1290, 180)));
+  await expect(part(page, "Panel").getByLabel("Meno")).toHaveValue("stred");
+  await one.getByLabel("Jas").fill("40");
+  await save(page);
+  const { backdrop } = (await state(page)).stage;
+  expect([backdrop.file, backdrop.brightness]).toEqual(["hala.png", 0.4]);
+  expect(backdrop.place.slice(2)).toEqual([2580, 2580]);
+  await which.selectOption("");
+  await expect(page.locator(".top .board image")).toHaveCount(0);
+  await save(page);
+  expect((await state(page)).stage.backdrop).toBeUndefined();
+  await standAsInTheHall(page, hall);
+});

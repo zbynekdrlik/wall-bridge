@@ -1,28 +1,71 @@
 //! What somebody does to a stage, without the page around it.
 
 use crate::edit::Work;
-use crate::make::same_place;
+use crate::make::{same_place, seen};
+use crate::names::{Names, call, name_before, names_since};
 use crate::words::free;
+use std::ops::{Deref, DerefMut};
 use wall_api::{Command, State};
-use wall_core::{Layout, Output, Panel, Place, Spot, To, Turn};
+use wall_core::{
+    Arrangement, Colour, Element, Layout, Output, Panel, Part, Place, Source, Spot, To, Turn,
+};
+
+/// A stage while somebody lays it out.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Laying {
+    stage: Layout,
+    /// Of what scenes know by its name: since it was saved last.
+    renamed: Names,
+}
+
+impl From<Layout> for Laying {
+    fn from(stage: Layout) -> Laying {
+        Laying {
+            stage,
+            renamed: Names::new(),
+        }
+    }
+}
+
+impl Deref for Laying {
+    type Target = Layout;
+
+    fn deref(&self) -> &Layout {
+        &self.stage
+    }
+}
+
+impl DerefMut for Laying {
+    fn deref_mut(&mut self) -> &mut Layout {
+        &mut self.stage
+    }
+}
+
+impl Laying {
+    /// How scenes that are saved call something. None when that is another thing there.
+    pub fn saved_name(&self, name: &str) -> Option<String> {
+        name_before(&self.renamed, name)
+    }
+}
 
 /// It has no parts: two people who lay it out at the same time have to agree.
-impl Work for Layout {
+impl Work for Laying {
     type Id = Id;
     const CHANGED: &'static str = "Pódium medzitým zmenil niekto iný";
 
-    fn told(state: &State) -> Layout {
-        state.stage.clone()
+    fn told(state: &State) -> Laying {
+        state.stage.clone().into()
     }
 
-    fn ask(&self, was: &Layout) -> Command {
+    fn ask(&self, was: &Laying) -> Command {
         Command::Stage {
-            to: Box::new(self.clone()),
-            was: Box::new(was.clone()),
+            to: Box::new(self.stage.clone()),
+            was: Box::new(was.stage.clone()),
+            renamed: self.renamed.clone(),
         }
     }
 
-    fn wrong(&self, _: &Layout, _: &State) -> Vec<String> {
+    fn wrong(&self, _: &Laying, _: &State) -> Vec<String> {
         self.check().iter().map(ToString::to_string).collect()
     }
 
@@ -31,18 +74,25 @@ impl Work for Layout {
         state.is_test
     }
 
-    fn at_once(&self, _: &Layout, _: &State) -> Layout {
+    fn at_once(&self, _: &Laying, _: &State) -> Laying {
         self.clone()
     }
 
-    fn still(&self, id: &Id, before: &Layout) -> Option<Id> {
-        let panels = |of: &Layout| names(of.panels.iter().map(|one| &one.name));
+    fn still(&self, id: &Id, before: &Laying) -> Option<Id> {
+        let panels = |of: &Laying| names(of.panels.iter().map(|one| &one.name));
         let panel = |at| same_place(at, &panels(self), &panels(before));
         match *id {
             Id::Panel(at) => panel(at).map(Id::Panel),
             Id::Spot(at) => {
-                let spots = |of: &Layout| names(of.spots.iter().map(|one| &one.name));
+                let spots = |of: &Laying| names(of.spots.iter().map(|one| &one.name));
                 same_place(at, &spots(self), &spots(before)).map(Id::Spot)
+            }
+            Id::Photo => self.backdrop.as_ref().map(|_| Id::Photo),
+            Id::Part(at, part) => {
+                let all = |of: &Laying| names(of.arrangements.iter().map(|one| &one.name));
+                let at = same_place(at, &all(self), &all(before))?;
+                let last = self.arrangements[at].parts.len().checked_sub(1)?;
+                Some(Id::Part(at, part.min(last)))
             }
             Id::To(at, to) => {
                 let at = panel(at)?;
@@ -56,13 +106,15 @@ impl Work for Layout {
         }
     }
 
-    fn take(&mut self, from: &Layout, one: &Layout, other: &Layout) {
-        if one == other {
+    fn take(&mut self, from: &Laying, one: &Laying, other: &Laying) {
+        if one.stage == other.stage {
             self.clone_from(from);
         }
     }
 
-    fn go_on(&mut self, _: &Layout) {}
+    fn go_on(&mut self, saved: &Laying) {
+        self.renamed = names_since(&self.renamed, &saved.renamed);
+    }
 }
 
 fn names<'a>(all: impl Iterator<Item = &'a String>) -> Vec<String> {
@@ -76,15 +128,35 @@ pub enum Id {
     Spot(usize),
     /// The points of a panel in an output: which panel, and which of its places there.
     To(usize, usize),
+    /// Which arrangement, and which of its parts.
+    Part(usize, usize),
+    /// The photo behind the stage.
+    Photo,
 }
 
 impl Id {
     pub fn panel(self) -> Option<usize> {
         match self {
             Id::Panel(panel) | Id::To(panel, _) => Some(panel),
-            Id::Spot(_) => None,
+            Id::Spot(_) | Id::Part(..) | Id::Photo => None,
         }
     }
+}
+
+fn part(stage: &Layout, at: usize, part: usize) -> Option<&Part> {
+    stage.arrangements.get(at)?.parts.get(part)
+}
+
+/// Where a part of an arrangement is on the stage. None when it lies in the map of films.
+fn lies(stage: &Layout, part: &Part) -> Option<Place> {
+    let [width, height] = stage.size;
+    let whole = Place::from([0.0, 0.0, width, height]);
+    let mut alone = Element::new("", Source::Colour(Colour([0; 3])), whole);
+    (alone.place, alone.on) = (part.place, part.on.clone());
+    if alone.place.is_none() && alone.on.is_empty() {
+        alone.on = names(stage.panels.iter().map(|one| &one.name));
+    }
+    seen(&alone, stage)
 }
 
 /// None when it is not there any more.
@@ -96,6 +168,8 @@ pub fn place(stage: &Layout, id: Id) -> Option<Place> {
             spot.place.or(spot.map)
         }
         Id::To(panel, to) => Some(stage.panels.get(panel)?.to.get(to)?.at),
+        Id::Part(at, number) => lies(stage, part(stage, at, number)?),
+        Id::Photo => stage.backdrop.as_ref()?.place,
     }
 }
 
@@ -119,6 +193,17 @@ pub fn put(stage: &mut Layout, id: Id, place: Place) {
                 to.at = place;
             }
         }
+        Id::Part(at, part) => {
+            let arrangement = stage.arrangements.get_mut(at);
+            if let Some(part) = arrangement.and_then(|one| one.parts.get_mut(part)) {
+                part.place = Some(place);
+            }
+        }
+        Id::Photo => {
+            if let Some(photo) = &mut stage.backdrop {
+                photo.place = Some(place);
+            }
+        }
     }
 }
 
@@ -140,6 +225,8 @@ pub fn hang(stage: &mut Layout, panel: usize, to: usize, degrees: f32) {
 pub fn name(stage: &Layout, id: Id) -> Option<&str> {
     match id {
         Id::Spot(spot) => stage.spots.get(spot).map(|spot| spot.name.as_str()),
+        Id::Part(at, _) => stage.arrangements.get(at).map(|one| one.name.as_str()),
+        Id::Photo => None,
         Id::Panel(panel) | Id::To(panel, _) => {
             (stage.panels.get(panel)).map(|panel| panel.name.as_str())
         }
@@ -150,28 +237,62 @@ fn is_taken(stage: &Layout, name: &str) -> bool {
     stage.groups.contains_key(name)
         || stage.panels.iter().any(|panel| panel.name == name)
         || stage.spots.iter().any(|spot| spot.name == name)
+        || stage.arrangements.iter().any(|one| one.name == name)
 }
 
-/// The groups know it by its new name too. False when the name is none, or another one has it.
-pub fn rename(stage: &mut Layout, id: Id, to: &str) -> bool {
+/// Groups, arrangements and scenes know it by its new name too. False when the name is none, or another one
+/// has it.
+pub fn rename(stage: &mut Laying, id: Id, to: &str) -> bool {
     let Some(was) = name(stage, id).map(str::to_owned) else {
         return false;
     };
     if to.is_empty() || (to != was && is_taken(stage, to)) {
         return false;
     }
+    if to == was {
+        return true;
+    }
     for member in stage.groups.values_mut().flatten() {
         if *member == was {
             to.clone_into(member);
         }
     }
+    for part in stage.arrangements.iter_mut().flat_map(|one| &mut one.parts) {
+        for on in part.on.iter_mut().filter(|on| **on == was) {
+            to.clone_into(on);
+        }
+    }
     match id {
         Id::Spot(spot) => to.clone_into(&mut stage.spots[spot].name),
         Id::Panel(panel) | Id::To(panel, _) => to.clone_into(&mut stage.panels[panel].name),
+        Id::Part(at, _) => to.clone_into(&mut stage.arrangements[at].name),
+        Id::Photo => {}
     }
+    call(&mut stage.renamed, was, to);
     true
 }
 
+/// Nothing of this name is there any more. What was only on that is nowhere.
+fn forget(stage: &mut Layout, gone: &str) {
+    for one in &mut stage.arrangements {
+        one.parts.retain_mut(|part| {
+            let was_on = part.on.len();
+            part.on.retain(|on| on != gone);
+            was_on == 0 || !part.on.is_empty()
+        });
+    }
+    stage.arrangements.retain(|one| !one.parts.is_empty());
+    for members in stage.groups.values_mut() {
+        members.retain(|member| member != gone);
+    }
+    let empty = (stage.groups.iter()).find(|(_, members)| members.is_empty());
+    if let Some(group) = empty.map(|(group, _)| group.clone()) {
+        stage.groups.remove(&group);
+        forget(stage, &group);
+    }
+}
+
+/// Of an arrangement it is one part, and with its last one it is gone.
 pub fn remove(stage: &mut Layout, id: Id) {
     let gone = name(stage, id).map(str::to_owned);
     match id {
@@ -184,12 +305,96 @@ pub fn remove(stage: &mut Layout, id: Id) {
             }
             return;
         }
+        Id::Part(at, part) => {
+            let arrangement = stage.arrangements.get_mut(at);
+            if let Some(one) = arrangement.filter(|one| part < one.parts.len()) {
+                one.parts.remove(part);
+            }
+            stage.arrangements.retain(|one| !one.parts.is_empty());
+            return;
+        }
+        Id::Photo => stage.backdrop = None,
         _ => return,
     }
-    for members in stage.groups.values_mut() {
-        members.retain(|member| Some(member) != gone.as_ref());
+    gone.into_iter().for_each(|gone| forget(stage, &gone));
+}
+
+pub fn remove_arrangement(stage: &mut Layout, at: usize) {
+    if at < stage.arrangements.len() {
+        stage.arrangements.remove(at);
     }
-    stage.groups.retain(|_, members| !members.is_empty());
+}
+
+/// A new one, which is once over all panels.
+pub fn add_arrangement(stage: &mut Layout) -> Id {
+    stage.arrangements.push(Arrangement {
+        name: free("Rozloženie", |name| is_taken(stage, name)),
+        parts: vec![Part::default()],
+    });
+    Id::Part(stage.arrangements.len() - 1, 0)
+}
+
+/// The same under another name.
+pub fn copy_arrangement(stage: &mut Layout, at: usize) -> Option<Id> {
+    let mut new = stage.arrangements.get(at)?.clone();
+    new.name = free(&format!("{} kópia", new.name), |name| {
+        is_taken(stage, name)
+    });
+    stage.arrangements.push(new);
+    Some(Id::Part(stage.arrangements.len() - 1, 0))
+}
+
+/// Once more, on the first panel that no other part is on.
+pub fn add_part(stage: &mut Layout, at: usize) -> Option<Id> {
+    let parts = &stage.arrangements.get(at)?.parts;
+    let is_on = |name: &str| {
+        let on = parts.iter().flat_map(|part| &part.on);
+        on.flat_map(|on| {
+            stage
+                .groups
+                .get(on)
+                .map_or(std::slice::from_ref(on), Vec::as_slice)
+        })
+        .any(|on| on == name)
+    };
+    let names = || stage.panels.iter().map(|panel| &panel.name);
+    let on = names().find(|name| !is_on(name)).or(names().next());
+    let part = Part {
+        on: on.cloned().into_iter().collect(),
+        place: None,
+    };
+    let parts = &mut stage.arrangements[at].parts;
+    parts.push(part);
+    Some(Id::Part(at, parts.len() - 1))
+}
+
+/// A part has a place of its own from now on, where it was, or fills again what it is on.
+pub fn part_from(stage: &mut Layout, at: usize, number: usize, is_free: bool) {
+    let [width, height] = stage.size;
+    let whole = Place::from([0.0, 0.0, width, height]);
+    let place = place(stage, Id::Part(at, number)).unwrap_or(whole);
+    let arrangement = stage.arrangements.get_mut(at);
+    if let Some(part) = arrangement.and_then(|one| one.parts.get_mut(number)) {
+        part.place = is_free.then_some(place);
+    }
+}
+
+/// A part is on this too from now on, or not any more. On nothing it is on every panel.
+pub fn show_part_on(stage: &mut Layout, at: usize, number: usize, name: &str) {
+    let arrangement = stage.arrangements.get_mut(at);
+    if let Some(part) = arrangement.and_then(|one| one.parts.get_mut(number)) {
+        let before = part.on.len();
+        part.on.retain(|on| on != name);
+        if part.on.len() == before {
+            part.on.push(name.into());
+        }
+    }
+}
+
+pub fn show_part_everywhere(stage: &mut Layout, at: usize, number: usize) {
+    let arrangement = stage.arrangements.get_mut(at);
+    let part = arrangement.and_then(|one| one.parts.get_mut(number));
+    part.into_iter().for_each(|part| part.on.clear());
 }
 
 /// A panel is in this group from now on, or not any more.
@@ -201,6 +406,7 @@ pub fn join(stage: &mut Layout, group: &str, member: &str) {
             members.push(member.into());
         } else if members.is_empty() {
             stage.groups.remove(group);
+            forget(stage, group);
         }
     } else if !group.is_empty() && !is_taken(stage, group) {
         stage.groups.insert(group.into(), vec![member.into()]);
@@ -349,6 +555,7 @@ pub fn remove_output(stage: &mut Layout, output: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wall_core::Backdrop;
 
     fn four(place: Place) -> [f32; 4] {
         [place.left, place.top, place.width, place.height]
@@ -356,7 +563,7 @@ mod tests {
 
     #[test]
     fn a_new_name_goes_into_the_groups_too() {
-        let mut stage = Layout::default();
+        let mut stage = Laying::default();
         join(&mut stage, "krídla", "vľavo");
         join(&mut stage, "krídla", "vpravo");
         assert!(rename(&mut stage, Id::Panel(0), "ľavé krídlo"));
@@ -382,7 +589,7 @@ mod tests {
 
     #[test]
     fn what_is_chosen_stays_the_same_panel() {
-        let before = Layout::default();
+        let before = Laying::default();
         let mut now = before.clone();
         remove(&mut now, Id::Panel(0));
         for (was, is) in [
@@ -399,6 +606,130 @@ mod tests {
         let spot = add_spot(&mut now);
         assert_eq!(now.still(&spot, &before), Some(spot));
         assert_eq!(before.still(&spot, &now), None);
+    }
+
+    #[test]
+    fn scenes_and_arrangements_know_what_has_another_name() {
+        let on = |all: &[&str]| all.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let was = Laying::default();
+        let mut now = was.clone();
+        join(&mut now, "krídla", "vľavo");
+        let at = add_arrangement(&mut now);
+        assert_eq!((at, name(&now, at)), (Id::Part(0, 0), Some("Rozloženie")));
+        assert!(rename(&mut now, at, "dva razy"));
+        show_part_on(&mut now, 0, 0, "vľavo");
+        show_part_on(&mut now, 0, 0, "krídla");
+        assert!(rename(&mut now, Id::Panel(0), "ľavá"));
+        assert!(rename(&mut now, Id::Panel(0), "ľavé"));
+        assert!(rename(&mut now, Id::Panel(0), "ľavé"));
+        assert_eq!(now.arrangements[0].parts[0].on, on(&["ľavé", "krídla"]));
+        assert!(!rename(&mut now, Id::Panel(1), "dva razy"));
+        assert!(!rename(&mut now, Id::Photo, "fotka"));
+        assert_eq!(now.check(), []);
+        let asked = |now: &Laying, was| match now.ask(was) {
+            Command::Stage { renamed, .. } => renamed,
+            other => panic!("{other:?}"),
+        };
+        let renamed = asked(&now, &was);
+        assert_eq!(renamed["ľavé"], "vľavo");
+        // No scene can have known it by the name that it had at first.
+        assert_eq!(renamed["dva razy"], "Rozloženie");
+        assert_eq!(now.saved_name("ľavé").as_deref(), Some("vľavo"));
+        assert_eq!(now.saved_name("stred").as_deref(), Some("stred"));
+        // One that is called so now is not what scenes have by this name.
+        assert!(rename(&mut now, Id::Panel(1), "vľavo"));
+        assert_eq!(now.saved_name("vľavo").as_deref(), Some("stred"));
+
+        // What is saved has its new name everywhere, and a step back gives it the old one.
+        let mut back = was.clone();
+        let sent = now.clone();
+        back.go_on(&sent);
+        now.go_on(&sent);
+        assert!(now.renamed.is_empty());
+        assert_eq!(back.renamed["vľavo"], "ľavé");
+        assert_eq!(back.renamed["stred"], "vľavo");
+    }
+
+    #[test]
+    fn what_is_gone_is_in_no_arrangement() {
+        let mut stage = Layout::default();
+        join(&mut stage, "krídla", "vľavo");
+        add_arrangement(&mut stage);
+        // A new part is where no other one is.
+        assert_eq!(add_part(&mut stage, 0), Some(Id::Part(0, 1)));
+        show_part_on(&mut stage, 0, 1, "krídla");
+        show_part_on(&mut stage, 0, 1, "vľavo");
+        assert_eq!(add_part(&mut stage, 0), Some(Id::Part(0, 2)));
+        let on = |stage: &Layout| {
+            let parts = stage.arrangements.iter().flat_map(|one| &one.parts);
+            parts.map(|part| part.on.join(" ")).collect::<Vec<_>>()
+        };
+        assert_eq!(on(&stage), ["", "krídla", "stred"]);
+        assert_eq!(copy_arrangement(&mut stage, 0), Some(Id::Part(1, 0)));
+        assert_eq!(copy_arrangement(&mut stage, 7), None);
+        assert_eq!(stage.arrangements[1].name, "Rozloženie kópia");
+        remove(&mut stage, Id::Part(1, 0));
+        remove(&mut stage, Id::Part(1, 8));
+        assert_eq!(on(&stage), ["", "krídla", "stred", "krídla", "stred"]);
+        // With the panel its group goes, and what was only there.
+        remove(&mut stage, Id::Panel(0));
+        assert_eq!(on(&stage), ["", "stred", "stred"]);
+        assert_eq!(stage.check(), []);
+        remove(&mut stage, Id::Part(1, 0));
+        assert_eq!(stage.arrangements.len(), 1);
+        join(&mut stage, "krídla", "vpravo");
+        show_part_on(&mut stage, 0, 1, "krídla");
+        join(&mut stage, "krídla", "vpravo");
+        assert_eq!(on(&stage), ["", "stred"]);
+        remove_arrangement(&mut stage, 1);
+        remove_arrangement(&mut stage, 0);
+        assert!(stage.arrangements.is_empty());
+        assert_eq!(add_part(&mut stage, 0), None);
+    }
+
+    #[test]
+    fn a_part_lies_over_what_it_is_on_or_where_somebody_puts_it() {
+        let mut stage = Layout::default();
+        let at = add_arrangement(&mut stage);
+        let is = |stage: &Layout| place(stage, at).map(four);
+        assert_eq!(is(&stage), Some([0.0, 0.0, 2580.0, 360.0]));
+        show_part_on(&mut stage, 0, 0, "stred");
+        assert_eq!(is(&stage), Some([860.0, 0.0, 860.0, 360.0]));
+        part_from(&mut stage, 0, 0, true);
+        put(&mut stage, at, Place::from([900.0, 10.0, 200.0, 100.0]));
+        assert_eq!(is(&stage), Some([900.0, 10.0, 200.0, 100.0]));
+        part_from(&mut stage, 0, 0, true);
+        assert_eq!(is(&stage), Some([900.0, 10.0, 200.0, 100.0]));
+        part_from(&mut stage, 0, 0, false);
+        assert_eq!(stage.arrangements[0].parts[0].place, None);
+        show_part_everywhere(&mut stage, 0, 0);
+        show_part_everywhere(&mut stage, 7, 0);
+        assert_eq!(is(&stage), Some([0.0, 0.0, 2580.0, 360.0]));
+        show_part_on(&mut stage, 0, 0, "stred");
+        show_part_on(&mut stage, 0, 0, "stred");
+        assert!(stage.arrangements[0].parts[0].on.is_empty());
+
+        // The photo is a box only when it does not fill all of the stage.
+        stage.backdrop = Some(Backdrop {
+            file: "hala.jpg".into(),
+            place: None,
+            brightness: 1.0,
+        });
+        assert_eq!(place(&stage, Id::Photo), None);
+        put(&mut stage, Id::Photo, Place::from([1.0, 2.0, 30.0, 40.0]));
+        assert_eq!(
+            place(&stage, Id::Photo).map(four),
+            Some([1.0, 2.0, 30.0, 40.0])
+        );
+        let with: Laying = stage.clone().into();
+        remove(&mut stage, Id::Photo);
+        assert_eq!(stage.backdrop, None);
+        let without: Laying = stage.into();
+        assert_eq!(with.still(&Id::Photo, &with), Some(Id::Photo));
+        assert_eq!(without.still(&Id::Photo, &with), None);
+        // Of an arrangement with fewer parts the last one is chosen.
+        let now = with.still(&Id::Part(0, 3), &with);
+        assert_eq!(now, Some(Id::Part(0, 0)));
     }
 
     #[test]

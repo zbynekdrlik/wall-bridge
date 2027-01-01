@@ -1,6 +1,6 @@
 //! One element of a scene: what it is, where it lies, how it looks and when it is there.
 
-use super::change::{self, Lies, centre, fill, grow, lie, lies, seen, show_on};
+use super::change::{self, Lies, arrange, centre, fill, grow, lie, lies, seen, show_on};
 use super::letters::ShadowOf;
 use super::{Here, kind};
 use crate::draft::Spot;
@@ -9,7 +9,7 @@ use crate::named;
 use crate::prepare::{AllFilms, FilmFor};
 use crate::words::{self, prepared};
 use leptos::prelude::*;
-use wall_core::{Colour, Element, Fit, Place, Source, Vignette, Words};
+use wall_core::{Colour, Element, Fit, Layout, Place, Source, Vignette, Words};
 use web_sys::HtmlTextAreaElement;
 
 const SIDES: [&str; 4] = ["Zľava", "Zhora", "Šírka", "Výška"];
@@ -390,6 +390,7 @@ fn Where(one: One) -> impl IntoView {
         (Lies::Free, "Voľne"),
         (Lies::Over, "Cez všetko"),
         (Lies::Each, "V každom zvlášť"),
+        (Lies::Arranged, "Rozloženie"),
     ];
     let stage = one.here.stage;
     let how = one.of(|one| Some(lies(one)));
@@ -418,23 +419,74 @@ fn Where(one: One) -> impl IntoView {
             }
         });
     };
-    let key = move |words: &'static str, how: fn(&mut Element, &wall_core::Layout)| {
+    let key = move |words: &'static str, how: fn(&mut Element, &Layout)| {
         let press = move |_| stage.with_untracked(|stage| one.change(|one| how(one, stage)));
         view! { <button type="button" class="ws-button" on:click=press>{words}</button> }
     };
-    let on = one.of(|one| one.on.clone());
-    let names = Memo::new(move |_| {
-        stage.with(|stage| {
-            let groups = stage.groups.keys();
-            let panels = stage.panels.iter().map(|one| &one.name);
-            let spots = stage.spots.iter().map(|one| &one.name);
-            groups
-                .chain(panels)
-                .chain(spots)
-                .cloned()
-                .collect::<Vec<_>>()
-        })
+    let arranged = one.of(|one| one.arranged.clone());
+    let arranged = Signal::derive(move || arranged.get().unwrap_or_default());
+    let arrangements = Memo::new(move |_| {
+        let all = stage.read();
+        let all = all.arrangements.iter();
+        all.map(|one| (one.name.clone(), one.name.clone()))
+            .collect::<Vec<_>>()
     });
+    // Without one on the stage nothing can lie so, but something may be said to.
+    let is_arranged = move || how.get() == Lies::Arranged;
+    let ways = move || match is_arranged() || !arrangements.with(Vec::is_empty) {
+        true => HOW,
+        false => &HOW[..3],
+    };
+    view! {
+        {move || {
+            let set = move |how| stage.with_untracked(|stage| one.change(|one| lie(one, how, stage)));
+            view! { <Choose name="Ako leží" all=ways() value=how set /> }
+        }}
+        <Show
+            when=move || how.get() == Lies::Free
+            fallback=move || {
+                view! {
+                    <p class="hint">
+                        {move || match how.get() {
+                            Lies::Each => "Na každom vybranom paneli je celý.",
+                            Lies::Arranged => "Leží podľa rozloženia, ktoré je urobené v „Pódiu“.",
+                            _ => "Jeden obraz cez všetko, čo je vybrané.",
+                        }}
+                    </p>
+                }
+            }
+        >
+            <Four names=SIDES value set />
+            <div class="numbers turn">
+                <Number name="Otočený (stupne)" value=turn set=set_turn />
+            </div>
+            <div class="keys" role="group" aria-label="Veľkosť a miesto">
+                {key("Menšie", |one, _| grow(one, 1.0 / GROW))}
+                {key("Väčšie", |one, _| grow(one, GROW))}
+                {key("Na stred", centre)}
+                {key("Cez celé", fill)}
+            </div>
+        </Show>
+        <Show when=is_arranged>
+            <Select
+                name="Rozloženie"
+                all=arrangements
+                value=arranged
+                set=move |name| one.change(|one| arrange(one, &name))
+            />
+        </Show>
+        <Show when=move || !is_arranged()>
+            <On one />
+        </Show>
+    }
+}
+
+/// What it is seen on.
+#[component]
+fn On(one: One) -> impl IntoView {
+    let stage = one.here.stage;
+    let on = one.of(|one| one.on.clone());
+    let names = Memo::new(move |_| stage.with(Layout::names));
     let name = move |name: String| {
         let of = name.clone();
         let is_on = name.clone();
@@ -462,36 +514,6 @@ fn Where(one: One) -> impl IntoView {
         })
     };
     view! {
-        <Choose
-            name="Ako leží"
-            all=HOW
-            value=how
-            set=move |how| stage.with_untracked(|stage| one.change(|one| lie(one, how, stage)))
-        />
-        <Show
-            when=move || how.get() == Lies::Free
-            fallback=move || {
-                view! {
-                    <p class="hint">
-                        {move || match how.get() {
-                            Lies::Each => "Na každom vybranom paneli je celý.",
-                            _ => "Jeden obraz cez všetko, čo je vybrané.",
-                        }}
-                    </p>
-                }
-            }
-        >
-            <Four names=SIDES value set />
-            <div class="numbers turn">
-                <Number name="Otočený (stupne)" value=turn set=set_turn />
-            </div>
-            <div class="keys" role="group" aria-label="Veľkosť a miesto">
-                {key("Menšie", |one, _| grow(one, 1.0 / GROW))}
-                {key("Väčšie", |one, _| grow(one, GROW))}
-                {key("Na stred", centre)}
-                {key("Cez celé", fill)}
-            </div>
-        </Show>
         <h3>"Na čom ho vidno"</h3>
         <div class="keys" role="group" aria-label="Na čom ho vidno">
             <button

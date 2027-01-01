@@ -184,7 +184,7 @@ where
         }
     };
     view! {
-        <div class="ws-modes choose" role="group" aria-label=name>
+        <div class="ws-modes choose" class:pairs=all.len() == 4 role="group" aria-label=name>
             {all.iter().copied().map(key).collect_view()}
         </div>
     }

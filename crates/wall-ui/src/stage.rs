@@ -1,24 +1,30 @@
 //! The stage: where its panels hang, where their points are in the outputs, and which of them belong
 //! together.
 
+mod arranged;
 mod change;
+mod photo;
 
 use crate::Page;
-use crate::board::{Board, Hands, Part};
+use crate::board::{self, Board, Hands, Part, Photo, Wide};
 use crate::edit;
 use crate::field::{Four, Number, Slide, Tick, text};
 use crate::keys::{Keys, Wrong, trouble};
+pub use arranged::Sample;
+use arranged::{Arranged, OneArrangement};
 use change::Id;
+pub use change::Laying;
 use gloo_net::http::Request;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use photo::OnePhoto;
 use wall_api::{Code, Command, Preset};
 use wall_core::{Layout, Output, Panel, Place, Turn, shade};
 use web_sys::{Event, File, HtmlInputElement};
 use wstack_look::page::Careful;
 use wstack_state::Failed;
 
-pub type Edit = edit::Edit<Layout>;
+pub type Edit = edit::Edit<Laying>;
 
 /// The numbers of a place.
 const STAGE: [&str; 4] = ["Zľava", "Zhora", "Šírka", "Výška"];
@@ -42,6 +48,8 @@ fn Picture(
     #[prop(into)] name: Signal<String>,
     #[prop(into)] size: Signal<[f32; 2]>,
     #[prop(into)] parts: Signal<Vec<Part<Id>>>,
+    #[prop(optional)] photo: Option<Photo>,
+    #[prop(optional)] view: Option<Signal<Place>>,
 ) -> impl IntoView {
     let edit = expect_context::<Edit>();
     let hands = Hands {
@@ -50,13 +58,14 @@ fn Picture(
         put: move |id, to| edit.touch(|stage| change::put(stage, id, to)),
         end: move || edit.end(),
     };
-    view! { <Board name size parts hands /> }
+    view! { <Board name size parts hands photo view /> }
 }
 
+/// The panels and the other places on the stage, over its photo.
 #[component]
-pub fn Stage() -> impl IntoView {
-    let edit = expect_context::<Page>().stage;
-    provide_context(edit);
+fn Panels() -> impl IntoView {
+    let edit = expect_context::<Edit>();
+    let is_wide = RwSignal::new(false);
     let size = edit.of(|stage| stage.size);
     let parts = edit.of(|stage| {
         let panels = stage.panels.iter().enumerate();
@@ -68,6 +77,7 @@ pub fn Stage() -> impl IntoView {
             colour: Some(shade(number)),
             shape: panel.shape.clone(),
             is_held: false,
+            is_open: false,
         });
         let spots = stage.spots.iter().enumerate();
         let spots = spots.filter_map(|(number, spot)| {
@@ -80,10 +90,37 @@ pub fn Stage() -> impl IntoView {
                 colour: None,
                 shape: Vec::new(),
                 is_held: false,
+                is_open: false,
             })
         });
-        panels.chain(spots).collect::<Vec<_>>()
+        let photo = change::place(stage, Id::Photo).map(|place| Part {
+            id: Id::Photo,
+            name: "Fotka pódia".to_owned(),
+            place,
+            turn: Turn::NONE,
+            colour: None,
+            shape: Vec::new(),
+            is_held: false,
+            is_open: true,
+        });
+        panels.chain(spots).chain(photo).collect::<Vec<_>>()
     });
+    let photo = photo::photo(edit);
+    let view = board::view(move || size.get(), move || parts.get(), is_wide);
+    // Nothing else can be larger than the stage.
+    let is_over = edit.of(|stage| change::place(stage, Id::Photo).is_some());
+    view! {
+        <Picture name="Pódium".to_owned() size parts photo view />
+        <Show when=move || is_over.get()>
+            <p class="below"><span></span><Wide is_wide /></p>
+        </Show>
+    }
+}
+
+#[component]
+pub fn Stage() -> impl IntoView {
+    let edit = expect_context::<Page>().stage;
+    provide_context(edit);
     // The fields stay while somebody takes the same panel again.
     let chosen = Memo::new(move |_| {
         let chosen = edit.chosen.get();
@@ -93,12 +130,23 @@ pub fn Stage() -> impl IntoView {
         chosen.get().map(|id| match id {
             Id::Spot(spot) => view! { <OneSpot spot /> }.into_any(),
             Id::Panel(panel) | Id::To(panel, _) => view! { <OnePanel panel /> }.into_any(),
+            Id::Part(at, number) => view! { <OneArrangement at number /> }.into_any(),
+            // Its part is always there.
+            Id::Photo => ().into_any(),
         })
+    };
+    let arranged = Memo::new(move |_| match edit.chosen.get() {
+        Some(Id::Part(at, _)) => Some(at),
+        _ => None,
+    });
+    let picture = move || match arranged.get() {
+        Some(at) => view! { <Arranged at /> }.into_any(),
+        None => view! { <Panels /> }.into_any(),
     };
     view! {
         <div class="top">
             <Top />
-            <Picture name="Pódium".to_owned() size parts />
+            {picture}
         </div>
         <Wrong edit />
         {move || trouble("Z Areny treba skontrolovať", edit.notes.get())}
@@ -106,6 +154,7 @@ pub fn Stage() -> impl IntoView {
         <div class="parts">
             {chosen}
             <All />
+            <OnePhoto />
             <FromArena />
             <Outputs />
         </div>
@@ -256,7 +305,14 @@ fn Where(id: Id) -> impl IntoView {
     let edit = expect_context::<Edit>();
     let place = edit.of(move |stage| change::place(stage, id));
     let value = Signal::derive(move || place.get().map(as_four).unwrap_or_default());
-    let set = move |to: [f32; 4]| edit.change(|stage| change::put(stage, id, Place::from(to)));
+    let set = move |to: [f32; 4]| {
+        let turn = place.get_untracked().map_or(0.0, |place| place.turn);
+        let to = Place {
+            turn,
+            ..Place::from(to)
+        };
+        edit.change(|stage| change::put(stage, id, to));
+    };
     view! { <Four names=STAGE value set /> }
 }
 
@@ -442,11 +498,15 @@ fn All() -> impl IntoView {
         let spots = stage.spots.iter().enumerate();
         let spots =
             spots.map(|(number, spot)| (Id::Spot(number), spot.name.clone(), "miesto".to_owned()));
-        panels.chain(spots).collect::<Vec<_>>()
+        let arrangements = stage.arrangements.iter().enumerate();
+        let arrangements = arrangements
+            .map(|(at, one)| (Id::Part(at, 0), one.name.clone(), "rozloženie".to_owned()));
+        (panels.chain(spots).chain(arrangements)).collect::<Vec<_>>()
     });
     let row = move |(id, name, to): (Id, String, String)| {
         let is_chosen = move || match (edit.chosen.get(), id) {
             (Some(chosen), Id::Panel(panel)) => chosen.panel() == Some(panel),
+            (Some(Id::Part(chosen, _)), Id::Part(at, _)) => chosen == at,
             (chosen, id) => chosen == Some(id),
         };
         view! {
@@ -480,6 +540,7 @@ fn All() -> impl IntoView {
             <div class="keys">
                 {add("+ Panel", change::add_panel)}
                 {add("+ Miesto pre obsah", change::add_spot)}
+                {add("+ Rozloženie", change::add_arrangement)}
             </div>
         </section>
     }
@@ -504,7 +565,7 @@ fn Outputs() -> impl IntoView {
                 <button
                     type="button"
                     class="ws-button"
-                    on:click=move |_| edit.change(change::add_output)
+                    on:click=move |_| edit.change(|stage| change::add_output(stage))
                 >
                     "+ Výstup"
                 </button>
@@ -542,6 +603,7 @@ fn OneOutput(output: usize) -> impl IntoView {
                 colour: Some(shade(number)),
                 shape: panel.shape.clone(),
                 is_held: false,
+                is_open: false,
             })
         });
         parts.collect::<Vec<_>>()
@@ -602,7 +664,7 @@ fn FromArena() -> impl IntoView {
                 Ok(preset) => {
                     trouble.set(None);
                     edit.chosen.set(None);
-                    edit.change(|stage| *stage = preset.stage);
+                    edit.change(|stage| *stage = preset.stage.into());
                     edit.notes.set(preset.notes);
                 }
                 Err(why) => trouble.set(Some(why)),
