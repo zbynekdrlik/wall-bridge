@@ -1,7 +1,9 @@
 //! What is on the wall at a moment: scenes come, go and turn into each other.
 
 use std::sync::Arc;
-use wall_core::{Colour, Element, Look, Paint, Place, Scene, Source, Stage, Style};
+use wall_core::{
+    Colour, Element, Look, Paint, Place, Said, Scene, Shown, Source, Stage, Style, Words,
+};
 
 fn file(name: &str, file: &str) -> Element {
     Element {
@@ -43,14 +45,29 @@ fn go(stage: &mut Stage, scene: Scene, at: f64) {
     stage.go(scene, &Arc::default(), at);
 }
 
-/// What is seen: the name, the film when it is one, the share, and whether it is added.
+/// Only this is said now.
+fn hear(stage: &mut Stage, which: Words, text: &str, at: f64) {
+    let mut said = Said::default();
+    said.set(which, text);
+    stage.hear(&said, at);
+}
+
+fn words(name: &str, which: Words) -> Element {
+    Element {
+        source: Source::Words(which),
+        ..colour(name)
+    }
+}
+
+/// What is seen: the name, the film or the text when it has one, the share, and whether it is added.
 fn seen(stage: &Stage, at: f64) -> Vec<(String, f32, bool)> {
-    let name = |element: &Element| match &element.source {
-        Source::File(file) => format!("{}:{file}", element.name),
-        _ => element.name.clone(),
+    let name = |shown: &Shown| match &shown.element.source {
+        Source::File(file) => format!("{}:{file}", shown.element.name),
+        Source::Words(_) => format!("{}:{}", shown.element.name, shown.text),
+        _ => shown.element.name.clone(),
     };
     (stage.at(at).iter())
-        .map(|shown| (name(shown.element), shown.share, shown.adds))
+        .map(|shown| (name(shown), shown.share, shown.adds))
         .collect()
 }
 
@@ -168,7 +185,7 @@ fn what_is_not_seen_makes_no_difference() {
     go(&mut stage, scene(1.0, &[file("film", "a")]), 0.0);
     go(&mut stage, scene(1.0, &[other]), 5.0);
     is(&stage, 5.25, &[("film:a", 1.0, false)]);
-    stage.cover(true, 6.0);
+    hear(&mut stage, Words::Verse, "Pokoj", 6.0);
     is(&stage, 9.0, &[]);
 }
 
@@ -271,7 +288,7 @@ fn who_gives_way_goes_for_a_verse_and_comes_back() {
     title.fade = Some(0.5);
     let mut stage = Stage::default();
     go(&mut stage, scene(2.0, &[colour("film"), title]), 0.0);
-    stage.cover(true, 10.0);
+    hear(&mut stage, Words::Verse, "Pokoj", 10.0);
     is(
         &stage,
         10.25,
@@ -279,9 +296,9 @@ fn who_gives_way_goes_for_a_verse_and_comes_back() {
     );
     is(&stage, 10.5, &[("film", 1.0, false)]);
     // The same again changes nothing.
-    stage.cover(true, 11.0);
+    hear(&mut stage, Words::Verse, "Pokoj", 11.0);
     is(&stage, 11.1, &[("film", 1.0, false)]);
-    stage.cover(false, 20.0);
+    hear(&mut stage, Words::Verse, "", 20.0);
     is(
         &stage,
         20.25,
@@ -289,8 +306,8 @@ fn who_gives_way_goes_for_a_verse_and_comes_back() {
     );
     is(&stage, 20.5, &[("film", 1.0, false), ("title", 1.0, false)]);
     // Turned round in the middle.
-    stage.cover(true, 30.0);
-    stage.cover(false, 30.25);
+    hear(&mut stage, Words::Verse, "Pokoj", 30.0);
+    hear(&mut stage, Words::Verse, "", 30.25);
     is(
         &stage,
         30.25,
@@ -304,12 +321,12 @@ fn a_scene_that_comes_under_a_verse_has_given_way_already() {
     let mut title = colour("title");
     title.gives_way = true;
     let mut stage = Stage::default();
-    stage.cover(true, 0.0);
+    hear(&mut stage, Words::Verse, "Pokoj", 0.0);
     go(&mut stage, scene(1.0, &[title]), 10.0);
     for at in [10.0, 10.5, 12.0] {
         is(&stage, at, &[]);
     }
-    stage.cover(false, 20.0);
+    hear(&mut stage, Words::Verse, "", 20.0);
     is(&stage, 21.0, &[("title", 1.0, false)]);
 }
 
@@ -387,4 +404,89 @@ fn a_changed_look_waits_for_the_next_scene_and_then_fades_in() {
         assert_eq!(shares, [(1.0, false), (0.75, false), (0.25, true)]);
         assert_eq!((shown[1].look, shown[2].look), (&before, &*new));
     }
+}
+
+#[test]
+fn words_come_with_their_scene_and_turn_into_the_next_ones() {
+    let mut stage = Stage::default();
+    hear(&mut stage, Words::Line, " Prvý\n", 0.0);
+    go(&mut stage, scene(2.0, &[words("line", Words::Line)]), 10.0);
+    is(&stage, 11.0, &[("line:Prvý", 0.5, false)]);
+    // Also while the scene is still coming.
+    hear(&mut stage, Words::Line, "Druhý", 11.0);
+    is(
+        &stage,
+        11.5,
+        &[
+            ("line:Prvý", 0.75 * 0.75, false),
+            ("line:Druhý", 0.75 * 0.25, true),
+        ],
+    );
+    is(&stage, 13.0, &[("line:Druhý", 1.0, false)]);
+    // The same again is no change.
+    hear(&mut stage, Words::Line, "Druhý", 20.0);
+    is(&stage, 20.5, &[("line:Druhý", 1.0, false)]);
+    // What another program does not say any more only goes.
+    hear(&mut stage, Words::Line, "", 30.0);
+    is(&stage, 30.5, &[("line:Druhý", 0.75, false)]);
+    is(&stage, 32.0, &[]);
+    hear(&mut stage, Words::Line, "Tretí", 40.0);
+    is(&stage, 40.5, &[("line:Tretí", 0.25, false)]);
+}
+
+#[test]
+fn words_that_change_in_the_middle_of_a_change_begin_where_they_are() {
+    let mut stage = Stage::default();
+    go(&mut stage, scene(1.0, &[words("line", Words::Line)]), 0.0);
+    is(&stage, 5.0, &[]);
+    hear(&mut stage, Words::Line, "a", 10.0);
+    hear(&mut stage, Words::Line, "b", 10.5);
+    hear(&mut stage, Words::Line, "c", 11.0);
+    let now = [("line:a", 0.25, false), ("line:b", 0.5, true)];
+    is(&stage, 11.0, &now);
+    // The one before comes back while it is still going: there is only one of it.
+    hear(&mut stage, Words::Line, "b", 11.5);
+    is(
+        &stage,
+        11.5,
+        &[("line:b", 0.25, false), ("line:c", 0.5, true)],
+    );
+    is(&stage, 12.5, &[("line:b", 1.0, false)]);
+}
+
+#[test]
+fn a_clock_changes_at_once() {
+    let mut stage = Stage::default();
+    go(
+        &mut stage,
+        scene(2.0, &[words("clock", Words::Countdown)]),
+        0.0,
+    );
+    hear(&mut stage, Words::Countdown, "01:00", 10.0);
+    is(&stage, 10.0, &[("clock:01:00", 1.0, false)]);
+    hear(&mut stage, Words::Countdown, "59", 11.0);
+    is(&stage, 11.0, &[("clock:59", 1.0, false)]);
+    hear(&mut stage, Words::Countdown, "", 12.0);
+    is(&stage, 12.0, &[]);
+}
+
+#[test]
+fn the_same_words_go_on_through_a_change_of_the_scene() {
+    let line = words("line", Words::Line);
+    let mut stage = Stage::default();
+    hear(&mut stage, Words::Line, "a", 0.0);
+    go(&mut stage, scene(1.0, std::slice::from_ref(&line)), 0.0);
+    go(&mut stage, scene(1.0, std::slice::from_ref(&line)), 10.0);
+    is(&stage, 10.5, &[("line:a", 1.0, false)]);
+    // In another place they are something else, and both follow what is said.
+    let mut moved = line.clone();
+    moved.place.top = 5.0;
+    go(&mut stage, scene(1.0, std::slice::from_ref(&moved)), 20.0);
+    let names: Vec<_> = stage.listeners().map(|(one, _)| one.place.top).collect();
+    assert_eq!(names, [5.0]);
+    is(
+        &stage,
+        20.25,
+        &[("line:a", 0.75, false), ("line:a", 0.25, true)],
+    );
 }

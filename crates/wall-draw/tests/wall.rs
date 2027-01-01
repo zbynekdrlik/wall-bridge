@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_core::{
-    CANVAS, Colour, Element, Fit, Look, Paint, Place, Scene, Shadow, Source, Stage, Style,
+    CANVAS, Colour, Element, Fit, Look, Paint, Place, Said, Scene, Shadow, Source, Stage, Style,
+    Words,
 };
 use wall_draw::{FORMAT, Stills, Wall};
 
@@ -278,6 +279,7 @@ struct Live {
     ring: Ring,
     wall: Wall,
     stage: Stage,
+    said: Said,
     look: Arc<Look>,
 }
 
@@ -289,21 +291,37 @@ impl Live {
             ring: Ring::new(card, FORMAT, width, height).solid(),
             wall: Wall::new(card, media, &fonts()).unwrap(),
             stage: Stage::default(),
+            said: Said::default(),
             look: Arc::new(look()),
         }
     }
 
     fn go(&mut self, scene: Scene, at: f64) {
         let end = Instant::now() + Duration::from_secs(20);
-        while !self
-            .wall
-            .get_ready(&self.stage.lacks(&scene, &self.look), &self.look)
-        {
+        while !self.is_ready(&scene) {
             assert!(Instant::now() < end, "it was never ready");
             self.draw(at);
             std::thread::sleep(Duration::from_millis(5));
         }
         self.stage.go(scene, &self.look, at);
+    }
+
+    fn is_ready(&mut self, scene: &Scene) -> bool {
+        let lacks = self.stage.lacks(scene, &self.look).into_iter();
+        let lacks = lacks.map(|element| (element, &*self.look));
+        self.wall.get_ready(lacks, &self.said)
+    }
+
+    /// What is said is there as soon as its letters are painted.
+    fn hear(&mut self, which: Words, text: &str, at: f64) {
+        self.said.set(which, text);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !self.wall.get_ready(self.stage.listeners(), &self.said) {
+            assert!(Instant::now() < end, "it was never ready");
+            self.draw(at);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.stage.hear(&self.said, at);
     }
 
     fn draw(&mut self, at: f64) -> Still {
@@ -432,4 +450,32 @@ fn a_film_that_was_looked_for_ahead_is_in_the_first_picture() {
     let room = ring.room().unwrap().unwrap();
     let still = Still::try_from(ring.send(encoder, room).unwrap()).unwrap();
     near(still.pixel(1290, 180), RED, 8);
+}
+
+#[test]
+fn words_of_other_programs_turn_into_each_other() {
+    let (_one, card) = card();
+    let media = media();
+    let mut live = Live::new(&card, media.path());
+    let middle = [860.0, 0.0, 860.0, 360.0];
+    let verse = element("vers", Source::Words(Words::Verse), middle);
+    live.go(scene(&[film("film", "green.mov", ALL), verse]), 0.0);
+    let letters = |still: &Still| {
+        let points = still.rgba.as_chunks().0.iter();
+        points.filter(|point| **point == WHITE).count()
+    };
+    assert_eq!(letters(&live.draw(5.0)), 0);
+    live.hear(Words::Verse, "HHHHHH", 10.0);
+    // Half of it is there: the green one under it is seen through.
+    let half = live.draw(10.5);
+    assert_eq!(letters(&half), 0);
+    let light = |still: &Still| still.rgba.as_chunks::<4>().0.iter().map(|p| p[0]).max();
+    near([light(&half).unwrap(); 4], [128; 4], 3);
+    let many = letters(&live.draw(11.0));
+    assert!(many > 2000, "{many}");
+    // What is the same in both stays as it is, without a dark middle.
+    live.hear(Words::Verse, "HHHHHH", 20.0);
+    assert_eq!(letters(&live.draw(20.5)), many);
+    live.hear(Words::Verse, "", 30.0);
+    assert_eq!(letters(&live.draw(31.0)), 0);
 }

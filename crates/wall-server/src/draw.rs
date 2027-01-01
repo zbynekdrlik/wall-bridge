@@ -10,15 +10,16 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::thread;
 use std::time::Instant;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tracing::{info, warn};
 use wall_api::Output;
-use wall_core::{CANVAS, Day, Look, Scene, Stage};
+use wall_core::{CANVAS, Day, Look, Said, Scene, Stage};
 use wall_draw::{FORMAT, Trouble, Wall};
 
 pub const SIZE: [u32; 2] = [CANVAS[0] as u32, CANVAS[1] as u32];
 pub const RATE: u32 = 60;
-/// So many seconds a scene waits for its films. Then it comes, and a film that is not open comes later.
+/// So many seconds a scene waits for its films, and a text for its letters. Then it comes, and what is
+/// not there yet comes later.
 const PATIENCE: f64 = 1.0;
 
 /// A scene as it is to be on the wall.
@@ -48,6 +49,7 @@ pub fn run(
     card: &Card,
     [media, fonts]: [&Path; 2],
     orders: &Receiver<Order>,
+    said: watch::Receiver<Said>,
     sender: Option<Sender>,
     mut asked: mpsc::Receiver<oneshot::Sender<Still>>,
     news: &mpsc::UnboundedSender<News>,
@@ -62,7 +64,7 @@ pub fn run(
             .spawn_scoped(scope, move || {
                 send::run(&take, sender.as_ref(), &mut asked, news)
             })?;
-        let drawn = draw(card, &ring, wall, orders, news, |going| {
+        let drawn = draw(card, &ring, wall, orders, said, news, |going| {
             give.send(going).is_ok()
         });
         drop(give);
@@ -79,6 +81,7 @@ fn draw(
     ring: &Ring,
     mut wall: Wall,
     orders: &Receiver<Order>,
+    mut said: watch::Receiver<Said>,
     news: &mpsc::UnboundedSender<News>,
     mut give: impl FnMut(Going) -> bool,
 ) -> anyhow::Result<()> {
@@ -87,6 +90,10 @@ fn draw(
     let mut stage = Stage::default();
     // Waits until all of it can be drawn.
     let mut coming: Option<(Arc<Started>, f64)> = None;
+    // The newest of it, and until when it waits for its letters.
+    let mut words = Said::default();
+    let mut waits: Option<f64> = None;
+    said.mark_changed();
     let mut troubles = Vec::new();
     // Those that the sending was not told of yet.
     let mut missed = 0;
@@ -111,9 +118,21 @@ fn draw(
                 Err(TryRecvError::Disconnected) => return Ok(()),
             }
         }
+        // Who says it holds this only as long as a change of a text takes.
+        if said.has_changed().unwrap_or(false) {
+            words.clone_from(&said.borrow_and_update());
+            waits = waits.or(Some(now + PATIENCE));
+        }
+        if let Some(until) = waits
+            && (wall.get_ready(stage.listeners(), &words) || now >= until)
+        {
+            stage.hear(&words, now);
+            waits = None;
+        }
         let is_ready = |(next, until): &mut (Arc<Started>, f64)| {
-            let lacks = stage.lacks(&next.scene, &next.look);
-            let is_ready = wall.get_ready(&lacks, &next.look);
+            let lacks = stage.lacks(&next.scene, &next.look).into_iter();
+            let lacks = lacks.map(|element| (element, &*next.look));
+            let is_ready = wall.get_ready(lacks, &words);
             if !is_ready && now >= *until {
                 warn!(scene = next.key, "it comes although not all of it is ready");
             }

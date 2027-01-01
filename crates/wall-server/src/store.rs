@@ -3,6 +3,7 @@
 //! People may change them by hand as well. A file that cannot be read never takes anything off the
 //! wall: the last good one counts until it is right again. Every save keeps the file before it.
 
+use crate::sources::Sources;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
@@ -19,6 +20,7 @@ const KEPT: usize = 30;
 const TRIES: usize = 1000;
 const LOOK: &str = "look.toml";
 const NOW: &str = "now.toml";
+const SOURCES: &str = "sources.toml";
 const FOLDERS: [&str; 6] = ["scenes", "days", "media", "fonts", "old", "new"];
 const MEDIA: [&str; 4] = ["mov", "png", "jpg", "jpeg"];
 const FONTS: [&str; 2] = ["ttf", "otf"];
@@ -34,6 +36,8 @@ pub struct Book {
     pub media: Vec<String>,
     /// The files of letters.
     pub fonts: Vec<String>,
+    /// Where the other programs are.
+    pub sources: Sources,
     /// What is wrong with the files now.
     pub troubles: Vec<Trouble>,
 }
@@ -241,8 +245,10 @@ impl Store {
         };
         // At the start there was none before.
         let look = (last.look != Look::default()).then_some(&last.look);
+        let sources = (last.sources != Sources::default()).then_some(&last.sources);
         let mut book = Book {
             look: self.part(LOOK, look, &mut trouble).unwrap_or_default(),
+            sources: (self.part(SOURCES, sources, &mut trouble)).unwrap_or_default(),
             ..Default::default()
         };
         for (file, key) in self.files("scenes", &mut trouble) {

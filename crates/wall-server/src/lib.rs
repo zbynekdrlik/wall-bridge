@@ -9,16 +9,19 @@ mod count;
 mod draw;
 pub mod films;
 mod http;
+pub mod lines;
 mod memory;
 mod ndi;
 mod owner;
 mod send;
+pub mod sources;
 mod stills;
 pub mod store;
 
 use anyhow::{Context, anyhow};
 use films::Films;
 use gpu_card::{Card, Wanted};
+use lines::{Lines, Pace, Program};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -28,6 +31,7 @@ use std::time::Duration;
 use store::Store;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
 use tracing::{error, info};
 use wall_core::Day;
 use wstack_state::Link;
@@ -84,11 +88,13 @@ pub async fn run(
     let (pictures, asked) = mpsc::channel(8);
     let (broke, mut broken) = oneshot::channel();
     let (media, fonts) = (store.folder("media"), store.folder("fonts"));
+    let lines = Arc::new(Lines::default());
     let wall = {
         let (media, fonts) = (media.clone(), fonts.clone());
+        let said = lines.said.subscribe();
         // Both threads end with the last sender of orders.
         let work = move || {
-            let done = draw::run(&own, [&media, &fonts], &to_draw, sender, asked, &news);
+            let done = draw::run(&own, [&media, &fonts], &to_draw, said, sender, asked, &news);
             let _ = broke.send(done);
         };
         thread::Builder::new().name("wall".into()).spawn(work)?
@@ -97,7 +103,25 @@ pub async fn run(
 
     let films = Arc::new(Films::new(store.clone(), settings.ffmpeg)?);
     let (link, requests) = Link::new();
-    let owner = owner::Owner::new(store.clone(), orders, films.watch(), settings.today);
+    let sources = store.now().sources.clone();
+    let programs = [
+        (Program::Presenter, sources.presenter),
+        (Program::SongPlayer, sources.songplayer),
+    ];
+    // They end with this.
+    let mut listening = JoinSet::new();
+    for (program, address) in programs {
+        if let Some(address) = address {
+            listening.spawn(lines::follow(
+                program,
+                address,
+                lines.clone(),
+                Pace::default(),
+            ));
+        }
+    }
+    let silent = lines.silent.subscribe();
+    let owner = owner::Owner::new(store.clone(), orders, films.watch(), silent, settings.today);
     let owner = tokio::spawn(owner.run(requests, heard));
     let looks = {
         let (store, films) = (store.clone(), films.clone());

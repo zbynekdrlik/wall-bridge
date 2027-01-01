@@ -3,8 +3,10 @@
 
 use crate::draw::{News, Order, Started};
 use crate::films::One;
+use crate::lines::Program;
 use crate::store::{Book, Kept, SaveError, Store};
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -21,6 +23,8 @@ pub struct Owner {
     store: Arc<Store>,
     orders: Sender<Order>,
     films: watch::Receiver<Vec<One>>,
+    /// The programs that cannot be heard.
+    silent: watch::Receiver<BTreeSet<Program>>,
     today: fn() -> Day,
     state: State,
     /// As everybody knows it.
@@ -36,6 +40,7 @@ impl Owner {
         store: Arc<Store>,
         orders: Sender<Order>,
         films: watch::Receiver<Vec<One>>,
+        silent: watch::Receiver<BTreeSet<Program>>,
         today: fn() -> Day,
     ) -> Owner {
         let state = State {
@@ -49,6 +54,7 @@ impl Owner {
             store,
             orders,
             films,
+            silent,
             today,
             changes: broadcast::Sender::new(WAITING),
             on: None,
@@ -79,6 +85,7 @@ impl Owner {
                 Some(request) = requests.recv() => self.answer(request),
                 Ok(()) = changed.changed() => self.look_up(),
                 Ok(()) = self.films.changed() => self.look_up(),
+                Ok(()) = self.silent.changed() => self.look_up(),
                 Some(news) = heard.recv() => self.hear(news),
                 else => return,
             }
@@ -194,7 +201,14 @@ impl Owner {
             place: trouble.file.clone(),
             what: trouble.what.clone(),
         });
-        self.state.troubles = files.chain(self.found.iter().cloned()).collect();
+        let silent = self.silent.borrow_and_update();
+        let lines = silent.iter().map(|program| Trouble {
+            place: program.name().into(),
+            what: "neodpovedá, na stene ostáva, čo povedal naposledy".into(),
+        });
+        let found = self.found.iter().cloned();
+        self.state.troubles = files.chain(lines).chain(found).collect();
+        drop(silent);
         self.state.on = self.on.as_ref().map(|on| On {
             scene: on.key.clone(),
             day: on.day,

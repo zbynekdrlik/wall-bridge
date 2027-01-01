@@ -14,7 +14,9 @@ use letters::Letters;
 use reels::{Frame, Reels, Which};
 use std::path::Path;
 pub use still::Stills;
-use wall_core::{CANVAS, Colour, Element, Fit, Look, Paint, Place, Shadow, Shown, Source, Style};
+use wall_core::{
+    CANVAS, Colour, Element, Fit, Look, Paint, Place, Said, Shadow, Shown, Source, Style,
+};
 
 /// The numbers of a picture of the wall.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -50,10 +52,22 @@ impl Wall {
         })
     }
 
-    /// Opens the films of these elements and paints their letters. True when all of them can be drawn,
-    /// or never will be. To be asked again before each picture until then.
-    pub fn get_ready(&mut self, elements: &[&Element], look: &Look) -> bool {
-        let mut is_ready = |element: &Element| match &element.source {
+    /// Opens the films of these elements and paints their letters, with the words of `said`. True when
+    /// all of them can be drawn, or never will be. To be asked again before each picture until then.
+    pub fn get_ready<'a>(
+        &mut self,
+        elements: impl IntoIterator<Item = (&'a Element, &'a Look)>,
+        said: &Said,
+    ) -> bool {
+        let mut is_written = |element: &Element, look: &Look, text: &str| {
+            let style = element.style.as_ref();
+            let style = style.and_then(|name| look.styles.get(name));
+            style.is_none_or(|style| {
+                let written = self.letters.text(text, style, &element.place, look.seam);
+                written.is_done
+            })
+        };
+        let mut is_ready = |(element, look): (&Element, &Look)| match &element.source {
             Source::File(file) => {
                 let which = Which {
                     element: &element.name,
@@ -63,20 +77,12 @@ impl Wall {
                 let frame = self.reels.at(which, &element.place, 0.0);
                 !matches!(frame, Ok(None))
             }
-            Source::Text(text) => {
-                let style = element
-                    .style
-                    .as_ref()
-                    .and_then(|name| look.styles.get(name));
-                style.is_none_or(|style| {
-                    let written = self.letters.text(text, style, &element.place, look.seam);
-                    written.is_done
-                })
-            }
-            Source::Colour(_) | Source::Live(_) | Source::Words(_) => true,
+            Source::Text(text) => is_written(element, look, text),
+            Source::Words(which) => is_written(element, look, said.get(*which)),
+            Source::Colour(_) | Source::Live(_) => true,
         };
         // All of them have to begin, so this does not stop at the first one.
-        elements.iter().filter(|element| !is_ready(element)).count() == 0
+        elements.into_iter().filter(|one| !is_ready(*one)).count() == 0
     }
 
     /// Brings the pictures of the films for this moment to the card. To be called as soon as the
@@ -202,7 +208,11 @@ impl Wall {
                 let (place, cut) = fit(element.fit, &element.place, size);
                 (picture, place, cut)
             }
-            Source::Text(text) => {
+            Source::Text(_) | Source::Words(_) => {
+                let text = match &element.source {
+                    Source::Text(text) => text,
+                    _ => one.text,
+                };
                 let style = style(element, look)?;
                 shadow = shadow.or(style.shadow);
                 let written = (self.letters).text(text, style, &element.place, look.seam);
@@ -220,7 +230,7 @@ impl Wall {
                 (picture, element.place, Cut::default())
             }
             // From other programs: they come with step 3 of #69.
-            Source::Live(_) | Source::Words(_) => return Ok(None),
+            Source::Live(_) => return Ok(None),
         };
         Ok(Some(Layer {
             picture,

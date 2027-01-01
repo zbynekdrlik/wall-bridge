@@ -5,12 +5,12 @@ mod folder;
 use folder::{SCENE, folder};
 use serde_json::{Value, json};
 use std::fs;
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
-use tokio::net::TcpListener;
+use tokio::net::TcpListener as Listener;
 use tokio::sync::oneshot;
 use wall_server::{Settings, run};
 use zune_jpeg::JpegDecoder;
@@ -45,7 +45,7 @@ impl Server {
         let (tell, told) = std::sync::mpsc::channel();
         let thread = std::thread::spawn(move || {
             tokio::runtime::Runtime::new().unwrap().block_on(async {
-                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let listener = Listener::bind("127.0.0.1:0").await.unwrap();
                 tell.send(listener.local_addr().unwrap()).unwrap();
                 let stopped = async {
                     let _ = stopped.await;
@@ -409,4 +409,49 @@ fn it_ends_when_the_same_computer_asks_for_it() {
     let server = Server::start(dir.path());
     ureq::post(server.url("/stop")).send_empty().unwrap();
     server.thread.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_verse_of_presenter_is_on_the_wall_until_it_goes() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let dir = folder();
+    let write = |file: &str, text: &str| fs::write(dir.path().join(file), text).unwrap();
+    write(
+        "sources.toml",
+        &format!("presenter = \"ws://{address}/live/ws\"\n"),
+    );
+    let scene = SCENE.replace("text = \"\"", "words = \"verse\"");
+    let scene = scene.replacen("prepared = true\n\n", "\n", 1);
+    write(
+        "scenes/modlitba.toml",
+        scene.strip_suffix("prepared = true\n").unwrap(),
+    );
+    let server = Server::start(dir.path());
+    let (stream, _) = listener.accept().unwrap();
+    let mut presenter = tungstenite::accept(stream).unwrap();
+    let mut says = |message: Value| {
+        let message = tungstenite::Message::text(message.to_string());
+        presenter.send(message).unwrap();
+    };
+    let verse = |text: &str| {
+        json!({"type": "bible_slide", "output": {
+            "mainText": text, "mainReference": "", "secondaryText": "", "secondaryReference": "",
+        }})
+    };
+    says(verse("POKOJ"));
+    server.done("start", json!({"scene": "modlitba"}));
+    server.wall_with(RED, |wall| wall.letters() > 1000);
+    assert_eq!(server.state()["troubles"], json!([]));
+    says(json!({"type": "bible_cleared"}));
+    server.wall_with(RED, |wall| wall.letters() == 0);
+    says(verse("AMEN"));
+    server.wall_with(RED, |wall| wall.letters() > 1000);
+
+    // Presenter ends: its verse stays, and the page says what is wrong.
+    drop((presenter, listener));
+    let state = server.until(|state| state["troubles"] != json!([]));
+    assert_eq!(state["troubles"][0]["place"], "Presenter");
+    server.wall_with(RED, |wall| wall.letters() > 1000);
+    server.end();
 }

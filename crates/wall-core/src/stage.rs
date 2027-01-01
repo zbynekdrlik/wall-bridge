@@ -1,6 +1,6 @@
 //! What is on the wall at a moment: how scenes come, go and turn into each other.
 
-use crate::{Element, Look, Scene, Source, Style};
+use crate::{Element, Look, Said, Scene, Source, Style, Words};
 use std::sync::Arc;
 
 /// The wall. All times are in seconds of one clock, which only the caller has.
@@ -8,8 +8,7 @@ use std::sync::Arc;
 pub struct Stage {
     /// From back to front. Those of one name lie beside each other: they turn into one another.
     ones: Vec<One>,
-    /// A verse is there.
-    covered: bool,
+    said: Said,
 }
 
 /// An element that is seen now.
@@ -18,6 +17,8 @@ pub struct Shown<'a> {
     pub element: &'a Element,
     /// As it was when the element came. A change of it waits for the next scene, like every other.
     pub look: &'a Look,
+    /// What it says, when it is one of words.
+    pub text: &'a str,
     /// How much of it is seen: more than 0, at most 1.
     pub share: f32,
     /// It turns into the one before it, or that one into it. Such a group is put together by adding, and
@@ -37,6 +38,14 @@ struct One {
     share: Ramp,
     /// Goes to 0 while a verse is there. Only some elements ask for it.
     veil: Ramp,
+    /// When it is one of words: the texts that turn into each other.
+    says: Vec<Say>,
+}
+
+#[derive(Debug, Clone)]
+struct Say {
+    text: String,
+    share: Ramp,
 }
 
 /// Goes evenly from one share to another.
@@ -49,6 +58,20 @@ struct Ramp {
 }
 
 impl Ramp {
+    fn stays(share: f32) -> Ramp {
+        Ramp {
+            from: share,
+            to: share,
+            began: 0.0,
+            time: 0.0,
+        }
+    }
+
+    /// It is at 0 and stays there.
+    fn is_gone(&self, at: f64) -> bool {
+        self.to == 0.0 && self.at(at) == 0.0
+    }
+
     fn at(&self, at: f64) -> f32 {
         let gone = (at - self.began) as f32;
         if gone >= self.time {
@@ -80,6 +103,30 @@ impl One {
     fn is_leaving(&self) -> bool {
         self.share.to == 0.0
     }
+
+    /// Its text turns into this one.
+    fn say(&mut self, text: &str, at: f64) {
+        // The digits of a clock do not turn into each other.
+        let is_clock = self.element.source == Source::Words(Words::Countdown);
+        let time = if is_clock { 0.0 } else { self.time };
+        let mut is_there = false;
+        for say in &mut self.says {
+            let to = if say.text == text { 1.0 } else { 0.0 };
+            is_there |= say.text == text;
+            if say.share.to != to {
+                say.share.turn(to, at, time);
+            }
+        }
+        if !is_there && !text.is_empty() {
+            let mut share = Ramp::stays(0.0);
+            share.turn(1.0, at, time);
+            self.says.push(Say {
+                text: text.into(),
+                share,
+            });
+        }
+        self.says.retain(|say| !say.share.is_gone(at));
+    }
 }
 
 /// Nobody can see a difference between the two, each in its look.
@@ -100,9 +147,9 @@ impl Stage {
     /// This scene comes now, written in this look.
     pub fn go(&mut self, scene: Scene, look: &Arc<Look>, at: f64) {
         let mut old = std::mem::take(&mut self.ones);
-        old.retain(|one| !one.is_leaving() || one.share.at(at) > 0.0);
+        old.retain(|one| !one.share.is_gone(at));
         let names: Vec<String> = old.iter().map(|one| one.element.name.clone()).collect();
-        let veil = if self.covered { 0.0 } else { 1.0 };
+        let veil = if self.is_covered() { 0.0 } else { 1.0 };
         for element in scene.elements {
             let time = element.fade.unwrap_or(scene.fade);
             let is_namesake = |one: &mut One| one.element.name == element.name;
@@ -121,6 +168,14 @@ impl Stage {
                 self.ones.push(one);
             }
             if !is_there {
+                let text = match element.source {
+                    Source::Words(which) => self.said.get(which),
+                    _ => "",
+                };
+                let says = (!text.is_empty()).then(|| Say {
+                    text: text.into(),
+                    share: Ramp::stays(1.0),
+                });
                 self.ones.push(One {
                     element,
                     look: look.clone(),
@@ -132,12 +187,8 @@ impl Stage {
                         began: at,
                         time,
                     },
-                    veil: Ramp {
-                        from: veil,
-                        to: veil,
-                        began: at,
-                        time: 0.0,
-                    },
+                    veil: Ramp::stays(veil),
+                    says: says.into_iter().collect(),
                 });
             }
         }
@@ -174,18 +225,34 @@ impl Stage {
             .collect()
     }
 
-    /// A verse came, or went: some elements give way to it.
-    pub fn cover(&mut self, is_covered: bool, at: f64) {
-        if self.covered == is_covered {
-            return;
-        }
-        self.covered = is_covered;
+    /// The other programs say this now.
+    pub fn hear(&mut self, said: &Said, at: f64) {
+        let was_covered = self.is_covered();
+        self.said.clone_from(said);
+        let is_covered = self.is_covered();
         let to = if is_covered { 0.0 } else { 1.0 };
         for one in &mut self.ones {
-            // Turned round in the middle it goes back as fast as it came.
-            let time = one.time * (one.veil.at(at) - to).abs();
-            one.veil.turn(to, at, time);
+            if let Source::Words(which) = one.element.source {
+                one.say(said.get(which), at);
+            }
+            if was_covered != is_covered {
+                // Turned round in the middle it goes back as fast as it came.
+                let time = one.time * (one.veil.at(at) - to).abs();
+                one.veil.turn(to, at, time);
+            }
         }
+    }
+
+    /// A verse is there: some elements give way to it.
+    fn is_covered(&self) -> bool {
+        !self.said.get(Words::Verse).is_empty()
+    }
+
+    /// What of it says words of other programs, and in which look.
+    pub fn listeners(&self) -> impl Iterator<Item = (&Element, &Look)> {
+        let ones = self.ones.iter().filter(|one| !one.is_leaving());
+        let ones = ones.filter(|one| matches!(one.element.source, Source::Words(_)));
+        ones.map(|one| (&one.element, &*one.look))
     }
 
     /// All that is seen at this moment, from back to front.
@@ -193,15 +260,26 @@ impl Stage {
         let mut shown: Vec<Shown<'_>> = Vec::with_capacity(self.ones.len());
         for one in &self.ones {
             let share = one.share(at);
-            if share > 0.0 {
-                let before = shown.last();
-                shown.push(Shown {
-                    element: &one.element,
-                    look: &one.look,
-                    share,
-                    adds: before.is_some_and(|other| other.element.name == one.element.name),
-                    since: one.since,
-                });
+            let mut show = |text, share| {
+                if share > 0.0 {
+                    let before = shown.last();
+                    shown.push(Shown {
+                        element: &one.element,
+                        look: &one.look,
+                        text,
+                        share,
+                        adds: before.is_some_and(|other| other.element.name == one.element.name),
+                        since: one.since,
+                    });
+                }
+            };
+            match one.element.source {
+                Source::Words(_) => {
+                    for say in &one.says {
+                        show(&say.text, share * say.share.at(at));
+                    }
+                }
+                _ => show("", share),
             }
         }
         shown
