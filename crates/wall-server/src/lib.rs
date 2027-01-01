@@ -267,6 +267,26 @@ async fn listen(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wall_core::Words;
+
+    /// Presenter tells only what is on, so nobody would ever take such a verse away again.
+    #[tokio::test]
+    async fn words_from_before_it_was_off_are_forgotten_however_short_that_was() {
+        let lines = Arc::new(Lines::default());
+        let (turned, is_on) = watch::channel(true);
+        let listening = tokio::spawn(listen(Vec::new(), lines.clone(), is_on));
+        tokio::task::yield_now().await;
+        let verse = |said: &mut Said| _ = said.set(Words::Verse, "POKOJ");
+        lines.said.send_modify(verse);
+        // Who listens has not had a moment to see it.
+        turned.send_replace(false);
+        turned.send_replace(true);
+        let mut said = lines.said.subscribe();
+        let is_gone = said.wait_for(|said| said.get(Words::Verse).is_empty());
+        let is_gone = tokio::time::timeout(Duration::from_secs(5), is_gone).await;
+        assert!(is_gone.is_ok(), "{:?}", lines.said.borrow());
+        listening.abort();
+    }
 
     #[test]
     fn how_the_public_name_is_goes_on_only_when_it_is_new() {
