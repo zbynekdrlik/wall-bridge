@@ -809,6 +809,40 @@ fn a_shadow_has_its_own_colour() {
     seen.is(44, 16, BLUE);
 }
 
+/// The soft edge of a layer is in its shadow once: it lies as if it were a print of the layer.
+#[test]
+fn a_shadow_is_as_soft_as_its_layer() {
+    let card = card();
+    let card = card.as_ref().unwrap();
+    let look = Look {
+        soft: [8.0, 0.0, 0.0, 0.0],
+        vignette: Some(Vignette {
+            from: 0.0,
+            to: 0.5,
+            share: 1.0,
+        }),
+        shadow: shadow(0.0, [1.0; 3]).map(|one| Shadow { right: 24.0, ..one }),
+        ..Default::default()
+    };
+    let one = Layer {
+        look,
+        ..layer(colour(WHITE), place(8.0, 8.0, 16.0, 16.0))
+    };
+    let seen = card.draw(Ground::Black, &[one]);
+    // The middle of a point, of the 8 that the edge is wide.
+    for (x, share) in [
+        (32, 0.0625),
+        (34, 0.3125),
+        (36, 0.5625),
+        (39, 0.9375),
+        (47, 1.0),
+    ] {
+        let [red, ..] = seen.at(x, 16);
+        let wanted = (share * 255.0_f32).round() as u8;
+        assert!(red.abs_diff(wanted) <= 2, "{x}: {red} and not {wanted}");
+    }
+}
+
 #[test]
 fn what_has_no_size_has_no_shadow() {
     let card = card();

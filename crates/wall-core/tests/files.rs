@@ -146,6 +146,35 @@ fn what_is_written_is_read_back_the_same() {
     assert_eq!(toml::from_str::<Look>(&text).unwrap(), look());
 }
 
+/// A person reads these files: what is as usual is not written down.
+#[test]
+fn only_what_is_not_usual_is_written() {
+    let plain = r##"name = "A"
+fade = 1.5
+order = 65535
+
+[[element]]
+name = "a"
+colour = "#102030"
+place = [0.0, 1.0, 2.0, 3.0]
+"##;
+    let scene: Scene = toml::from_str(plain).unwrap();
+    assert_eq!(toml::to_string(&scene).unwrap(), plain);
+    for paint in [
+        "share = 0.5",
+        "brightness = 0.5",
+        "contrast = 0.5",
+        "saturation = 0.5",
+        "blur = 4.0",
+        "soft = [0.0, 1.0, 0.0, 0.0]",
+        "tint = \"#102030\"",
+    ] {
+        let more = format!("{plain}\n[element.paint]\n{paint}\n");
+        let scene: Scene = toml::from_str(&more).unwrap();
+        assert_eq!(toml::to_string(&scene).unwrap(), more);
+    }
+}
+
 #[test]
 fn a_style_has_what_is_usual_where_nothing_is_said() {
     let style = toml::from_str::<Style>("font = \"a.ttf\"\nsize = 40\n").unwrap();
