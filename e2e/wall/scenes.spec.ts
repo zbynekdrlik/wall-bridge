@@ -48,7 +48,16 @@ async function elsewhere(page: Page, name: string, to: object | undefined) {
   expect((await page.request.post("/api/v1/command", { data })).ok()).toBe(true);
 }
 
-const takeAway = (page: Page, name: string) => elsewhere(page, name, undefined);
+/** What is on the wall stays there, so another one comes first. */
+async function takeAway(page: Page, name: string) {
+  const { key } = (await saved(page, name))!;
+  if ((await state(page)).on?.scene === key) {
+    const data = { name: "start", args: { scene: "modra" } };
+    expect((await page.request.post("/api/v1/command", { data })).ok()).toBe(true);
+    await expect.poll(async () => (await state(page)).on.scene).toBe("modra");
+  }
+  await elsewhere(page, name, undefined);
+}
 
 test("a scene is put together with the mouse, and is on the wall when somebody wants it there", async ({ page }) => {
   await newScene(page, "Vianoce");
@@ -132,6 +141,24 @@ test("somebody who wants it changes the wall itself", async ({ page }) => {
   }
   await press(page, "Späť");
   await expectColour(page, onTheWall, RED);
+  // One change right after another, before the wall has shown the first.
+  for (const hex of ["#ffcc00", "#0000ff", "#00ff00"]) {
+    await element(page).getByLabel("Farba", { exact: true }).fill(hex);
+  }
+  await expectColour(page, onTheWall, GREEN);
+  // What is made in other scenes waits, also when it cannot be.
+  const fade = (await saved(page, "Oznamy"))!.scene.fade;
+  await card(page, "Oznamy").click();
+  await write(page, "Prechod (sekundy)", "99");
+  await card(page, "Naostro").click();
+  await elements(page).getByRole("button", { name: /^farba/ }).click();
+  await element(page).getByLabel("Farba", { exact: true }).fill("#ff0000");
+  await expectColour(page, onTheWall, RED);
+  expect((await saved(page, "Oznamy"))!.scene.fade).toBe(fade);
+  await press(page, "Zahodiť zmeny");
+  // What is on the wall cannot be taken away.
+  await expect(page.getByRole("button", { name: "Odstrániť scénu" })).toBeDisabled();
+  await expect(scene(page)).toContainText("je na stene");
   // It is over when they go elsewhere.
   await press(page, "Príprava");
   await press(page, "Scény");
@@ -284,9 +311,50 @@ test("what cannot be is said in words, and nobody overwrites anybody else unseen
   await press(page, "Uložiť");
   await expect(page.getByText("Scénu alebo štýl medzitým zmenil niekto iný")).toBeVisible();
   await expect(scene(page).getByLabel("Prechod (sekundy)")).toHaveValue("5");
+  // What somebody makes of another scene before they answer stays too.
+  await elsewhere(page, "Oznamy", { name: "Oznamy!" });
+  await expect(card(page, "Oznamy!")).toBeVisible();
   await press(page, "Nechať moje");
   await expect.poll(async () => (await saved(page, "Spolu"))!.scene.fade).toBe(3);
+  expect(await saved(page, "Oznamy!")).toBeDefined();
+  await elsewhere(page, "Oznamy!", { name: "Oznamy" });
   await takeAway(page, "Spolu");
+});
+
+test("who has chosen an element changes that one, whatever goes before it", async ({ page }) => {
+  await newScene(page, "Poradie");
+  await press(page, "+ Film");
+  await press(page, "+ Text");
+  await press(page, "Dozadu");
+  await press(page, "Späť");
+  await expect(element(page).getByLabel("Meno prvku")).toHaveValue("text");
+  await save(page);
+  const { scene: is } = (await saved(page, "Poradie"))!;
+  await elsewhere(page, "Poradie", { element: [{ ...is.element[0], name: "nový" }, ...is.element] });
+  await expect(elements(page).locator(".ws-row > span")).toHaveText(["text", "film", "nový"]);
+  await expect(element(page).getByLabel("Meno prvku")).toHaveValue("text");
+  await press(page, "Odstrániť");
+  await save(page);
+  expect((await saved(page, "Poradie"))!.scene.element.map((one) => one.name)).toEqual(["nový", "film"]);
+  // When its scene goes away, nothing of the next one is chosen.
+  await elements(page).getByRole("button", { name: /^film/ }).click();
+  await takeAway(page, "Poradie");
+  await expect(card(page, "Poradie")).toHaveCount(0);
+  await expect(element(page)).toHaveCount(0);
+});
+
+test("two people can make a new scene at the same time", async ({ page, context }) => {
+  const other = await context.newPage();
+  await newScene(page, "Ráno");
+  await newScene(other, "Večer");
+  await save(other);
+  await save(page);
+  for (const name of ["Ráno", "Večer"]) {
+    await expect(card(page, name)).toBeVisible();
+    expect(await saved(page, name)).toBeDefined();
+  }
+  await other.close();
+  for (const name of ["Ráno", "Večer"]) await takeAway(page, name);
 });
 
 test("a scene can be made on a phone", async ({ page }) => {

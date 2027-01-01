@@ -361,6 +361,10 @@ fn what_was_chosen_goes_with_the_new_name() {
     let now = chosen([("y", "2"), ("z", "3"), ("nadpis", "1")]);
     assert_eq!(days.0[&third], now);
     assert_eq!(days.rename("nie je", &new), []);
+    // Whose choice has gone with its name already keeps it, also when somebody says so once more.
+    let once = names([("nadpis", "x")]);
+    assert_eq!(days.rename("kazen", &once), []);
+    assert_eq!(days.0[&third], now);
 }
 
 /// So a copy of a scene is what people see of it, and not what it was when it was made.

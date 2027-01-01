@@ -710,6 +710,32 @@ fn what_people_chose_stays_with_an_element_that_is_called_otherwise() {
     assert_eq!(chosen("nadpis"), None);
 }
 
+/// The program may end between two files: then the next try has to find the choice, by one name or the other.
+#[test]
+fn what_people_chose_has_its_new_name_before_the_scene_has_it() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    choose(&store, "nadpis", "MIER", None).unwrap();
+    let mut scene = store.now().scenes["uvitanie"].clone();
+    scene.elements[1].name = "titulok".into();
+    let mut change = rescene(&store, "uvitanie", Some(scene));
+    let names = [("titulok".into(), "nadpis".into())].into();
+    change.renamed = [("uvitanie".into(), names)].into();
+    let block = dir.path().join("days/2027-01-03.new");
+    fs::create_dir(&block).unwrap();
+    store.change(&change).unwrap_err();
+    assert_eq!(old(dir.path(), "scenes-"), [""; 0]);
+    fs::remove_dir(&block).unwrap();
+    // The day was written, and then it ended.
+    let text = "[uvitanie]\ntitulok = \"MIER\"\n";
+    fs::write(dir.path().join("days/2027-01-03.toml"), text).unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    store.change(&change).unwrap();
+    let days = store.now().days.clone();
+    let chosen = days.chosen(day("2027-01-03"), "uvitanie", "titulok");
+    assert_eq!(chosen.map(|one| one.value), Some("MIER"));
+}
+
 #[test]
 fn a_change_that_cannot_be_written_whole_leaves_nothing_behind() {
     let dir = folder();

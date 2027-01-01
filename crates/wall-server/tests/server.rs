@@ -668,14 +668,22 @@ fn a_scene_is_drawn_before_it_is_saved_and_started_after_that() {
     to["element"][0]["colour"] = json!("#ff0000");
     server.done(
         "change",
-        json!({"scenes": {"krst": {"to": to, "was": was}}}),
+        json!({"scenes": {"krst": {"to": &to, "was": &was}}}),
     );
     server.until(|state| state["on"]["isBehind"] == true);
     server.done("again", json!({}));
     server.wall_with(BLACK, |wall| wall.is(600, 90, RED));
-    let late = json!({"scenes": {"krst": {"was": was}}});
-    let (status, said) = server.ask("change", late);
+    let away = |was: &Value| json!({"scenes": {"krst": {"was": was}}});
+    let (status, said) = server.ask("change", away(&was));
     assert_eq!((status, &said["error"]["code"]), (409, &json!("changed")));
+    // With other outputs or after a restart the wall would be dark.
+    let (status, said) = server.ask("change", away(&to));
+    assert_eq!((status, &said["error"]["code"]), (422, &json!("unfit")));
+    let why = said["error"]["message"].as_str().unwrap();
+    assert!(why.contains("Krst") && why.contains("na stene"), "{why}");
+    server.done("start", json!({"scene": "uvitanie"}));
+    server.until(|state| state["on"]["scene"] == "uvitanie");
+    server.done("change", away(&to));
     server.end();
 }
 

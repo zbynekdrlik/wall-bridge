@@ -274,6 +274,7 @@ impl<T: Work> Edit<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::make::Making;
 
     /// Two parts, which have nothing to do with each other.
     type Two = [u8; 2];
@@ -334,6 +335,45 @@ mod tests {
         one.saved(&[2, 1]);
         one.follow(&[2, 5]);
         assert_eq!(one, ours(&[[1, 5]], [2, 5], [2, 5]));
+    }
+
+    /// The server has done it, and nobody heard that it has.
+    #[test]
+    fn what_was_saved_without_an_answer_is_saved() {
+        let mut state = State::default();
+        let of = |name: &str| {
+            let place = wall_core::Place::from([0.0, 0.0, 9.0, 9.0]);
+            let source = wall_core::Source::File("a.mov".into());
+            wall_api::Named {
+                key: "a".into(),
+                scene: wall_core::Scene {
+                    name: "A".into(),
+                    fade: 1.0,
+                    order: 1,
+                    elements: vec![wall_core::Element::new(name, source, place)],
+                },
+            }
+        };
+        state.scenes = vec![of("film")];
+        let was = Making::told(&state);
+        let mut one = Ours {
+            now: was.clone(),
+            was: was.clone(),
+            past: vec![was],
+        };
+        one.now.rename("a", 0, "pozadie");
+        state.scenes = vec![of("pozadie")];
+        one.follow(&Making::told(&state));
+        let asked = |now: &Making, was: &Making| match now.ask(was) {
+            Command::Change(change) => change,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(one.now, one.was);
+        assert!(asked(&one.now, &one.was).renamed.is_empty());
+        // And a step back is a change again, which knows whose choice it is.
+        let back = asked(&one.past[0], &one.was);
+        assert_eq!(back.renamed["a"]["film"], "pozadie");
+        assert!(back.scenes.contains_key("a"));
     }
 
     #[test]

@@ -433,6 +433,8 @@ fn a_look_with_a_number_that_nobody_can_draw_is_refused() {
         "size = 90\noutline = { width = inf, colour = \"#000000\" }",
         "size = 90\nshadow = { right = nan, down = 1, blur = 1, colour = \"#000000\", share = 1 }",
         "size = 90\nshadow = { right = 1, down = inf, blur = 1, colour = \"#000000\", share = 1 }",
+        "size = 90\noutline = { width = -60, colour = \"#000000\" }",
+        "size = 90\nshadow = { right = 1, down = 1, blur = -1, colour = \"#000000\", share = 1 }",
         "size = 90\nshadow = { right = 1, down = 1, blur = inf, colour = \"#000000\", share = 1 }",
         "size = 90\nshadow = { right = 1, down = 1, blur = 1, colour = \"#000000\", share = inf }",
     ] {
