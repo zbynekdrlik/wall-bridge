@@ -27,7 +27,7 @@ Owner, 1.1.2027: what other projects need too is kept in the stack projects (pic
 
 ## Playbook router
 - songs-snv, Windows, Arena, Spout → `.claude/rules/snv-windows.md` (auto-loads on its `paths:`)
-- NDI monitor of the songs-snv sources on dev1 → `.claude/rules/ndi-watch.md` (auto-loads on its `paths:`)
+- Receiving NDI of songs-snv on dev1, gaps and stills → `.claude/rules/ndi-watch.md` (auto-loads on its `paths:`)
 
 ## Owner rules
 - Never change the operator's Arena composition permanently without his OK.
