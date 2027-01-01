@@ -39,10 +39,10 @@
 
 `wb-core` takes `Crop`, `Look`, `PollSteps`, `SenderSeen`, `Content` from there. `Crop` is in the preset file, so it keeps its serde form, behind the feature `serde`.
 
-- [ ] Move the files, set `windows` 0.62 (without `implement`), `Error::from_thread`, `windows_collections::IIterable`.
-- [ ] `cargo test -p spout-in -p wb-core -p wb-service -p wb-tray -p wb-topology`: every test that was there is there and passes. Count before and after is the same.
-- [ ] CI: `spout-in` in `PURE_CRATES`, `COVERAGE_CRATES` and the paths of the mutation gate.
-- [ ] `cargo clippy` for Linux and `x86_64-pc-windows-gnu`, `-D warnings`. Commit.
+- [x] Move the files, set `windows` 0.62 (without `implement`), `Error::from_thread`, `windows_collections::IIterable`.
+- [x] `cargo test -p spout-in -p wb-core -p wb-service -p wb-tray -p wb-topology`: every test that was there is there and passes. Count before and after is the same.
+- [x] CI: `spout-in` in `PURE_CRATES`, `COVERAGE_CRATES` and the paths of the mutation gate.
+- [x] `cargo clippy` for Linux and `x86_64-pc-windows-gnu`, `-D warnings`. Commit.
 
 ### Task 2: a Spout picture as a texture of wgpu
 
@@ -69,12 +69,12 @@ impl Live {
 
 How: four textures of `D3D11_RESOURCE_MISC_SHARED | SHARED_NTHANDLE`, opened in Direct3D 12 by `OpenSharedHandle` and given to wgpu by `texture_from_raw` and `create_texture_from_hal` with the state `RESOURCE`, so that wgpu sets no barrier and the texture is back in `COMMON` after every submission. Nobody waits on the card for the other: `slots.rs` (pure) takes the newest texture whose copy a fence has confirmed, and writes only into one that no unfinished work draws from.
 
-- [ ] Tests on the software card, in `tests/live.rs`, each with a sender made as in `tests/receiver.rs`:
+- [x] Tests on the software card, in `tests/live.rs`, each with a sender made as in `tests/receiver.rs`:
   - `a_picture_arrives_with_its_colours`: a BGRA sender with one red and one blue half; read back through wgpu both are right; the same with an RGBA sender.
   - `the_last_picture_stays_when_the_sender_is_gone_and_another_size_is_taken_up`: 640x360, then a new handle with 320x180.
   - `a_picture_that_cannot_be_opened_is_told_and_tried_again_later`
   - `thousands_of_pictures_in_a_row_are_whole`: every picture is one colour; none that is read back has two.
-- [ ] See them fail, write `live.rs`, see them pass in CI (`windows-build`). Commit test and code apart.
+- [x] See them fail, write `live.rs`, see them pass in CI (`windows-build`). Commit test and code apart.
 - [ ] Say on vstack#223 that `spout-in` is ready to be taken over.
 
 ### Task 3: `layers`
@@ -83,10 +83,10 @@ How: four textures of `D3D11_RESOURCE_MISC_SHARED | SHARED_NTHANDLE`, opened in 
 
 **Interface:** the one on vstack#223 (comment of 1.1.2027) as vstack agrees to it.
 
-- [ ] `share.rs`: `Share::of(part, whole)`; tests with the numbers of vswitcher's `plan.rs` (0/25 is 0, 1/4 is 16384, 25/25, 26/25 and 0/0 are 65536).
-- [ ] Tests in `tests/points.rs` on a software card, canvas 64x32, single points to within 1 of 255: an opaque layer covers; half a share of white over black is 128; `Add` of 100 and 100 is 200 and of 200 and 200 is 255; `Screen` of 128 and 128 is 192; a straight picture and a multiplied one look the same; a layer half outside on each side; no size and no share draw nothing; `cut` shows its quarter; a turn of 90 degrees; brightness, contrast, saturation, tint; soft edges; vignette; a blurred edge is between both sides and as far as its radius; a shadow lies where it is said and under its layer.
-- [ ] See them fail, write it, see them pass. Commit test and code apart.
-- [ ] CI: `layers` in the pure crates; the Linux jobs get `mesa-vulkan-drivers` for the software card.
+- [x] `share.rs`: `Share::of(part, whole)`; tests with the numbers of vswitcher's `plan.rs` (0/25 is 0, 1/4 is 16384, 25/25, 26/25 and 0/0 are 65536).
+- [x] Tests in `tests/points.rs` on a software card, canvas 64x32, single points to within 1 of 255: an opaque layer covers; half a share of white over black is 128; `Add` of 100 and 100 is 200 and of 200 and 200 is 255; `Screen` of 128 and 128 is 192; a straight picture and a multiplied one look the same; a layer half outside on each side; no size and no share draw nothing; `cut` shows its quarter; a turn of 90 degrees; brightness, contrast, saturation, tint; soft edges; vignette; a blurred edge is between both sides and as far as its radius; a shadow lies where it is said and under its layer.
+- [x] See them fail, write it, see them pass. Commit test and code apart.
+- [x] CI: `layers` in the pure crates; the Linux jobs get `mesa-vulkan-drivers` for the software card.
 
 ### Task 4: `wall-proof`
 

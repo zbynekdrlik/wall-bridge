@@ -1,0 +1,136 @@
+# Scenes, look and Sundays: implementation plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans (the tasks lean on each other's types, one session does them; a fresh reviewer reads the whole branch at the end). Steps use checkbox (`- [ ]`) syntax.
+
+**Goal:** A person prepares a Sunday on a page: picks films, writes texts, sees the wall as it will be, and starts scenes; the program draws them and sends one NDI source.
+
+**Architecture:** The rules (scenes, Sundays, look, what is on the wall at which moment) are pure and live in `wb-core::wall`. A crate `wall-draw` turns a moment into a picture with the shared parts. A new program `wall-server` joins files, drawing, sending and the page `wall-ui`. The old program (`wb-service`, `wb-ui`, `wb-tray`, `wb-scanout`, `wb-topology`) is not touched: it goes as a whole in step 5 of the design, and the new one gets its name then.
+
+**Tech stack:** Rust, wgpu 31, `layers`, film-source (vstack), `gpu-card` and `lettering` (wall-songs), axum, Leptos with wstack, `toml`.
+
+**Spec:** `docs/superpowers/specs/2027-01-01-resolume-bridge-replacement-design.md`, "How it works" and "Order of work" 2. Mockup: `docs/mockups/nahrada-bridge-v1.html`. Ticket #69.
+
+## Global constraints
+
+- Canvas 2580x360, three screens of 860 points. Places are in these points, from the top left corner, and need not be whole.
+- Nothing that is prepared changes the wall. The wall changes when a scene is started, or when somebody presses "put on the wall".
+- Every save keeps the file before it. A file that cannot be read never takes the wall down: the last good one counts, and the page says what is wrong and where.
+- The drawing thread waits for nobody: no file, no lock that a request can hold, no network.
+- Words on the page are Slovak. Keys in the files are English.
+- No sound. No second copy of a part that a stack has.
+- The program runs at normal priority, without a processor mask (dasio, 1.1.2027).
+
+## Review focus
+
+1. A scene is started while the one before is still fading in: nothing jumps, nothing stays behind (Task 2).
+2. A film of a scene is gone from the disk, or is no film: the scene starts without it, the page names the file (Tasks 3, 4).
+3. Two people prepare the same Sunday on two phones: neither loses what the other wrote (Task 3, 5).
+4. A text is far too long for its box, has one endless word, or is empty (Task 4).
+5. The program restarts in the middle of a service: it comes back in the scene that was on the wall, without a fade from black over what cam3 still shows (Task 5).
+
+---
+
+### Task 1: scenes, look and Sundays
+
+**Files:** create `crates/wb-core/src/wall/{mod,scene,look,sunday}.rs`, `crates/wb-core/tests/suite/wall_files.rs`.
+
+**Produces** (all `Serialize + Deserialize + Clone + PartialEq + Debug`, unknown keys refused):
+```rust
+pub const CANVAS: [f32; 2] = [2580.0, 360.0];
+pub struct Scene { pub name: String, pub fade: f32, pub elements: Vec<Element> } // back to front; key in the file: element
+pub struct Element { pub name: String, pub source: Source, pub place: Place, pub fit: Fit, pub style: Option<String>,
+                     pub paint: Paint, pub prepared: bool, pub gives_way: bool, pub fade: Option<f32> }
+pub enum Source { Film(String), Picture(String), Text(String), Colour([u8; 3]), Live(String), Words(Words) }
+pub enum Words { Title, Line, NextLine, LineSk, NextLineSk, Verse, VersePlace, VerseEn, VersePlaceEn, Countdown }
+pub struct Place { pub left: f32, pub top: f32, pub width: f32, pub height: f32, pub turn: f32 }
+pub enum Fit { Cover, Whole }   // fill the box and cut, or be seen whole in it
+pub struct Paint { brightness, contrast, saturation, blur: f32, tint: Option<[u8; 3]>, soft: [f32; 4], vignette: Option<Vignette>, shadow: Option<Shadow> }
+pub struct Look { pub seam: f32, pub styles: BTreeMap<String, Style> }
+pub struct Style { font, weight, size, colour, outline: Option<Outline>, shadow: Option<Shadow>, across: Across, down: Down, line: f32, capitals: bool }
+pub struct Sunday { pub scenes: BTreeMap<String, BTreeMap<String, String>> } // scene, element, film or text
+impl Scene { pub fn read(toml: &str) -> Result<Scene, Wrong>; pub fn check(&self, look: &Look) -> Vec<Wrong>; }
+pub struct Sundays(BTreeMap<Date, Sunday>);
+impl Sundays { pub fn chosen(&self, day: Date, scene: &str, element: &str) -> Option<Chosen>; // value, and the day it is from
+               pub fn resolve(&self, day: Date, key: &str, scene: &Scene) -> Scene; }
+```
+A Sunday holds only what was chosen for it. What it does not hold comes from the newest Sunday before it, so "from last time" is `chosen.from < day` and nobody has to set or clear a mark. `check` names: two elements with the same name, a place without size, a style that the look does not have, a text without style, `fade` below 0 or above 10 s, `prepared` on a source that nobody can choose (only films, pictures and texts can).
+
+- [ ] Tests: a scene as a person writes it is read and written back the same; each of the things above is named with the element; an unknown key is refused with its line; `chosen` takes the day itself, then the newest before it, never a later one; a chosen film does not turn a text element into a film; an element that the scene does not have any more is ignored.
+- [ ] See them fail, write it, see them pass, commit.
+
+### Task 2: what is on the wall at a moment
+
+**Files:** create `crates/wb-core/src/wall/stage.rs`, tests in `crates/wb-core/tests/suite/wall_stage.rs`.
+
+**Produces:**
+```rust
+pub struct Stage;
+pub struct Shown<'a> { pub element: &'a Element, pub share: f32, pub adds: bool, pub since: f64 }
+impl Stage {
+    pub fn go(&mut self, scene: Scene, at: f64);
+    pub fn cover(&mut self, on: bool, at: f64);              // a verse is there: who gives way goes
+    pub fn at(&self, at: f64) -> Vec<Shown<'_>>;             // back to front, nothing with share 0
+    pub fn done(&mut self, at: f64);                         // forgets what has faded out
+}
+```
+Elements belong together by their name. The same source, place and appearance in both scenes: it goes on, `since` stays, so a film does not start again. Something else under the same name: the old one goes from its share of now to 0 while the new one comes, and the new one `adds`, so a change between two opaque films has no dark middle. Only in the old scene: fades out, at its place in the order. The time is that of the element, or else of the scene that comes.
+
+- [ ] Tests: the first scene fades in from nothing; the same element goes on with its `since`; two films under one name always add up to 1; a third scene in the middle of a fade starts from the shares of now and ends with only its own elements; the order while both are there; who gives way is at 0 after its time and back after the verse; `at` does not change anything.
+- [ ] See them fail, write it, see them pass, commit.
+
+### Task 3: the files
+
+**Files:** create `crates/wall-server/{Cargo.toml,src/{lib,store}.rs}`, tests in `crates/wall-server/tests/store.rs`.
+
+**Produces:** `Store::open(dir)`, `Store::now() -> Arc<Book>` (look, scenes, Sundays, media, and what is wrong), `Store::save(part, text, seen: Mark) -> Result<Mark, SaveError>`. A `Mark` is a hash of the file that the writer saw; another one on the disk is `SaveError::Changed`, and for a Sunday the save is by element, so two people who prepare different things never meet. Written beside, flushed, renamed; the file before goes to `old\<name>.<time>.toml`, 30 of each are kept. A change by hand is seen within 2 s.
+
+- [ ] Tests on a real folder: a save is there after a new `open`; the one before is kept, the 31st goes; a broken scene file leaves the last good one in the `Book` and is named in it; a write on an old mark is refused, one of another element is not; a file changed by hand is seen.
+- [ ] See them fail, write it, see them pass, commit. `wall-server` in `PURE_CRATES`, `COVERAGE_CRATES` and the mutation gate.
+
+### Task 4: a moment as a picture
+
+**Files:** create `crates/wall-draw/{Cargo.toml,src/{lib,films,pictures,text}.rs}`, `crates/wall-draw/tests/wall.rs`. From `wall-proof` the film and the text move here.
+
+**Produces:** `Wall::new(&Card, media: &Path, fonts: &Path)`, `Wall::draw(&mut self, encoder, to: &TextureView, shown: &[Shown], look: &Look, seconds: f64) -> Vec<Trouble>`, `Wall::still(&mut self, scene: &Scene, look: &Look) -> Result<Still, _>` for the page's preview.
+
+- Films and pictures are opened on a thread of their own; an element without its picture yet is left out, and a scene waits up to 1 s for its films before it starts.
+- A text is set as large as its style says, and smaller until it fits into its box; a letter never lies on a seam between two screens (`look.seam` on each side), unless the element is larger than one screen and its text has no gap there. It is painted once and kept until the words, the style or the box change.
+- Outline and shadow: outline from the distance field of `lettering` (`Setting.over`), shadow by `layers`.
+
+- [ ] Tests on the software card: a film covers its box without being stretched, and is seen whole with `Whole`; the words of a text lie inside its box for 1, 20 and 400 letters, one endless word and none; no light point within the seam for a text over two screens; a film that is not there is a `Trouble` with its name and the rest is drawn; the still of a scene is the same as the wall after its fade.
+- [ ] See them fail, write it, see them pass, commit.
+
+### Task 5: the program
+
+**Files:** `crates/wall-server/src/{main,run,api,send}.rs`, tests in `crates/wall-server/tests/api.rs`.
+
+**Produces:** `wall-server --data <dir> [--ndi <name>] [--port 8930]`; over HTTP: `GET /api/wall` (state; the same over `GET /api/wall/ws` at each change), `POST /api/wall/scene {scene, day}`, `POST /api/wall/again` (what was prepared for the scene that is on), `GET /api/wall/preview/{day}/{scene}.png?v=<mark>`, `PUT /api/wall/sundays/{day}/{scene}/{element}`, `PUT /api/wall/look/{style}`, `POST /api/wall/media?name=` (a film, in parts).
+
+`run.rs` is the loop of `wall-proof` (`beat`, `count`, `Ring`). The scene that is on is written to `now.toml`; after a start it is there again at once, without a fade. Previews are drawn on the same card between two pictures of the wall, at most one at a time.
+
+- [ ] Tests, over the real HTTP and the software card: a scene that is started is in the state and in a picture that is taken from the wall; something prepared is in the preview and not on the wall; `again` puts it there; after a restart the same scene is on; a start of a scene that does not exist is 404 with its name; the state comes over the socket at a change and not without one.
+- [ ] See them fail, write it, see them pass, commit.
+
+### Task 6: the page
+
+**Files:** create `crates/wall-ui` (Leptos, wstack), `e2e/tests/wall.spec.ts`; the fixture is `wall-server` itself on the software card with a folder of its own.
+
+Two modes as in the mockup, `Príprava` and `Naživo`. Preparation: the scenes as a list with their pictures, for the chosen one the films (with a still each) and a field per text, the styles, a day picker that begins with the next Sunday; "z minulej nedele" at what is from last time. Live: what is on the wall, large, and every scene as a button. The version is shown. A phone of 390 points width is the first size.
+
+- [ ] Playwright in a real browser: write a text, see it in the preview, see the wall unchanged, start the scene, see it on the wall; choose another film; two pages open, what one saves is in the other; a scene with a missing film says so; no error in the console; the same on a phone's size.
+- [ ] See them fail, write it, see them pass, commit.
+
+### Task 7: a new film
+
+**Files:** `crates/wall-server/src/convert.rs`, tests in `crates/wall-server/tests/convert.rs`.
+
+A film that is sent to the page is converted by `ffmpeg` to DXV, 30 a second, at most 3840 wide, without sound and with its picture starting at 0 (`.claude/rules/snv-windows.md`, "A film whose picture starts after 0"), at idle priority, one at a time; its progress is in the state. What is DXV already is only copied.
+
+- [ ] Look first at what wall-songs or vstack has for it; if one of them has it, it is pinned instead.
+- [ ] Tests with a small film made by `ffmpeg` in the test: it plays afterwards; a file that is no film is refused with a sentence in Slovak; a restart in the middle leaves no half film.
+- [ ] See them fail, write it, see them pass, commit.
+
+### Task 8: the scenes of `Bridge`
+
+- [ ] The 14 scenes that were used in December and the look are written as files in `installer/wall/`, by the positions read from `Bridge.avc` (columns 1 to 21 of the deck `NewLevel`), with what Presenter, SongPlayer and wall-songs give named as `words` and `live`. No film of the owner goes into the repository.
+- [ ] Every one is drawn with the real films and looked at beside Arena's picture of it. The comparison point by point belongs to step 3 of the design.
