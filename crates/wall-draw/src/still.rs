@@ -38,6 +38,7 @@ impl Stills {
             .into_iter()
             .map(|element| Shown {
                 element,
+                look,
                 share: 1.0,
                 adds: false,
                 since: 0.0,
@@ -47,7 +48,7 @@ impl Stills {
             return Err(GpuError::NoPicture("no room for a still".into()));
         };
         let mut encoder = self.card.device.create_command_encoder(&Default::default());
-        let troubles = (self.wall).draw(&mut encoder, &self.ring.view, &shown, look, 0.0);
+        let troubles = (self.wall).draw(&mut encoder, &self.ring.view, &shown, 0.0);
         Ok((self.ring.send(encoder, room)?.try_into()?, troubles))
     }
 }

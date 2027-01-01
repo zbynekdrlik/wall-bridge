@@ -1,6 +1,7 @@
 //! What is on the wall at a moment: how scenes come, go and turn into each other.
 
-use crate::{Element, Scene};
+use crate::{Element, Look, Scene, Source, Style};
+use std::sync::Arc;
 
 /// The wall. All times are in seconds of one clock, which only the caller has.
 #[derive(Debug, Clone, Default)]
@@ -15,6 +16,8 @@ pub struct Stage {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shown<'a> {
     pub element: &'a Element,
+    /// As it was when the element came. A change of it waits for the next scene, like every other.
+    pub look: &'a Look,
     /// How much of it is seen: more than 0, at most 1.
     pub share: f32,
     /// It turns into the one before it, or that one into it. Such a group is put together by adding, and
@@ -27,6 +30,7 @@ pub struct Shown<'a> {
 #[derive(Debug, Clone)]
 struct One {
     element: Element,
+    look: Arc<Look>,
     since: f64,
     /// How long a change of it takes.
     time: f32,
@@ -78,16 +82,24 @@ impl One {
     }
 
     /// Nobody can see a difference between the two.
-    fn looks_like(&self, other: &Element) -> bool {
+    fn looks_like(&self, other: &Element, look: &Look) -> bool {
         let one = &self.element;
         (one.source == other.source && one.place == other.place && one.fit == other.fit)
-            && (one.style == other.style && one.paint == other.paint)
+            && one.paint == other.paint
+            && letters(one, &self.look) == letters(other, look)
     }
 }
 
+/// How the letters of an element are written, when it has some.
+fn letters<'a>(element: &Element, look: &'a Look) -> Option<(f32, Option<&'a Style>)> {
+    let style = element.style.as_ref()?;
+    let has_letters = matches!(element.source, Source::Text(_) | Source::Words(_));
+    has_letters.then(|| (look.seam, look.styles.get(style)))
+}
+
 impl Stage {
-    /// This scene comes now.
-    pub fn go(&mut self, scene: Scene, at: f64) {
+    /// This scene comes now, written in this look.
+    pub fn go(&mut self, scene: Scene, look: &Arc<Look>, at: f64) {
         let mut old = std::mem::take(&mut self.ones);
         old.retain(|one| !one.is_leaving() || one.share.at(at) > 0.0);
         let names: Vec<String> = old.iter().map(|one| one.element.name.clone()).collect();
@@ -97,12 +109,13 @@ impl Stage {
             let is_namesake = |one: &mut One| one.element.name == element.name;
             let mut is_there = false;
             for mut one in old.extract_if(.., is_namesake) {
-                if !is_there && one.looks_like(&element) {
+                if !is_there && one.looks_like(&element, look) {
                     is_there = true;
                     if one.is_leaving() {
                         one.share.turn(1.0, at, time);
                     }
                     (one.element, one.time) = (element.clone(), time);
+                    one.look = look.clone();
                 } else {
                     one.share.turn(0.0, at, time);
                 }
@@ -111,6 +124,7 @@ impl Stage {
             if !is_there {
                 self.ones.push(One {
                     element,
+                    look: look.clone(),
                     since: at,
                     time,
                     share: Ramp {
@@ -149,10 +163,10 @@ impl Stage {
     }
 
     /// What of this scene is not on the wall yet. Its films have to be open before the scene can come.
-    pub fn lacks<'a>(&self, scene: &'a Scene) -> Vec<&'a Element> {
+    pub fn lacks<'a>(&self, scene: &'a Scene, look: &Look) -> Vec<&'a Element> {
         let is_there = |element: &&Element| {
             let mut ones = self.ones.iter();
-            ones.any(|one| one.element.name == element.name && one.looks_like(element))
+            ones.any(|one| one.element.name == element.name && one.looks_like(element, look))
         };
         (scene.elements.iter())
             .filter(|element| !is_there(element))
@@ -182,6 +196,7 @@ impl Stage {
                 let before = shown.last();
                 shown.push(Shown {
                     element: &one.element,
+                    look: &one.look,
                     share,
                     adds: before.is_some_and(|other| other.element.name == one.element.name),
                     since: one.since,
@@ -195,7 +210,7 @@ impl Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Colour, Place, Source};
+    use crate::{Colour, Place};
 
     /// Hours of scenes must not fill the memory.
     #[test]
@@ -225,7 +240,7 @@ mod tests {
                 order: 0,
                 elements: vec![element],
             };
-            stage.go(scene, f64::from(round) * 10.0);
+            stage.go(scene, &Arc::default(), f64::from(round) * 10.0);
         }
         // The last one, and the one before it that is still going.
         assert_eq!(stage.ones.len(), 2);

@@ -4,7 +4,7 @@ use film_source::Kind;
 use film_source::write::{Loop, alike, plain};
 use gpu_card::{Card, Ring, Still};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_core::{
@@ -278,7 +278,7 @@ struct Live {
     ring: Ring,
     wall: Wall,
     stage: Stage,
-    look: Look,
+    look: Arc<Look>,
 }
 
 impl Live {
@@ -289,25 +289,28 @@ impl Live {
             ring: Ring::new(card, FORMAT, width, height).solid(),
             wall: Wall::new(card, media, &fonts()).unwrap(),
             stage: Stage::default(),
-            look: look(),
+            look: Arc::new(look()),
         }
     }
 
     fn go(&mut self, scene: Scene, at: f64) {
         let end = Instant::now() + Duration::from_secs(20);
-        while !self.wall.get_ready(&self.stage.lacks(&scene), &self.look) {
+        while !self
+            .wall
+            .get_ready(&self.stage.lacks(&scene, &self.look), &self.look)
+        {
             assert!(Instant::now() < end, "it was never ready");
             self.draw(at);
             std::thread::sleep(Duration::from_millis(5));
         }
-        self.stage.go(scene, at);
+        self.stage.go(scene, &self.look, at);
     }
 
     fn draw(&mut self, at: f64) -> Still {
         let room = self.ring.room().unwrap().unwrap();
         let mut encoder = self.card.device.create_command_encoder(&Default::default());
         let shown = self.stage.at(at);
-        let troubles = (self.wall).draw(&mut encoder, &self.ring.view, &shown, &self.look, at);
+        let troubles = (self.wall).draw(&mut encoder, &self.ring.view, &shown, at);
         assert_eq!(troubles, []);
         self.ring.send(encoder, room).unwrap().try_into().unwrap()
     }

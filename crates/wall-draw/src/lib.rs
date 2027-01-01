@@ -85,7 +85,6 @@ impl Wall {
         encoder: &mut wgpu::CommandEncoder,
         to: &wgpu::TextureView,
         shown: &[Shown],
-        look: &Look,
         now: f64,
     ) -> Vec<Trouble> {
         let mut troubles = Vec::new();
@@ -98,7 +97,7 @@ impl Wall {
                     what,
                 });
             };
-            let layer = self.layer(one, look, now, &mut tell);
+            let layer = self.layer(one, now, &mut tell);
             let layer = layer.unwrap_or_else(|why| {
                 tell(why);
                 None
@@ -165,11 +164,10 @@ impl Wall {
     fn layer(
         &mut self,
         one: &Shown,
-        look: &Look,
         now: f64,
         tell: &mut impl FnMut(String),
     ) -> Result<Option<Layer>, String> {
-        let element = one.element;
+        let (element, look) = (one.element, one.look);
         let mut shadow = element.paint.shadow;
         let (picture, place, cut) = match &element.source {
             Source::File(file) => {
