@@ -199,16 +199,16 @@ fn App() -> impl IntoView {
         styles: Drafts::new(remote, said),
         waiting: Waiting::new(),
         is_live: RwSignal::new(false),
-        day: RwSignal::new(today().sunday()),
+        day: RwSignal::new(today().to_prepare()),
         chosen: RwSignal::new(None),
     };
     provide_context(page);
-    // A page that stays open until the next week would prepare for the Sunday that is over.
+    // A page that stays open until the next week would prepare for the service that is over.
     let mut known = today();
     let next_week = move || {
         let now = today();
         if now != known && page.day.get_untracked() < now {
-            page.day.set(now.sunday());
+            page.day.set(now.to_prepare());
         }
         known = now;
     };

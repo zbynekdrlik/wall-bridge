@@ -439,6 +439,14 @@ fn the_next_sunday_is_found() {
         assert_eq!(day.of_week(), of_week, "{at}");
         assert_eq!(day.sunday().to_string(), sunday, "{at}");
     }
+    for (at, to_prepare) in [
+        ("2027-01-06", "2027-01-10"),
+        ("2027-01-07", "2027-01-07"),
+        ("2027-01-08", "2027-01-10"),
+        ("2027-01-10", "2027-01-10"),
+    ] {
+        assert_eq!(day(at).to_prepare().to_string(), to_prepare, "{at}");
+    }
     let day = day("2027-12-05");
     assert_eq!((day.year(), day.month(), day.day()), (2027, 12, 5));
 }

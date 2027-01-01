@@ -68,6 +68,15 @@ impl Day {
         (0..days).fold(self, |day, _| day.after())
     }
 
+    /// The day that people most likely prepare: this one when it has a service, or else Sunday.
+    pub fn to_prepare(self) -> Day {
+        if self.has_service() {
+            self
+        } else {
+            self.sunday()
+        }
+    }
+
     fn after(self) -> Day {
         let (Day { year, month, day }, last) = (self, days_of(self.year, self.month));
         let (year, month, day) = match (month, Some(day) == last) {
