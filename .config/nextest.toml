@@ -15,3 +15,8 @@ test-group = "card"
 [[profile.default.overrides]]
 filter = "kind(lib) | binary(store)"
 priority = 50
+
+# Then those of whole functions, which find in seconds what the films of the others need a minute for.
+[[profile.default.overrides]]
+filter = "binary(server) & test(/^tools::|off|says_why|is_told_to/)"
+priority = 40

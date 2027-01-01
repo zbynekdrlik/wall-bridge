@@ -100,7 +100,7 @@ jobs:
       fail-fast: false
       max-parallel: 10
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -118,10 +118,11 @@ jobs:
         run: |
           git diff origin/main...HEAD -- crates ':!crates/wall-ui' > pr.diff
           if [ ! -s pr.diff ]; then echo "no changes of the crates"; exit 0; fi
-          # The tests of a crate take 11 s at most; a change that hangs them costs 300 s without a limit.
+          # All tests of wall-server take 45 s here beside another change, and one that fails stops them. A
+          # change that hangs them costs 300 s without a limit.
           # The built page is not in git, and the copy for the mutants needs it.
           # The program of the icon is for Windows only, what it has of its own is in lib.rs.
-          cargo mutants $CRATES --exclude crates/wall-tray/src/main.rs --gitignore=false --in-diff pr.diff --baseline=skip --timeout 60 --test-tool=nextest --jobs 2 --sharding round-robin --shard ${{ matrix.shard }}/16 -- --all-targets
+          cargo mutants $CRATES --exclude crates/wall-tray/src/main.rs --gitignore=false --in-diff pr.diff --baseline=skip --timeout 100 --test-tool=nextest --jobs 2 --sharding round-robin --shard ${{ matrix.shard }}/20 -- --all-targets
 
   version:
     runs-on: ubuntu-latest

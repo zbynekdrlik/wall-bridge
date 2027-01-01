@@ -18,7 +18,7 @@ Owner, 1.1.2027: what other projects need too is kept in the stack projects (pic
 - The tests make films with `ffmpeg` 8 or later, named in `WALL_FFMPEG`; on dev1 `~/.cache/wall-bridge/ffmpeg` (`pip install imageio-ffmpeg==0.8.2`). Ubuntu's 6.1 cannot write DXV, and 7 writes films that cannot be read. They draw on a software card (lavapipe).
 - `cargo nextest run -p <crate>`; the page in a browser: `cargo build -p wall-server --example wall_fixture`, then `npx playwright test` in `e2e/`.
 - Before a push: `cargo fmt --all --check`, clippy `-D warnings` for the crates, for `x86_64-pc-windows-gnu` and for the page (`--target wasm32-unknown-unknown`). The runner's clippy is older and stricter: `cargo +1.98.1 clippy`. Targets and mingw are system-wide on dev1; do not install toolchains in the account.
-- CI (`.github/workflows/ci.yml`) is the merge gate: also coverage (`.github/coverage-floor`), mutants of the diff in sixteen parts, Windows with a real Spout sender and a real installation (`installer/tests/real-install.ps1`). It publishes `dev-latest` from dev and `v<version>` from main.
+- CI (`.github/workflows/ci.yml`) is the merge gate: also coverage (`.github/coverage-floor`), mutants of the diff in twenty parts, Windows with a real Spout sender and a real installation (`installer/tests/real-install.ps1`). It publishes `dev-latest` from dev and `v<version>` from main.
 
 ## Running
 - `wall-bridge --root FOLDER`: `FOLDER\config.toml`, `FOLDER\wall\` (scenes, days, films, fonts), `FOLDER\logs\`. On the show computer FOLDER is `C:\ProgramData\WallBridge`.
