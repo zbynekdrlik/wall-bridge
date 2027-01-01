@@ -111,8 +111,8 @@ mod tests {
 
     #[test]
     fn all_that_is_written_is_taken() {
-        let config = read(
-            r#"
+        let dir = tempfile::tempdir().unwrap();
+        let text = r#"
 port = 18930
 card = "4060"
 ffmpeg = "ffmpeg8"
@@ -120,15 +120,15 @@ keep_free_gb = 50
 
 [ndi]
 name = "wall"
-library = "/nstack.dll"
+library = "nstack.dll"
 port = 5999
 keep_off = "10.77.7.0/24"
 
 [machine]
 name = "songs-snv"
 addresses = ["10.77.9.26"]
-"#,
-        );
+"#;
+        std::fs::write(dir.path().join("config.toml"), text).unwrap();
         let wanted = Config {
             port: 18930,
             card: Some("4060".into()),
@@ -136,7 +136,7 @@ addresses = ["10.77.9.26"]
             keep_free_gb: 50,
             ndi: Some(Ndi {
                 name: "wall".into(),
-                library: std::path::absolute("/nstack.dll").unwrap(),
+                library: dir.path().join("nstack.dll"),
                 port: 5999,
                 keep_off: Some("10.77.7.0/24".into()),
             }),
@@ -145,7 +145,7 @@ addresses = ["10.77.9.26"]
                 addresses: vec!["10.77.9.26".into()],
             }),
         };
-        assert_eq!(config.unwrap(), wanted);
+        assert_eq!(Config::read(dir.path()).unwrap(), wanted);
     }
 
     /// The one that the installer puts there says in remarks how it is without it.

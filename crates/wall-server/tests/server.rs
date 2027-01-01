@@ -946,6 +946,23 @@ fn a_program_that_does_not_send_its_picture_is_told() {
     clip(dir.path()).end();
 }
 
+/// The one that every Windows has.
+#[cfg(windows)]
+fn software_card() -> spout_out::windows::Win32::Graphics::Direct3D11::ID3D11Device {
+    use spout_out::windows::Win32::Foundation::HMODULE;
+    use spout_out::windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+    use spout_out::windows::Win32::Graphics::Direct3D11::{
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice,
+    };
+    let (kind, flags) = (D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT);
+    let (none, version) = (HMODULE::default(), D3D11_SDK_VERSION);
+    let mut card = None;
+    let to = Some(&raw mut card);
+    // SAFETY: `card` lives as long as the call.
+    unsafe { D3D11CreateDevice(None, kind, none, flags, None, version, to, None, None) }.unwrap();
+    card.unwrap()
+}
+
 /// On Windows with its software card (CI windows-latest).
 #[cfg(windows)]
 #[test]
@@ -955,7 +972,7 @@ fn a_spout_sender_is_on_the_wall_and_its_end_is_told() {
     let troubles =
         |count| server.until(|state| state["troubles"].as_array().unwrap().len() == count);
     let [width, height] = [640, 360];
-    let mut program = spout_out::Sender::open("wall-test").unwrap();
+    let mut program = spout_out::Sender::on(&software_card(), "wall-test").unwrap();
     let picture = spout_out::Picture {
         width,
         height,
