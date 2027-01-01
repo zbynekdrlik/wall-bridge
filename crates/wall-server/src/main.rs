@@ -204,9 +204,13 @@ mod tests {
         assert_eq!(token, Ok(Asked::KeepToken("r".into())));
         for (line, what) in [
             ("", "--root is missing"),
-            ("--root", "--root is not known"),
-            ("--data d", "--data d is not known"),
-            ("--root r --port 1", "--root r --port 1 is not known"),
+            ("--root", "it is not started like this"),
+            ("--data d", "it is not started like this"),
+            // Who gives the token so should not have it on the screen too.
+            (
+                "--root r --cloudflare-token t",
+                "it is not started like this",
+            ),
         ] {
             assert_eq!(asked(line).unwrap_err(), what);
         }

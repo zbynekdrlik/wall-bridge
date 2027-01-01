@@ -122,10 +122,16 @@ fn the_token_of_cloudflare_is_kept_and_a_wrong_one_is_told() {
         (ended.status.success(), String::from_utf8(said).unwrap())
     };
     let kept = root.path().join("tls/cloudflare-token.sealed");
+    let token = "t".repeat(40);
+    // Not the folder of the program: a wrong one is a slip of who types it.
+    let (is_kept, said) = give(&token);
+    assert!(!is_kept && !kept.exists(), "{said}");
+    assert!(said.contains("config.toml"), "{said}");
+    fs::write(root.path().join("config.toml"), "").unwrap();
     let (is_kept, said) = give("two words");
     assert!(!is_kept && !kept.exists(), "{said}");
     assert!(!said.is_empty() && !said.contains("two words"), "{said}");
-    let (is_kept, said) = give(&"t".repeat(40));
+    let (is_kept, said) = give(&token);
     assert!(is_kept && kept.exists(), "{said}");
     assert!(said.contains("the token is kept"), "{said}");
 }

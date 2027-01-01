@@ -764,6 +764,8 @@ fn under_its_public_name_there_is_only_what_the_page_needs() {
 /// start, so nobody is asked for one.
 #[test]
 fn the_page_is_there_over_https_under_its_public_name() {
+    // Another one than the domain that the door knows by itself.
+    const PUBLIC: &str = "wall.example.org";
     let dir = folder();
     let mut wanted = CertificateParams::new([PUBLIC.to_string()]).unwrap();
     wanted.not_after = date_time_ymd(2090, 1, 1);
