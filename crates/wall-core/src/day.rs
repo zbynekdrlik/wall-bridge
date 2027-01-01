@@ -57,6 +57,11 @@ impl Day {
             as u8
     }
 
+    /// The weekly plan of the venue: Sunday and Thursday.
+    pub fn has_service(self) -> bool {
+        matches!(self.of_week(), 0 | 4)
+    }
+
     /// This day when it is a Sunday, or else the next one.
     pub fn sunday(self) -> Day {
         let days = (7 - self.of_week()) % 7;
