@@ -18,7 +18,7 @@ use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener as Listener;
 use tokio::sync::oneshot;
-use wall_server::config::Config;
+use wall_server::config::{Config, Ndi};
 use wall_server::{Settings, run};
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::bytestream::ZCursor;
@@ -39,12 +39,17 @@ struct Server {
 
 impl Server {
     fn start(folder: &Path) -> Server {
+        Server::with(folder, None)
+    }
+
+    fn with(folder: &Path, ndi: Option<Ndi>) -> Server {
         static ONE: Mutex<()> = Mutex::new(());
         let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         let settings = Settings {
             data: folder.into(),
             config: Config {
                 ffmpeg: folder::ffmpeg(),
+                ndi,
                 ..Config::default()
             },
             today: || "2027-01-02".parse().unwrap(),
@@ -356,6 +361,49 @@ fn what_is_off_stays_off_until_it_is_turned_on() {
     );
     server.wall(GREEN);
     server.end();
+}
+
+/// The one that stands in for it is built here, for which Windows has no compiler at hand.
+#[cfg(unix)]
+#[test]
+fn what_is_drawn_goes_over_the_network_until_it_is_turned_off() {
+    let dir = folder();
+    let [library, source] = ["ndi.so", "source"].map(|name| dir.path().join(name));
+    let code = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ndi.c");
+    let mut compiler = std::process::Command::new("cc");
+    compiler.args(["-shared", "-fPIC", "-pthread", "-o"]);
+    let built = compiler.arg(&library).arg(code).status().unwrap();
+    assert!(built.success());
+    let ndi = Ndi {
+        name: source.display().to_string(),
+        library,
+    };
+    let sent = || fs::read_to_string(&source).unwrap_or_default();
+    let until = |is: &dyn Fn(&str) -> bool| {
+        let end = Instant::now() + SOON;
+        while !is(&sent()) {
+            assert!(Instant::now() < end, "it never came: {}", sent());
+            sleep(Duration::from_millis(20));
+        }
+    };
+
+    let server = Server::with(dir.path(), Some(ndi));
+    server.done("start", json!({"scene": "modra"}));
+    // Blue, whole pictures, and that they are sixty a second is said with each.
+    until(&|sent| sent.ends_with("2580x360 RGBX 60/1 kind 1 0,0,255\n"));
+    assert!(!sent().contains("strange") && !sent().contains("end"));
+    for _ in 0..3 {
+        assert_eq!(turn(&server, r#"{"state": "off"}"#).0, 202);
+        assert!(sent().ends_with("\nend\n"));
+        // The library is there for what still works in it.
+        sleep(Duration::from_millis(50));
+        assert!(sent().ends_with("\nend\n"));
+        assert_eq!(turn(&server, r#"{"state": "on"}"#).0, 202);
+        until(&|sent| sent.ends_with(" 0,0,255\n"));
+    }
+    server.end();
+    assert_eq!(sent().matches("end\n").count(), 4);
+    assert!(sent().ends_with("end\n"));
 }
 
 #[test]

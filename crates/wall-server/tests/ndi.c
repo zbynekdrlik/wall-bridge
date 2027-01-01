@@ -1,0 +1,51 @@
+// Stands in for nstack's library: what it is given it writes into the file that the source is named
+// after. As in the real one, a thread of it goes on when the source has ended.
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
+
+typedef struct { const char *name, *groups; bool clock_video, clock_audio; } Wanted;
+typedef struct {
+    int width, height;
+    uint32_t points;
+    int rate, of_seconds;
+    float aspect;
+    int kind;
+    int64_t timecode;
+    const uint8_t *data;
+    int stride;
+    const char *metadata;
+    int64_t timestamp;
+} Frame;
+
+static volatile int turns;
+
+static void *turn(void *nothing) {
+    for (;;) { turns++; usleep(1000); }
+    return nothing;
+}
+
+bool NDIlib_initialize(void) {
+    pthread_t thread;
+    return pthread_create(&thread, NULL, turn, NULL) == 0;
+}
+
+void *NDIlib_send_create(const Wanted *wanted) {
+    FILE *file = fopen(wanted->name, "a");
+    if (file && (wanted->groups || wanted->clock_video || wanted->clock_audio)) fputs("strange\n", file);
+    return file;
+}
+
+void NDIlib_send_send_video_v2(void *source, const Frame *frame) {
+    const uint8_t *last = frame->data + (frame->height - 1) * (size_t)frame->stride + (frame->width - 1) * 4;
+    fprintf(source, "%dx%d %.4s %d/%d kind %d %d,%d,%d\n", frame->width, frame->height,
+            (const char *)&frame->points, frame->rate, frame->of_seconds, frame->kind, last[0], last[1], last[2]);
+    fflush(source);
+}
+
+void NDIlib_send_destroy(void *source) {
+    fputs("end\n", source);
+    fclose(source);
+}
