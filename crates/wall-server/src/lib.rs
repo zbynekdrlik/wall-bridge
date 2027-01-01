@@ -30,6 +30,7 @@ mod views;
 
 use anyhow::Context;
 use axum::Router;
+use axum::serve::ListenerExt;
 use config::{Config, Tls};
 use draw::Tools;
 use films::Films;
@@ -50,7 +51,7 @@ use store::Store;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use views::Views;
 use wall_core::{Day, Said};
 use wstack_https::{Https, Site, Store as Secrets};
@@ -182,6 +183,13 @@ pub async fn run(
         told,
     );
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
+    // A change and the answer that it is done are two small messages. Otherwise the system holds the second
+    // one back until the page has confirmed the first: 40 ms on Linux. `wstack_https` does it by itself.
+    let listener = listener.tap_io(|stream| {
+        if let Err(why) = stream.set_nodelay(true) {
+            warn!(%why, "answers to this connection come late");
+        }
+    });
     let done = tokio::select! {
         served = axum::serve(listener, service).into_future() => served.context("the network"),
         drawn = &mut broken => drawn.context("the wall broke down").and_then(|done| done),
