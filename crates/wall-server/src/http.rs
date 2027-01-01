@@ -12,15 +12,17 @@ use aide::openapi::Info;
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State as Shared};
 use axum::http::StatusCode;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST};
+use axum::http::uri::Authority;
+use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, put};
+use axum::routing::{any_service, get, put};
 use axum::{Json, Router};
 use rig_service::{PowerState, state_from_json};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -186,6 +188,29 @@ async fn page(request: Request) -> Response {
     answer.unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
+/// What no page needs is not there under a public name: that way leads through a tunnel, which ends on
+/// this computer, so the address of who asks says nothing.
+async fn near(request: Request, next: Next) -> Response {
+    let host = request.headers().get(HOST);
+    let host = host.and_then(|host| host.to_str().ok()?.parse::<Authority>().ok());
+    if host.is_some_and(|host| is_near(host.host())) {
+        return next.run(request).await;
+    }
+    Refused::not_found("this is only for the same network").into_response()
+}
+
+/// A name that is given out only in the network of the hall.
+fn is_near(host: &str) -> bool {
+    let address = host.trim_start_matches('[').trim_end_matches(']');
+    let end = host.rsplit_once('.').map(|(_, end)| end);
+    address.parse::<IpAddr>().is_ok()
+        || end.is_none_or(|end| {
+            ["lan", "local"]
+                .iter()
+                .any(|of| end.eq_ignore_ascii_case(of))
+        })
+}
+
 /// Only for the installer, which runs on the same computer.
 async fn stop(
     Shared(own): Shared<Own>,
@@ -247,7 +272,7 @@ pub fn router(
             put_with(bring, |op| op.summary("A part of a new film"))
                 .layer(DefaultBodyLimit::max(PART)),
         )
-        .route("/stop", axum::routing::post(stop))
+        .route("/stop", axum::routing::post(stop).layer(from_fn(near)))
         .with_state(own);
     let about = Info {
         title: "wall-bridge".into(),
@@ -266,7 +291,7 @@ pub fn router(
         .with_state(turning)
         .route("/api/status", get(status))
         .with_state((rig, link))
-        .route_service("/mcp", tools)
+        .route("/mcp", any_service(tools).layer(from_fn(near)))
         .fallback(page);
     door.router(about, own, beside)
 }

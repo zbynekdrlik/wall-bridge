@@ -13,7 +13,7 @@ use film_source::write::{Loop, alike, plain};
 use folder::{SCENE, folder};
 use serde_json::{Value, json};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::mpsc::{Sender, TryRecvError, channel};
@@ -670,6 +670,54 @@ fn it_ends_when_the_same_computer_asks_for_it() {
     let server = Server::start(dir.path());
     ureq::post(server.url("/stop")).send_empty().unwrap();
     ends(server.thread);
+}
+
+/// The number of the answer when somebody opens the page under this name, and which page asks.
+fn answer(server: &Server, ask: &str, host: &str, page: Option<&str>) -> u16 {
+    let mut stream = TcpStream::connect(server.address).unwrap();
+    let origin = page.map_or(String::new(), |page| format!("Origin: {page}\r\n"));
+    write!(
+        stream,
+        "{ask} HTTP/1.1\r\nHost: {host}\r\n{origin}Connection: Upgrade\r\nUpgrade: websocket\r\n\
+         Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+         Content-Length: 0\r\n\r\n"
+    )
+    .unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    line.split(' ').nth(1).unwrap().parse().unwrap()
+}
+
+/// Over its public name the page comes through a tunnel, which ends on the same computer.
+#[test]
+fn under_its_public_name_there_is_only_what_the_page_needs() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    const PUBLIC: &str = "wallsnv.newlevel.media";
+    let from = |page: &str| answer(&server, "GET /api/v1/ws", PUBLIC, Some(page));
+    assert_eq!(from("https://wallsnv.newlevel.media"), 101);
+    assert_eq!(from("https://example.com"), 403);
+    assert_eq!(answer(&server, "GET /", PUBLIC, None), 200);
+    for host in [
+        PUBLIC,
+        "wallsnv.newlevel.media:443",
+        "example.com",
+        "lan.com",
+    ] {
+        for ask in ["POST /mcp", "GET /mcp", "POST /api/v1/stop"] {
+            assert_eq!(answer(&server, ask, host, None), 404, "{ask} {host}");
+        }
+    }
+    for host in [
+        "songs-snv.lan:8930",
+        "songs-snv",
+        "SONGS-SNV.local",
+        "10.77.9.26:8930",
+        "[::1]:8930",
+    ] {
+        assert_ne!(answer(&server, "POST /mcp", host, None), 404, "{host}");
+    }
+    server.end();
 }
 
 #[test]
