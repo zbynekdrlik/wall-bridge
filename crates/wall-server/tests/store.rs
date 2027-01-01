@@ -316,6 +316,46 @@ fn a_file_that_is_broken_at_the_start_comes_from_the_old_ones() {
     assert_eq!(last, "[uvit");
 }
 
+/// Somebody breaks a file by hand, and then the program starts anew.
+#[test]
+fn a_file_that_broke_while_the_program_ran_is_good_again_after_a_restart() {
+    let dir = folder();
+    let sources = dir.path().join("sources.toml");
+    fs::write(&sources, "presenter = \"ws://a\"\n").unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    fs::write(&sources, "presenter = ").unwrap();
+    fs::write(dir.path().join("scenes/uvitanie.toml"), "name = ").unwrap();
+    for _ in 0..3 {
+        store.look_again();
+    }
+    let was = store.now();
+    drop(store);
+    let book = Store::open(dir.path()).unwrap().now();
+    assert_eq!(book.scenes, was.scenes);
+    assert_eq!(book.sources.presenter.as_deref(), Some("ws://a"));
+    assert_eq!(book.troubles.len(), 2);
+    // Once, and not every two seconds.
+    assert_eq!(old(dir.path(), "scenes-uvitanie.").len(), 1);
+}
+
+#[test]
+fn who_saves_the_same_again_is_not_refused() {
+    let dir = folder();
+    let store = Store::open(dir.path()).unwrap();
+    for _ in 0..2 {
+        choose(&store, "nadpis", "POKOJ", None).unwrap();
+    }
+    let was = store.now().look.styles["nadpis"].clone();
+    let large = Style {
+        size: 99.0,
+        ..was.clone()
+    };
+    for _ in 0..2 {
+        store.style("nadpis", large.clone(), &was).unwrap();
+    }
+    assert_eq!(store.now().look.styles["nadpis"], large);
+}
+
 #[test]
 fn what_is_wrong_in_a_scene_is_told_and_the_scene_is_there() {
     let dir = folder();

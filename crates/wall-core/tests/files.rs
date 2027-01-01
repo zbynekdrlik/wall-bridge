@@ -363,16 +363,58 @@ fn the_canvas_is_three_screens() {
     assert_eq!(wall_core::SCREEN, 860.0);
 }
 
+/// A rehearsal on Saturday has what is prepared for Sunday. But what somebody prepared for a later
+/// Sunday never comes before its time: that was so until 1.1.2027, when nothing was saved for today.
 #[test]
-fn a_scene_is_started_for_the_next_day_that_was_prepared() {
-    let days = days();
-    let prepared: Vec<Day> = days.0.keys().copied().collect();
-    let (first, last) = (prepared[0], *prepared.last().unwrap());
-    assert_eq!(days.next(day("2020-01-01")), first);
-    assert_eq!(days.next(first), first);
-    assert_eq!(days.next(last), last);
-    // Nothing is prepared after that.
-    assert_eq!(days.next(day("2099-01-01")), day("2099-01-01"));
+fn a_scene_is_started_for_the_next_day_that_was_prepared_but_not_after_sunday() {
+    let prepared = |days: &[&str]| -> Days {
+        let days = days.iter().map(|at| (day(at), Prepared::default()));
+        days.collect()
+    };
+    for (days, today, wanted) in [
+        (
+            &["2026-12-27", "2027-01-03"][..],
+            "2027-01-02",
+            "2027-01-03",
+        ),
+        (&["2027-01-03"], "2027-01-03", "2027-01-03"),
+        (&["2026-12-27", "2027-01-10"], "2027-01-03", "2027-01-03"),
+        (&["2027-01-10"], "2027-01-02", "2027-01-02"),
+        (&["2027-01-06", "2027-01-10"], "2027-01-05", "2027-01-06"),
+        (&["2027-01-03"], "2027-01-04", "2027-01-04"),
+        (&[], "2027-01-02", "2027-01-02"),
+    ] {
+        let next = prepared(days).next(day(today));
+        assert_eq!(next, day(wanted), "{days:?} on {today}");
+    }
+}
+
+/// With them the letters end the program, and after every start again.
+#[test]
+fn a_look_with_a_number_that_nobody_can_draw_is_refused() {
+    let look = |style: &str| {
+        let text = format!("[style.a]\nfont = \"a.ttf\"\n{style}\n");
+        toml::from_str::<Look>(&text)
+    };
+    assert!(look("size = 90\nline = 1.1").is_ok());
+    for style in [
+        "size = inf",
+        "size = nan",
+        "size = 1e39",
+        "size = 1e9",
+        "size = 0",
+        "size = -5",
+        "size = 90\nline = inf",
+        "size = 90\nline = -1e5",
+        "size = 90\noutline = { width = inf, colour = \"#000000\" }",
+        "size = 90\nshadow = { right = nan, down = 1, blur = 1, colour = \"#000000\", share = 1 }",
+        "size = 90\nshadow = { right = 1, down = inf, blur = 1, colour = \"#000000\", share = 1 }",
+        "size = 90\nshadow = { right = 1, down = 1, blur = inf, colour = \"#000000\", share = 1 }",
+        "size = 90\nshadow = { right = 1, down = 1, blur = 1, colour = \"#000000\", share = inf }",
+    ] {
+        assert!(look(style).is_err(), "{style}");
+    }
+    assert!(toml::from_str::<Look>("seam = inf").is_err());
 }
 
 #[test]

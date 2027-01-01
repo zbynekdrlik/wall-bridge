@@ -1,5 +1,6 @@
 // Stands in for nstack's library: what it is given it writes into the file that the source is named
-// after. As in the real one, a thread of it goes on when the source has ended.
+// after. As in the real one, a thread of it goes on when the source has ended. As long as there is a file
+// with ".hang" behind that name, a call to send does not come back.
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -22,6 +23,7 @@ typedef struct {
 } Frame;
 
 static volatile int turns;
+static char hang[4096];
 
 static void *turn(void *nothing) {
     for (;;) { turns++; usleep(1000); }
@@ -35,6 +37,7 @@ bool NDIlib_initialize(void) {
 
 void *NDIlib_send_create(const Wanted *wanted) {
     FILE *file = fopen(wanted->name, "a");
+    snprintf(hang, sizeof hang, "%s.hang", wanted->name);
     const char *keep_off = getenv("NSTACK_KEEP_OFF");
     if (file && keep_off) fprintf(file, "not in %s\n", keep_off);
     if (file && (wanted->groups || wanted->clock_video || wanted->clock_audio)) fputs("strange\n", file);
@@ -46,6 +49,7 @@ void NDIlib_send_send_video_v2(void *source, const Frame *frame) {
     fprintf(source, "%dx%d %.4s %d/%d kind %d %d,%d,%d\n", frame->width, frame->height,
             (const char *)&frame->points, frame->rate, frame->of_seconds, frame->kind, last[0], last[1], last[2]);
     fflush(source);
+    while (access(hang, F_OK) == 0) usleep(1000);
 }
 
 void NDIlib_send_destroy(void *source) {

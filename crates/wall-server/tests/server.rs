@@ -19,6 +19,7 @@ use std::sync::mpsc::{Sender, TryRecvError, channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
+use tempfile::TempDir;
 use tokio::net::TcpListener as Listener;
 use tokio::sync::oneshot;
 use wall_server::config::{Config, Ndi};
@@ -405,6 +406,104 @@ fn what_is_drawn_goes_over_the_network_until_it_is_turned_off() {
     assert!(sent().ends_with("end\n"));
 }
 
+/// cam3 shows the last picture that it got until there is a new one.
+#[cfg(unix)]
+#[test]
+fn after_a_restart_nothing_goes_out_before_the_scene_is_there() {
+    let dir = folder();
+    let source = dir.path().join("source");
+    let library = ndi::library(dir.path());
+    let ndi = || Ndi {
+        name: source.display().to_string(),
+        library: library.clone(),
+        keep_off: None,
+    };
+    let server = Server::with(dir.path(), Some(ndi()));
+    server.done("start", json!({"scene": "kazen"}));
+    server.wall(RED);
+    server.end();
+    fs::write(&source, "").unwrap();
+    let server = Server::with(dir.path(), Some(ndi()));
+    server.wall(RED);
+    server.end();
+    let sent = fs::read_to_string(&source).unwrap();
+    let first = sent.lines().next().unwrap();
+    assert!(first.ends_with(" 255,0,0"), "{first}");
+}
+
+#[cfg(unix)]
+#[test]
+fn when_no_picture_goes_out_any_more_the_rig_is_told() {
+    let dir = folder();
+    let source = dir.path().join("source");
+    let ndi = Ndi {
+        name: source.display().to_string(),
+        library: ndi::library(dir.path()),
+        keep_off: None,
+    };
+    let server = Server::with(dir.path(), Some(ndi));
+    let until = |health: &str| {
+        let end = Instant::now() + SOON;
+        loop {
+            let status = server.status();
+            if status["health"] == health {
+                return status;
+            }
+            assert!(Instant::now() < end, "{status}");
+            sleep(Duration::from_millis(50));
+        }
+    };
+    until("ok");
+    // The library does not come back from a call.
+    let hang = dir.path().join("source.hang");
+    fs::write(&hang, "").unwrap();
+    let status = until("bad");
+    assert_eq!(status["problems"], json!(["obraz sa zastavil"]));
+    fs::remove_file(hang).unwrap();
+    until("ok");
+    server.end();
+}
+
+#[test]
+fn a_film_and_a_font_that_come_later_are_taken_when_the_scene_is_asked_for_again() {
+    let dir = folder();
+    let files = ["media/red.mov", "fonts/Anton-Regular.ttf"].map(|file| {
+        let path = dir.path().join(file);
+        let bytes = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        (path, bytes)
+    });
+    let server = Server::start(dir.path());
+    server.choose("2027-01-02", "nazov", "AMEN", None);
+    server.done("start", json!({"scene": "kazen"}));
+    server.until(|state| state["troubles"].as_array().unwrap().len() == 2);
+    for (path, bytes) in files {
+        fs::write(path, bytes).unwrap();
+    }
+    server.done("again", json!({}));
+    server.wall_with(RED, |wall| wall.letters() > 1000);
+    server.until(|state| state["troubles"] == json!([]));
+    server.end();
+}
+
+#[test]
+fn a_film_that_is_damaged_further_on_is_told_and_stays_where_it_was() {
+    let dir = folder();
+    let path = dir.path().join("media/red.mov");
+    let mut bytes = fs::read(&path).unwrap();
+    // Each picture begins with the name of its kind.
+    let mut begins = (0..bytes.len()).filter(|at| bytes[*at..].starts_with(b"1TXD"));
+    let second = begins.nth(1).unwrap();
+    bytes[second] = b'X';
+    fs::write(path, bytes).unwrap();
+    let server = Server::start(dir.path());
+    server.done("start", json!({"scene": "kazen"}));
+    let state = server.until(|state| state["troubles"] != json!([]));
+    assert_eq!(state["troubles"][0]["place"], "film");
+    server.wall(RED);
+    server.end();
+}
+
 #[test]
 fn what_cannot_be_done_says_why() {
     let dir = folder();
@@ -434,6 +533,12 @@ fn what_cannot_be_done_says_why() {
     let (status, why, _) = code(server.ask("choose", strange));
     assert_eq!((status, &*why), (404, "not_found"));
     let (status, why, _) = code(server.ask("explode", json!({})));
+    assert_eq!((status, &*why), (400, "bad_request"));
+    let was = server.state()["look"]["style"]["nadpis"].clone();
+    let mut to = was.clone();
+    to["size"] = json!(1e39);
+    let endless = json!({"style": "nadpis", "to": to, "was": was});
+    let (status, why, _) = code(server.ask("style", endless));
     assert_eq!((status, &*why), (400, "bad_request"));
     let still = ureq::get(server.url("/still/2027-01-03/nic")).call();
     assert!(
@@ -646,15 +751,19 @@ fn presenter(stream: TcpStream) -> Sender<Value> {
     say
 }
 
-#[test]
-fn a_verse_of_presenter_is_on_the_wall_until_it_goes() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
+fn verse(text: &str) -> Value {
+    json!({"type": "bible_slide", "output": {
+        "mainText": text, "mainReference": "", "secondaryText": "", "secondaryReference": "",
+    }})
+}
+
+/// With the scene `modlitba`, which has the verse of Presenter at this address.
+fn folder_with_a_verse(presenter: SocketAddr) -> TempDir {
     let dir = folder();
     let write = |file: &str, text: &str| fs::write(dir.path().join(file), text).unwrap();
     write(
         "sources.toml",
-        &format!("presenter = \"ws://{address}/live/ws\"\n"),
+        &format!("presenter = \"ws://{presenter}/live/ws\"\n"),
     );
     let scene = SCENE.replace("text = \"\"", "words = \"verse\"");
     let scene = scene.replacen("prepared = true\n\n", "\n", 1);
@@ -662,14 +771,40 @@ fn a_verse_of_presenter_is_on_the_wall_until_it_goes() {
         "scenes/modlitba.toml",
         scene.strip_suffix("prepared = true\n").unwrap(),
     );
+    dir
+}
+
+/// Presenter tells only what is on. While the wall was off nobody heard that the verse went.
+#[test]
+fn a_verse_from_before_it_was_turned_off_does_not_come_back() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dir = folder_with_a_verse(listener.local_addr().unwrap());
+    let server = Server::start(dir.path());
+    let before = presenter(called(&listener));
+    before.send(verse("POKOJ")).unwrap();
+    server.done("start", json!({"scene": "modlitba"}));
+    server.wall_with(RED, |wall| wall.letters() > 1000);
+    turn(&server, r#"{"state": "off"}"#);
+    drop(before);
+    sleep(Duration::from_millis(200));
+    turn(&server, r#"{"state": "on"}"#);
+    let _now = presenter(called(&listener));
+    server.wall(RED);
+    for _ in 0..20 {
+        sleep(Duration::from_millis(100));
+        assert_eq!(server.picture("/wall.jpg").letters(), 0);
+    }
+    server.end();
+}
+
+#[test]
+fn a_verse_of_presenter_is_on_the_wall_until_it_goes() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let dir = folder_with_a_verse(address);
     let server = Server::start(dir.path());
     let presenter = presenter(called(&listener));
     let says = |message: Value| presenter.send(message).unwrap();
-    let verse = |text: &str| {
-        json!({"type": "bible_slide", "output": {
-            "mainText": text, "mainReference": "", "secondaryText": "", "secondaryReference": "",
-        }})
-    };
     says(verse("POKOJ"));
     server.done("start", json!({"scene": "modlitba"}));
     server.wall_with(RED, |wall| wall.letters() > 1000);

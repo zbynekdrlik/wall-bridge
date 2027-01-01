@@ -208,6 +208,29 @@ fn a_part_that_does_not_fit_is_refused() {
     assert_eq!(kit.left(), ["a.mp4"]);
 }
 
+/// Only the answer was lost, so who sends does not know that all of it is here.
+#[test]
+fn the_last_part_can_come_twice_and_makes_one_film() {
+    let kit = kit();
+    let bytes = film("testsrc=s=64x32:r=30:d=0.2", "a.mp4");
+    let (of, half) = (bytes.len() as u64, bytes.len() / 2);
+    let last = || kit.films.take("a.mp4", half as u64, of, &bytes[half..]);
+    let whole = || kit.films.take("b.mp4", 0, of, &bytes);
+    assert!(!kit.films.take("a.mp4", 0, of, &bytes[..half]).unwrap());
+    assert!(last().unwrap() && whole().unwrap());
+    // While it waits for ffmpeg, and when it is done.
+    assert!(!last().unwrap() && !whole().unwrap());
+    kit.films.convert("a.mp4");
+    kit.films.convert("b.mp4");
+    assert!(!last().unwrap() && !whole().unwrap());
+    assert_eq!(kit.arriving(), []);
+    let media = ["a.mov", "b.mov", "green.mov", "red.mov"];
+    assert_eq!(kit.store.now().media, media);
+    // Another file of this name is another film.
+    assert!(!kit.films.take("b.mp4", 0, of, &bytes[..half]).unwrap());
+    assert_eq!(kit.arriving().len(), 1);
+}
+
 #[test]
 fn a_film_can_begin_again_with_another_size() {
     let kit = kit();
