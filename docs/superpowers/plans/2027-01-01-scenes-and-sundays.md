@@ -122,13 +122,14 @@ Two modes as in the mockup, `Príprava` and `Naživo`. Preparation: the scenes a
 
 ### Task 7: a new film
 
-**Files:** `crates/wall-server/src/convert.rs`, tests in `crates/wall-server/tests/convert.rs`.
+**Files:** `crates/wall-server/src/films.rs`, tests in `crates/wall-server/tests/films.rs`; the page's part in `crates/wall-ui/src/bring.rs`.
 
 A film that is sent to the page is converted by `ffmpeg` to DXV, 30 a second, at most 3840 wide, without sound and with its picture starting at 0 (`.claude/rules/snv-windows.md`, "A film whose picture starts after 0"), at idle priority, one at a time; its progress is in the state. What is DXV already is only copied.
 
-- [ ] Look first at what wall-songs or vstack has for it; if one of them has it, it is pinned instead.
-- [ ] Tests with a small film made by `ffmpeg` in the test: it plays afterwards; a file that is no film is refused with a sentence in Slovak; a restart in the middle leaves no half film.
-- [ ] See them fail, write it, see them pass, commit.
+- [x] Look first at what wall-songs or vstack has for it; if one of them has it, it is pinned instead. None has one; the operator's own script on songs-snv makes films by hand.
+- [x] Tests with a small film made by `ffmpeg` in the test: it plays afterwards; a file that is no film is refused with a sentence in Slovak; a restart in the middle leaves no half film.
+- [x] See them fail, write it, see them pass, commit. `ffmpeg` must be version 8 or later: 7 writes films that nobody can read when a side is no multiple of 16.
+- [ ] The installation on songs-snv brings such an `ffmpeg` and names it with `--ffmpeg` (step 4 of the design).
 
 ### Task 8: the scenes of `Bridge`
 

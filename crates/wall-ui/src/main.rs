@@ -1,11 +1,13 @@
 //! The page of the wall. In the preparation nothing touches the wall; live, every scene is a button.
 
+mod bring;
 mod draft;
 mod field;
 mod live;
 mod prepare;
 mod words;
 
+use bring::Waiting;
 use draft::{Drafts, Letters, Spot};
 use leptos::prelude::*;
 use live::Live;
@@ -23,6 +25,7 @@ pub struct Page {
     pub remote: Remote<Wall>,
     pub choices: Drafts<Spot>,
     pub styles: Drafts<Letters>,
+    pub waiting: Waiting,
     pub is_live: RwSignal<bool>,
     /// That is prepared for.
     pub day: RwSignal<Day>,
@@ -190,6 +193,7 @@ fn App() -> impl IntoView {
         remote,
         choices: Drafts::new(remote, said),
         styles: Drafts::new(remote, said),
+        waiting: Waiting::new(),
         is_live: RwSignal::new(false),
         day: RwSignal::new(today().sunday()),
         chosen: RwSignal::new(None),

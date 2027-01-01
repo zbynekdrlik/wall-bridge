@@ -1,7 +1,7 @@
 //! What the page makes of the state: words, and the address of a picture.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use wall_api::{Named, State};
+use wall_api::{Arriving, Named, State, Step};
 use wall_core::{Day, Element, Source};
 
 /// Such as `nedeľa 3. 1.`
@@ -16,6 +16,19 @@ pub fn day(day: Day) -> String {
 /// The name of a file without its end.
 pub fn title(file: &str) -> &str {
     file.rsplit_once('.').map_or(file, |(title, _)| title)
+}
+
+/// How far a new film is.
+pub fn arriving(one: &Arriving) -> String {
+    if let Some(trouble) = &one.trouble {
+        return trouble.clone();
+    }
+    let part = (one.part * 100.0).floor();
+    match one.step {
+        Step::Coming => format!("nahráva sa, {part} %"),
+        Step::Converting if part > 0.0 => format!("prerába sa, {part} %"),
+        Step::Converting => "čaká na prerobenie".into(),
+    }
 }
 
 /// How far the preparation of a scene is.
@@ -158,6 +171,22 @@ mod tests {
         assert_eq!(day(at("2027-01-03")), "nedeľa 3. 1.");
         assert_eq!(day(at("2026-12-26")), "sobota 26. 12.");
         assert_eq!((title("a.b.mov"), title("a")), ("a.b", "a"));
+    }
+
+    #[test]
+    fn a_new_film_tells_how_far_it_is() {
+        let of = |step, part, trouble: Option<&str>| {
+            arriving(&Arriving {
+                file: "a.mp4".into(),
+                step,
+                part,
+                trouble: trouble.map(str::to_owned),
+            })
+        };
+        assert_eq!(of(Step::Coming, 0.435, None), "nahráva sa, 43 %");
+        assert_eq!(of(Step::Converting, 0.0, None), "čaká na prerobenie");
+        assert_eq!(of(Step::Converting, 0.999, None), "prerába sa, 99 %");
+        assert_eq!(of(Step::Coming, 0.5, Some("prerušilo sa")), "prerušilo sa");
     }
 
     #[test]

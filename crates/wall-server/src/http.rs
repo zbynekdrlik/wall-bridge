@@ -2,14 +2,15 @@
 //! the pictures.
 
 use crate::draw::SIZE;
+use crate::films::{Films, NoPart};
 use crate::owner;
 use crate::stills::Asked;
 use crate::store::Store;
 use aide::axum::ApiRouter;
-use aide::axum::routing::{get_with, post_with};
+use aide::axum::routing::{get_with, post_with, put_with};
 use aide::openapi::Info;
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, Request, State as Shared};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State as Shared};
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
@@ -37,6 +38,8 @@ const QUALITY: u8 = 85;
 const FRESH: Duration = Duration::from_millis(400);
 /// A still waits for those before it, and for its films.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// A part of a film that the page sends may have so many bytes.
+const PART: usize = 16 << 20;
 
 /// Where pictures come from.
 #[derive(Clone)]
@@ -98,6 +101,7 @@ fn picture(packed: Bytes, kept: &'static str) -> Response {
 struct Own {
     door: Door<Wall>,
     store: Arc<Store>,
+    films: Arc<Films>,
     pictures: Pictures,
     end: Arc<Mutex<Option<oneshot::Sender<()>>>>,
 }
@@ -112,6 +116,15 @@ struct Which {
 #[derive(Deserialize, JsonSchema)]
 struct Name {
     file: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Part {
+    file: String,
+    /// It begins at this byte of the film.
+    from: u64,
+    /// So many the whole film has.
+    of: u64,
 }
 
 type Answer = Result<Response, Failed<Code>>;
@@ -175,6 +188,29 @@ async fn medium(Shared(own): Shared<Own>, Place(Name { file }): Place<Name>) -> 
         elements: vec![alone],
     };
     still(&own, file, alone, Arc::default()).await
+}
+
+/// A film comes, one part after the other. How it goes on is in the state.
+async fn bring(
+    Shared(own): Shared<Own>,
+    Place(Part { file, from, of }): Place<Part>,
+    part: Bytes,
+) -> Result<(), Failed<Code>> {
+    let (films, name) = (own.films.clone(), file.clone());
+    let taken = tokio::task::spawn_blocking(move || films.take(&name, from, of, &part)).await;
+    let taken = taken.map_err(|_| unavailable("the part was not written"))?;
+    let is_all = taken.map_err(|why| {
+        let code = match why {
+            NoPart::Name(_) => Code::BadRequest,
+            NoPart::Order => Code::Changed,
+            NoPart::File(_) => Code::NotSaved,
+        };
+        Failed::new(code, why.to_string())
+    })?;
+    if is_all {
+        tokio::task::spawn_blocking(move || own.films.convert(&file));
+    }
+    Ok(())
 }
 
 async fn still(own: &Own, what: String, scene: Scene, look: Arc<Look>) -> Answer {
@@ -247,6 +283,7 @@ async fn stop(
 pub fn router(
     link: Link<Wall>,
     store: Arc<Store>,
+    films: Arc<Films>,
     pictures: Pictures,
     end: oneshot::Sender<()>,
 ) -> Router {
@@ -254,6 +291,7 @@ pub fn router(
     let own = Own {
         door: door.clone(),
         store,
+        films,
         pictures,
         end: Arc::new(Mutex::new(Some(end))),
     };
@@ -277,6 +315,11 @@ pub fn router(
             get_with(medium, |op| {
                 op.summary("A film alone, as the wall shows it")
             }),
+        )
+        .api_route(
+            "/media/{file}/{from}/{of}",
+            put_with(bring, |op| op.summary("A part of a new film"))
+                .layer(DefaultBodyLimit::max(PART)),
         )
         .route("/stop", axum::routing::post(stop))
         .with_state(own);

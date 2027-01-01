@@ -47,6 +47,12 @@ main.old { opacity: .5; }
 .films .wall img { object-fit: cover; }
 .films [aria-pressed="true"] { color: var(--text); font-weight: 600; }
 .films [aria-pressed="true"] .wall { outline: 2px solid var(--accent); outline-offset: 1px; }
+.bring { position: relative; display: grid; place-items: center; min-height: 84px; padding: 12px; border: 2px dashed var(--line); border-radius: var(--round-panel); color: var(--soft); text-align: center; font-size: var(--text-base); cursor: pointer; }
+.bring:hover, .bring:focus-within { border-color: var(--accent); color: var(--text); }
+/* It lies over all of it, and so the browser itself takes what is dropped here. */
+.bring input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.part .arriving { margin: 10px 0; padding: 0; list-style: none; }
+.arriving .bad { color: var(--warn); }
 .style { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
 .style:first-of-type { border-top: 0; }
 .style > b { flex: 1 1 100%; font-size: var(--text-base); }

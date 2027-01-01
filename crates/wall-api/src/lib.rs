@@ -41,6 +41,8 @@ pub struct State {
     pub media: Vec<String>,
     /// The files of letters that a style can have.
     pub fonts: Vec<String>,
+    /// What somebody sends to the page, until it can be chosen.
+    pub arriving: Vec<Arriving>,
     /// What is not as it should be. Empty when all is well.
     pub troubles: Vec<Trouble>,
     pub output: Output,
@@ -79,6 +81,28 @@ pub struct Trouble {
     pub place: String,
     /// In Slovak, for people.
     pub what: String,
+}
+
+/// A film or a still on its way into the menu.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct Arriving {
+    pub file: String,
+    pub step: Step,
+    /// So much of this step is done, from 0 to 1.
+    pub part: f32,
+    /// In Slovak, for people: why it will not come.
+    pub trouble: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum Step {
+    /// Its parts come from the page.
+    Coming,
+    /// It is made into what the card can read, or waits for that.
+    Converting,
 }
 
 /// How the pictures went out in the last ten seconds.

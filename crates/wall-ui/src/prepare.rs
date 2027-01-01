@@ -69,6 +69,7 @@ pub fn Prepare() -> impl IntoView {
         <crate::Troubles />
         <div class="parts">
             {move || current.get().map(|scene| view! { <Parts scene /> })}
+            <crate::bring::NewFilm />
             <Look />
         </div>
     }

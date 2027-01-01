@@ -3,7 +3,7 @@
 use film_source::Kind;
 use film_source::write::{Loop, alike, plain};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 pub const SCENE: &str = r##"
@@ -41,6 +41,11 @@ const LOOK: &str = r##"
 font = "Anton-Regular.ttf"
 size = 200
 "##;
+
+/// One that writes DXV well: version 8 or later. Ubuntu's is older, see CLAUDE.md.
+pub fn ffmpeg() -> PathBuf {
+    std::env::var_os("WALL_FFMPEG").map_or("ffmpeg".into(), PathBuf::from)
+}
 
 pub fn folder() -> TempDir {
     let dir = tempfile::tempdir().unwrap();

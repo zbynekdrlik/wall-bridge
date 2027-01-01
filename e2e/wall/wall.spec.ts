@@ -1,5 +1,6 @@
 import { test as base, expect, Page } from "@playwright/test";
-import { readFileSync } from "fs";
+import { execFileSync } from "child_process";
+import { readFileSync, writeFileSync } from "fs";
 
 // The workspace version, as the page must show it (v<semver>).
 const version = /\[workspace\.package\][^[]*?version\s*=\s*"([^"]+)"/s.exec(
@@ -87,7 +88,7 @@ test("what is prepared changes the preview, and the wall only when somebody asks
   await prepareFor(page, "2031-03-02");
   await expectColour(page, preview(page), RED);
   const before = await preview(page)();
-  await page.getByRole("region", { name: "film" }).getByRole("button", { name: "green" }).click();
+  await page.getByRole("region", { name: "film", exact: true }).getByRole("button", { name: "green" }).click();
   await expectColour(page, preview(page), GREEN);
   await page.getByLabel("nazov").fill("POKOJ\nA RADOSŤ");
   await expect
@@ -111,7 +112,7 @@ test("what is prepared changes the preview, and the wall only when somebody asks
 
   // A change waits for a person.
   await page.getByRole("button", { name: "Príprava" }).click();
-  await page.getByRole("region", { name: "film" }).getByRole("button", { name: "red" }).click();
+  await page.getByRole("region", { name: "film", exact: true }).getByRole("button", { name: "red" }).click();
   await expectColour(page, preview(page), RED);
   await page.getByRole("button", { name: "Naživo" }).click();
   const show = page.getByRole("button", { name: "Ukázať zmeny na stene" });
@@ -197,6 +198,36 @@ test("what was written is not lost when the program is away", async ({ page, com
   await expect(page.getByText("neuložené")).toBeHidden();
   // The browser itself writes of connections that failed.
   complaints.splice(0);
+});
+
+test("a new film comes from the computer of who prepares", async ({ page, complaints }, info) => {
+  const [film, none] = [info.outputPath("Veľká zelená.avi"), info.outputPath("zlé.mp4")];
+  // Large enough for three parts.
+  const green = ["-f", "lavfi", "-i", "color=lime:s=640x360:r=25:d=1", "-c:v", "rawvideo", "-pix_fmt", "bgr24"];
+  execFileSync(process.env.WALL_FFMPEG ?? "ffmpeg", ["-v", "error", "-y", ...green, film]);
+  writeFileSync(none, "no film at all");
+  const parts: string[] = [];
+  await page.route("**/api/v1/media/*/*/*", async (route) => {
+    parts.push(new URL(route.request().url()).pathname.split("/")[5]);
+    // The network is away for the second one.
+    await (parts.length === 2 ? route.abort() : route.continue());
+  });
+  await prepareFor(page, "2036-01-06");
+  const add = page.getByRole("region", { name: "Pridať film" });
+  await add.getByLabel("Pridať film alebo obrázok").setInputFiles([film, none]);
+  await expect(add.getByText("Veľká zelená.avi")).toBeVisible();
+  await expect(add.getByRole("listitem").filter({ hasText: "zlé.mp4" })).toContainText(
+    "V tomto súbore nie je video ani obrázok",
+    { timeout: 20_000 },
+  );
+  const part = 8 * 1024 * 1024;
+  expect(parts).toEqual([0, part, part, 2 * part, 0].map(String));
+  const films = page.getByRole("region", { name: "film", exact: true });
+  await films.getByRole("button", { name: "Veľká zelená" }).click();
+  await expect(add.getByText("Veľká zelená.avi")).toBeHidden();
+  await expectColour(page, preview(page), GREEN);
+  // The browser itself writes of a connection that failed.
+  expect(complaints.splice(0)).toHaveLength(1);
 });
 
 test("the look is changed for all scenes at once", async ({ page }) => {

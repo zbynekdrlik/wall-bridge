@@ -21,6 +21,7 @@ async fn main() -> anyhow::Result<()> {
     let settings = Settings {
         data: dir.path().into(),
         ndi: None,
+        ffmpeg: folder::ffmpeg(),
         card: None,
         today: || {
             let today = chrono::Local::now().format("%Y-%m-%d").to_string();

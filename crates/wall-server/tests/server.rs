@@ -37,6 +37,7 @@ impl Server {
         let settings = Settings {
             data: folder.into(),
             ndi: None,
+            ffmpeg: folder::ffmpeg(),
             card: None,
             today: || "2027-01-02".parse().unwrap(),
         };
@@ -241,20 +242,23 @@ fn after_a_restart_the_same_scene_is_there_at_once() {
     server.done("start", json!({"scene": "kazen", "day": "2027-01-10"}));
     server.wall(GREEN);
     server.end();
-    // It would take a minute if it came as it is written.
+    // It would come slowly if it came as it is written.
     let slow = SCENE.replace("fade = 0.1", "fade = 9.0");
     fs::write(dir.path().join("scenes/kazen.toml"), slow).unwrap();
-    let began = Instant::now();
     let server = Server::start(dir.path());
     let state = server.until(|state| state["on"] != Value::Null);
     assert_eq!(state["on"]["scene"], "kazen");
     assert_eq!(state["on"]["day"], "2027-01-10");
-    server.wall(GREEN);
-    assert!(
-        began.elapsed() < Duration::from_secs(8),
-        "{:?}",
-        began.elapsed()
-    );
+    // The first picture that is not dark has all of it.
+    let end = Instant::now() + SOON;
+    let first = loop {
+        let picture = server.picture("/wall.jpg");
+        if !picture.is(10, 10, BLACK) {
+            break picture;
+        }
+        assert!(Instant::now() < end, "it stays dark");
+    };
+    assert!(first.is(10, 10, GREEN), "{:?}", first.at(10, 10));
     server.end();
 
     // A scene that is gone leaves the wall dark, and everything else works.

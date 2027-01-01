@@ -19,7 +19,7 @@ const KEPT: usize = 30;
 const TRIES: usize = 1000;
 const LOOK: &str = "look.toml";
 const NOW: &str = "now.toml";
-const FOLDERS: [&str; 5] = ["scenes", "days", "media", "fonts", "old"];
+const FOLDERS: [&str; 6] = ["scenes", "days", "media", "fonts", "old", "new"];
 const MEDIA: [&str; 4] = ["mov", "png", "jpg", "jpeg"];
 const FONTS: [&str; 2] = ["ttf", "otf"];
 

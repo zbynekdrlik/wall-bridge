@@ -2,11 +2,12 @@
 //! change is told to whoever watches.
 
 use crate::draw::{News, Order, Started};
+use crate::films::One;
 use crate::store::{Book, Kept, SaveError, Store};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::block_in_place;
 use tracing::{info, warn};
 use wall_api::{Code, Command, Named, On, State, Trouble, Wall};
@@ -19,6 +20,7 @@ const WAITING: usize = 256;
 pub struct Owner {
     store: Arc<Store>,
     orders: Sender<Order>,
+    films: watch::Receiver<Vec<One>>,
     today: fn() -> Day,
     state: State,
     /// As everybody knows it.
@@ -30,7 +32,12 @@ pub struct Owner {
 }
 
 impl Owner {
-    pub fn new(store: Arc<Store>, orders: Sender<Order>, today: fn() -> Day) -> Owner {
+    pub fn new(
+        store: Arc<Store>,
+        orders: Sender<Order>,
+        films: watch::Receiver<Vec<One>>,
+        today: fn() -> Day,
+    ) -> Owner {
         let state = State {
             rev: 1,
             version: env!("CARGO_PKG_VERSION").into(),
@@ -41,6 +48,7 @@ impl Owner {
             state,
             store,
             orders,
+            films,
             today,
             changes: broadcast::Sender::new(WAITING),
             on: None,
@@ -70,6 +78,7 @@ impl Owner {
             tokio::select! {
                 Some(request) = requests.recv() => self.answer(request),
                 Ok(()) = changed.changed() => self.look_up(),
+                Ok(()) = self.films.changed() => self.look_up(),
                 Some(news) = heard.recv() => self.hear(news),
                 else => return,
             }
@@ -178,6 +187,9 @@ impl Owner {
         self.state.look = book.look.clone();
         self.state.media.clone_from(&book.media);
         self.state.fonts.clone_from(&book.fonts);
+        let arriving = self.films.borrow_and_update();
+        self.state.arriving = arriving.iter().map(|one| one.told.clone()).collect();
+        drop(arriving);
         let files = book.troubles.iter().map(|trouble| Trouble {
             place: trouble.file.clone(),
             what: trouble.what.clone(),

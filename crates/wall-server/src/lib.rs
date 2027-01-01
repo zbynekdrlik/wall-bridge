@@ -7,6 +7,7 @@
 mod beat;
 mod count;
 mod draw;
+pub mod films;
 mod http;
 mod memory;
 mod ndi;
@@ -16,6 +17,7 @@ mod stills;
 pub mod store;
 
 use anyhow::{Context, anyhow};
+use films::Films;
 use gpu_card::{Card, Wanted};
 use std::future::Future;
 use std::net::SocketAddr;
@@ -32,6 +34,8 @@ use wstack_state::Link;
 
 /// The folder is looked at so often for what was changed by hand.
 const LOOK: Duration = Duration::from_secs(2);
+/// A film of which nothing more comes for so long is given up.
+const SILENCE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -39,6 +43,8 @@ pub struct Settings {
     pub data: PathBuf,
     /// The name of the NDI source, and the library that sends it.
     pub ndi: Option<(String, PathBuf)>,
+    /// The program that makes films into DXV, from version 8 on.
+    pub ffmpeg: PathBuf,
     /// A part of the name of the graphics card, where there are more.
     pub card: Option<String>,
     pub today: fn() -> Day,
@@ -89,17 +95,22 @@ pub async fn run(
     };
     let stills = stills::start(settings.card.clone(), media, fonts)?;
 
+    let films = Arc::new(Films::new(store.clone(), settings.ffmpeg)?);
     let (link, requests) = Link::new();
-    let owner = owner::Owner::new(store.clone(), orders, settings.today);
+    let owner = owner::Owner::new(store.clone(), orders, films.watch(), settings.today);
     let owner = tokio::spawn(owner.run(requests, heard));
     let looks = {
-        let store = store.clone();
+        let (store, films) = (store.clone(), films.clone());
         tokio::spawn(async move {
             let mut rounds = tokio::time::interval(LOOK);
             loop {
                 rounds.tick().await;
-                let store = store.clone();
-                let looked = tokio::task::spawn_blocking(move || store.look_again()).await;
+                let (store, films) = (store.clone(), films.clone());
+                let look = move || {
+                    store.look_again();
+                    films.give_up(SILENCE);
+                };
+                let looked = tokio::task::spawn_blocking(look).await;
                 if let Err(why) = looked {
                     error!(%why, "the folder could not be looked at");
                 }
@@ -108,7 +119,8 @@ pub async fn run(
     };
     info!(address = %listener.local_addr()?, "listens");
     let (end, ended) = oneshot::channel();
-    let router = http::router(link, store, http::Pictures::new(pictures, stills), end);
+    let pictures = http::Pictures::new(pictures, stills);
+    let router = http::router(link, store, films.clone(), pictures, end);
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     let done = tokio::select! {
         served = axum::serve(listener, service).into_future() => served.context("the network"),
@@ -116,6 +128,7 @@ pub async fn run(
         () = stop => Ok(()),
         _ = ended => Ok(()),
     };
+    films.end();
     looks.abort();
     owner.abort();
     // With the owner goes the last sender of orders, and with it the wall ends: first the picture that

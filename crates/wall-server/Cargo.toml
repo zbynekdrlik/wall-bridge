@@ -10,6 +10,7 @@ aide = { version = "0.15.1", features = ["axum"] }
 anyhow = "1"
 axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.0" }
 gpu-card = { git = "https://github.com/zbynekdrlik/wall-songs", rev = "4a9c788" }
 jpeg-encoder = "0.7"
 libloading = "0.8"

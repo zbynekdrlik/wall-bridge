@@ -12,6 +12,7 @@ use wall_server::{Settings, run};
 
 const USAGE: &str = "\
 wall-server --data FOLDER [--ndi NAME --library FILE] [--card PART_OF_ITS_NAME] [--port 8930]
+            [--ffmpeg FILE]
 
 Draws the scenes of the wall from FOLDER and sends them over NDI. Its page and its API are at the
 port, its log is in FOLDER/logs. Do not kill it: POST /api/v1/stop from the same computer ends it.";
@@ -28,7 +29,7 @@ impl Args {
     fn read(given: impl IntoIterator<Item = String>) -> anyhow::Result<Args> {
         let mut given = given.into_iter();
         let (mut data, mut name, mut library, mut card) = (None, None, None, None);
-        let mut port = 8930;
+        let (mut port, mut ffmpeg) = (8930, PathBuf::from("ffmpeg"));
         while let Some(what) = given.next() {
             let Some(value) = given.next() else {
                 bail!("{what} says nothing");
@@ -38,6 +39,7 @@ impl Args {
                 "--ndi" => name = Some(value),
                 "--library" => library = Some(PathBuf::from(value)),
                 "--card" => card = Some(value),
+                "--ffmpeg" => ffmpeg = value.into(),
                 "--port" => port = value.parse().context("--port")?,
                 _ => bail!("{what} is not known"),
             }
@@ -51,6 +53,7 @@ impl Args {
             settings: Settings {
                 data: data.context("--data is missing")?,
                 ndi,
+                ffmpeg,
                 card,
                 today,
             },
