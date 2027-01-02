@@ -1869,6 +1869,30 @@ fn a_layer_begins_by_itself_and_goes_on_to_its_next_scene() {
     server.end();
 }
 
+#[test]
+fn what_begins_by_itself_is_there_at_once_and_what_somebody_starts_stays_its_time() {
+    let dir = folder_with_layers();
+    let show = "[[layer]]\nkey = \"mena\"\nname = \"Mená\"\nbegins = true\nevery = 3\n";
+    fs::write(dir.path().join("show.toml"), show).unwrap();
+    // It would come slowly if it came as it is written.
+    let first = dir.path().join("scenes/oksana.toml");
+    let slow = fs::read_to_string(&first).unwrap();
+    fs::write(&first, slow.replace("fade = 0.1", "fade = 9.0")).unwrap();
+    let server = Server::start(dir.path());
+    for on in [false, true] {
+        server.done("turn", json!({"on": on}));
+    }
+    until_it_is(&server, [GREEN, BLACK, BLACK]);
+    sleep(Duration::from_secs(1));
+    server.done("start", json!({"scene": "tarzus"}));
+    until_it_is(&server, [RED, BLACK, BLACK]);
+    // The three seconds of the one before it are over, its own are not.
+    sleep(Duration::from_secs(2));
+    let mena = server.state()["layers"][1].clone();
+    assert_eq!(mena["on"]["scene"], "tarzus", "{mena}");
+    server.end();
+}
+
 /// Somebody took the layer away in a file, so the scene is under all layers.
 #[test]
 fn a_scene_of_a_layer_that_is_gone_is_in_the_picture_of_those_in_none() {
