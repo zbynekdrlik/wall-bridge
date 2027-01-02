@@ -3,6 +3,7 @@
 mod folder;
 #[cfg(unix)]
 mod ndi;
+mod shows;
 mod tools;
 
 use film_source::Kind;
@@ -970,7 +971,7 @@ fn under_its_public_name_there_is_only_what_the_page_needs() {
     let from = |page: &str| answer(&server, "GET /api/v1/ws", PUBLIC, Some(page));
     assert_eq!(from("https://wallsnv.newlevel.media"), 101);
     assert_eq!(from("https://example.com"), 403);
-    assert_eq!(answer(&server, "GET /", PUBLIC, None), 200);
+    assert_eq!(answer(&server, "GET /show/sala/", PUBLIC, None), 200);
     for host in [
         PUBLIC,
         "wallsnv.newlevel.media:443",
@@ -1045,7 +1046,7 @@ fn the_page_is_there_over_https_under_its_public_name() {
         let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         answer_over(StreamOwned::new(session, stream), ask, PUBLIC, page)
     };
-    assert_eq!(answer("GET /", None), 200);
+    assert_eq!(answer("GET /show/sala/", None), 200);
     let ours = format!("https://{PUBLIC}");
     assert_eq!(answer("GET /api/v1/ws", Some(&ours)), 101);
     assert_eq!(answer("GET /api/v1/ws", Some("https://example.com")), 403);

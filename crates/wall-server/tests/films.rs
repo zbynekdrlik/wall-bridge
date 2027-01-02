@@ -29,7 +29,7 @@ fn kit_with(ffmpeg: &Path) -> Kit {
 fn kit_on(ffmpeg: &Path, keep_free: impl Fn(&Path) -> u32) -> Kit {
     let dir = folder();
     let store = Arc::new(Store::open(dir.path()).unwrap());
-    let films = Films::new(store.clone(), ffmpeg.into(), keep_free(dir.path())).unwrap();
+    let films = Films::new(&store, ffmpeg.into(), keep_free(dir.path())).unwrap();
     let films = Arc::new(films);
     Kit { dir, store, films }
 }
@@ -48,7 +48,7 @@ impl Kit {
     fn bring(&self, file: &str, bytes: &[u8]) {
         let of = bytes.len() as u64;
         assert!(self.films.take(file, 0, of, bytes).unwrap());
-        self.films.convert(file);
+        self.films.convert(file, &self.store);
     }
 
     fn trouble(&self, file: &str, bytes: &[u8]) -> String {
@@ -113,7 +113,7 @@ fn a_film_comes_in_parts_and_can_be_chosen() {
     assert_eq!((coming.step, coming.part), (Step::Converting, 0.0));
 
     let mut watch = kit.films.watch();
-    kit.films.convert("Nový.mp4");
+    kit.films.convert("Nový.mp4", &kit.store);
     assert!(watch.has_changed().unwrap() && watch.borrow_and_update().is_empty());
     assert_eq!(kit.store.now().media, ["Nový.mov", "green.mov", "red.mov"]);
     assert_eq!(kit.left(), [""; 0]);
@@ -256,8 +256,8 @@ fn the_last_part_can_come_twice_and_makes_one_film() {
     assert!(last().unwrap() && whole().unwrap());
     // While it waits for ffmpeg, and when it is done.
     assert!(!last().unwrap() && !whole().unwrap());
-    kit.films.convert("a.mp4");
-    kit.films.convert("b.mp4");
+    kit.films.convert("a.mp4", &kit.store);
+    kit.films.convert("b.mp4", &kit.store);
     assert!(!last().unwrap() && !whole().unwrap());
     assert_eq!(kit.arriving(), []);
     let media = ["a.mov", "b.mov", "green.mov", "red.mov"];
@@ -326,8 +326,8 @@ fn a_film_that_stops_coming_is_given_up_and_can_come_again() {
 fn begin(kit: &Kit, file: &'static str, bytes: &[u8]) -> std::thread::JoinHandle<()> {
     let of = bytes.len() as u64;
     assert!(kit.films.take(file, 0, of, bytes).unwrap());
-    let films = kit.films.clone();
-    let work = std::thread::spawn(move || films.convert(file));
+    let (films, store) = (kit.films.clone(), kit.store.clone());
+    let work = std::thread::spawn(move || films.convert(file, &store));
     let end = Instant::now() + Duration::from_secs(30);
     loop {
         let part = kit.arriving()[0].part;
@@ -371,7 +371,7 @@ fn the_end_waits_for_no_film_and_a_new_start_has_nothing_of_it() {
     kit.films.take("c.mp4", 0, 10, b"12345").unwrap();
     assert_eq!(kit.store.now().media, ["green.mov", "red.mov"]);
 
-    let films = Films::new(kit.store.clone(), ffmpeg(), 0).unwrap();
+    let films = Films::new(&kit.store, ffmpeg(), 0).unwrap();
     assert!(films.watch().borrow().is_empty());
     assert_eq!(kit.left(), [""; 0]);
 }

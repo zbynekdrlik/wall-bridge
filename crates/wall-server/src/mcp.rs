@@ -2,7 +2,8 @@
 //! are thin: the work is where the page has it too. None of them changes what is on the wall; scenes
 //! are started by people.
 
-use crate::store::{Book, Store};
+use crate::doors::{Doors, Opened};
+use crate::store::Book;
 use crate::views::{View, Views};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -16,10 +17,10 @@ use ::schemars::schema_for;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use wall_api::{Code, Command, Wall};
+use std::sync::{Arc, Weak};
+use wall_api::{Code, Command};
 use wall_core::{Change, Day, Layer, Scene, Source, Style, Swap};
-use wstack_state::{Failed, Link, Outcome};
+use wstack_state::{Failed, Outcome};
 
 /// Pictures of films in one answer.
 const MOST: usize = 12;
@@ -37,22 +38,19 @@ const INSTRUCTIONS: &str = "wall-bridge draws the scenes of an LED wall for the 
     the cameras and programs that send over NDI, for an element with `ndi`. What an element has in \
     `move` changes by itself as long as it is there; `draw_scene` shows a moment of that with `at`. A \
     style of letters is for all scenes and all days: change one with `change_style` only when somebody \
-    asks for that.";
+    asks for that. An event can have scenes, a stage and days of its own, which are a show: `shows` says \
+    which there are and which one has the wall. Every tool works on that one, and on another one with \
+    `show`.";
 
 #[derive(Clone)]
 pub struct Tools {
-    link: Link<Wall>,
-    store: Arc<Store>,
-    views: Views,
+    doors: Weak<Doors>,
+    /// The key of the show that they work on when nobody names another one.
+    key: String,
 }
 
 /// Pages of somebody else are refused before, where the whole interface is.
-pub fn service(
-    link: Link<Wall>,
-    store: Arc<Store>,
-    views: Views,
-) -> StreamableHttpService<Tools, NeverSessionManager> {
-    let tools = Tools { link, store, views };
+pub fn service(tools: Tools) -> StreamableHttpService<Tools, NeverSessionManager> {
     // Every request stands for itself, so nothing is left behind by a client that goes away.
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
@@ -62,9 +60,17 @@ pub fn service(
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct Of {
+    /// The key of the show, as `shows` says it. Left out it is the one that has the wall.
+    show: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct OfDay {
     /// As `2027-01-31`.
     day: String,
+    #[serde(flatten)]
+    of: Of,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -78,6 +84,8 @@ pub struct Find {
 pub struct Show {
     /// The names of the files, up to 12.
     names: Vec<String>,
+    #[serde(flatten)]
+    of: Of,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -96,12 +104,16 @@ pub struct Draw {
     styles: Map<String, Value>,
     /// So many seconds after the scene came, for elements with `move`. Left out, nothing of it moves.
     at: Option<f32>,
+    #[serde(flatten)]
+    of: Of,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct OfScene {
     /// The key of the scene.
     scene: String,
+    #[serde(flatten)]
+    of: Of,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -112,6 +124,8 @@ pub struct ChangeScene {
     to: Option<Map<String, Value>>,
     /// The whole scene as `scene` said it. Left out for a new one.
     was: Option<Map<String, Value>>,
+    #[serde(flatten)]
+    of: Of,
 }
 
 /// A layer, in which one scene is on the wall at a time.
@@ -133,6 +147,8 @@ pub struct ChangeLayers {
     /// All of them as `scenes` said them. Left out when it said none.
     #[serde(default)]
     was: Vec<LayerOf>,
+    #[serde(flatten)]
+    of: Of,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -147,6 +163,8 @@ pub struct Choose {
     value: String,
     /// What `scenes` said in `chosen` for it. Left out when there was none.
     was: Option<String>,
+    #[serde(flatten)]
+    of: Of,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -157,19 +175,41 @@ pub struct ChangeStyle {
     to: Option<Map<String, Value>>,
     /// The whole style as `styles` said it. Left out for a new one.
     was: Option<Map<String, Value>>,
+    #[serde(flatten)]
+    of: Of,
 }
 
 #[tool_router]
 impl Tools {
+    pub fn new(doors: Weak<Doors>, key: &str) -> Tools {
+        Tools {
+            doors,
+            key: key.into(),
+        }
+    }
+
+    /// The shows: each has scenes, a stage and days of its own. The films, the stills and the files of
+    /// letters are for all of them. Those that are `away` nobody needs now.
+    #[tool(annotations(read_only_hint = true))]
+    async fn shows(&self) -> Result<String, String> {
+        let show = self.show(Of { show: None }).await?;
+        let state = show.link.watch().await.map_err(said)?.state;
+        pretty(&json!({ "wall": state.wall, "shows": state.shows }))
+    }
+
     /// The scenes in the order of a service, and in each of them what can be chosen for this day:
     /// `value` is what the wall will show, `chosen` what people chose for this day or the last one
     /// before it, and `from` that day. Without `chosen` it is what the scene has when nobody chooses.
     /// What is wrong now is in `troubles`. With `layers`, from back to front, there is a scene of each of
     /// them on the wall at the same time; those without a `layer` lie under all others.
     #[tool(annotations(read_only_hint = true))]
-    async fn scenes(&self, Parameters(OfDay { day }): Parameters<OfDay>) -> Result<String, String> {
+    async fn scenes(
+        &self,
+        Parameters(OfDay { day, of }): Parameters<OfDay>,
+    ) -> Result<String, String> {
         let day = day_of(&day)?;
-        let state = self.link.watch().await.map_err(said)?.state;
+        let show = self.show(of).await?;
+        let state = show.link.watch().await.map_err(said)?.state;
         let scenes = state.scenes.iter().map(|one| {
             let scene = state.days.resolve(day, &one.key, &one.scene);
             let choices = scene.elements.iter().filter(|element| element.prepared);
@@ -208,8 +248,8 @@ impl Tools {
     /// The stage: its size, its panels with their places on it, and the outputs that feed them. A scene is
     /// laid on the stage, and only what lies on a panel is seen.
     #[tool(annotations(read_only_hint = true))]
-    async fn stage(&self) -> Result<String, String> {
-        pretty(&json!(*self.store.now().stage))
+    async fn stage(&self, Parameters(of): Parameters<Of>) -> Result<String, String> {
+        pretty(&json!(*self.show(of).await?.store.now().stage))
     }
 
     /// How a scene and a style of letters are written, as JSON Schema.
@@ -222,48 +262,48 @@ impl Tools {
     #[tool(annotations(read_only_hint = true))]
     async fn scene(
         &self,
-        Parameters(OfScene { scene }): Parameters<OfScene>,
+        Parameters(OfScene { scene, of }): Parameters<OfScene>,
     ) -> Result<String, String> {
-        let book = self.store.now();
+        let book = self.show(of).await?.store.now();
         let is = book.scenes.get(&scene);
         pretty(is.ok_or_else(|| format!("there is no scene {scene:?}"))?)
     }
 
     /// The films and stills that can be chosen, by the names of their files.
     #[tool(annotations(read_only_hint = true))]
-    async fn films(&self, Parameters(Find { words }): Parameters<Find>) -> String {
+    async fn films(&self, Parameters(Find { words }): Parameters<Find>) -> Result<String, String> {
         let words = words.to_lowercase();
         let fits = |file: &&String| {
             let file = file.to_lowercase();
             words.split_whitespace().all(|word| file.contains(word))
         };
-        let book = self.store.now();
+        let book = self.show(Of { show: None }).await?.store.now();
         let files: Vec<&str> = (book.media.iter().filter(fits))
             .map(String::as_str)
             .collect();
-        files.join("\n")
+        Ok(files.join("\n"))
     }
 
     /// The cameras and programs that send a picture over NDI in the network now, by their whole names.
     /// One that sends only later has its name from who sets it up.
     #[tool(annotations(read_only_hint = true))]
     async fn senders(&self) -> Result<String, String> {
-        Ok(self.views.senders.names().await?.join("\n"))
+        Ok(self.views()?.senders.names().await?.join("\n"))
     }
 
     /// A picture of each of these films, as it fills the wall.
     #[tool(annotations(read_only_hint = true))]
     async fn show_films(
         &self,
-        Parameters(Show { names }): Parameters<Show>,
+        Parameters(Show { names, of }): Parameters<Show>,
     ) -> Result<CallToolResult, String> {
         if names.len() > MOST {
             return Err(format!("{} films: up to {MOST} at a time", names.len()));
         }
-        let book = self.store.now();
-        let mut all = Vec::new();
+        let book = self.show(of).await?.store.now();
+        let (views, mut all) = (self.views()?, Vec::new());
         for name in names {
-            let view = self.views.medium(&book, name.clone(), None).await;
+            let view = views.medium(&book, name.clone(), None).await;
             all.push(ContentBlock::text(name));
             match view {
                 Ok(view) => all.extend(shown(&view)),
@@ -281,7 +321,7 @@ impl Tools {
         Parameters(draw): Parameters<Draw>,
     ) -> Result<CallToolResult, String> {
         let day = day_of(&draw.day)?;
-        let mut book = Book::clone(&self.store.now());
+        let mut book = Book::clone(&self.show(draw.of).await?.store.now());
         if let Some(to) = draw.to {
             book.scenes.insert(draw.scene.clone(), scene_of(to)?);
         }
@@ -303,7 +343,8 @@ impl Tools {
             let scene = prepared.0.entry(draw.scene.clone()).or_default();
             scene.insert(element, value);
         }
-        let view = self.views.scene(&book, &draw.scene, day, draw.at).await;
+        let views = self.views()?;
+        let view = views.scene(&book, &draw.scene, day, draw.at).await;
         Ok(CallToolResult::success(shown(&view.map_err(said)?)))
     }
 
@@ -319,13 +360,13 @@ impl Tools {
             value: choose.value,
             was: choose.was,
         };
-        self.run(command).await
+        self.run(choose.of, command).await
     }
 
     /// What is on the wall now.
     #[tool(annotations(read_only_hint = true))]
     async fn draw_wall(&self) -> Result<CallToolResult, String> {
-        let packed = self.views.wall().await.map_err(said)?;
+        let packed = self.views()?.wall().await.map_err(said)?;
         let view = View {
             packed,
             is_whole: true,
@@ -335,8 +376,8 @@ impl Tools {
 
     /// The styles of letters that the texts of the scenes have, and the files of letters there are.
     #[tool(annotations(read_only_hint = true))]
-    async fn styles(&self) -> Result<String, String> {
-        let book = self.store.now();
+    async fn styles(&self, Parameters(of): Parameters<Of>) -> Result<String, String> {
+        let book = self.show(of).await?.store.now();
         pretty(&json!({ "styles": book.look.styles, "fonts": book.fonts }))
     }
 
@@ -345,7 +386,7 @@ impl Tools {
     #[tool(annotations(destructive_hint = true))]
     async fn change_scene(
         &self,
-        Parameters(ChangeScene { scene, to, was }): Parameters<ChangeScene>,
+        Parameters(ChangeScene { scene, to, was, of }): Parameters<ChangeScene>,
     ) -> Result<String, String> {
         let [to, was] = [to, was].map(|one| one.map(scene_of).transpose());
         let swap = Swap { to: to?, was: was? };
@@ -353,7 +394,7 @@ impl Tools {
             scenes: [(scene, swap)].into(),
             ..Change::default()
         };
-        self.run(Command::Change(change)).await
+        self.run(of, Command::Change(change)).await
     }
 
     /// Saves the layers that scenes can be in, for a show in which several scenes are on the wall at the
@@ -361,7 +402,7 @@ impl Tools {
     #[tool(annotations(destructive_hint = true))]
     async fn change_layers(
         &self,
-        Parameters(ChangeLayers { to, was }): Parameters<ChangeLayers>,
+        Parameters(ChangeLayers { to, was, of }): Parameters<ChangeLayers>,
     ) -> Result<String, String> {
         let [to, was] = [to, was].map(|layers| {
             let layers = layers
@@ -373,14 +414,14 @@ impl Tools {
             layers: Some(Swap { to, was }),
             ..Change::default()
         };
-        self.run(Command::Change(change)).await
+        self.run(of, Command::Change(change)).await
     }
 
     /// Saves a style of letters, for all scenes and all days, makes a new one, or takes one away.
     #[tool(annotations(destructive_hint = true))]
     async fn change_style(
         &self,
-        Parameters(ChangeStyle { style, to, was }): Parameters<ChangeStyle>,
+        Parameters(ChangeStyle { style, to, was, of }): Parameters<ChangeStyle>,
     ) -> Result<String, String> {
         let style_of = |one: Option<_>| one.map(|one| style_of(Value::Object(one))).transpose();
         let [to, was] = [to, was].map(style_of);
@@ -389,11 +430,28 @@ impl Tools {
             styles: [(style, swap)].into(),
             ..Change::default()
         };
-        self.run(Command::Change(change)).await
+        self.run(of, Command::Change(change)).await
     }
 
-    async fn run(&self, command: Command) -> Result<String, String> {
-        match self.link.command_of(Some("mcp".into()), command).await {
+    fn doors(&self) -> Result<Arc<Doors>, String> {
+        let doors = self.doors.upgrade();
+        doors.ok_or_else(|| "the program ends".into())
+    }
+
+    fn views(&self) -> Result<Views, String> {
+        Ok(self.doors()?.behind.views.clone())
+    }
+
+    async fn show(&self, Of { show }: Of) -> Result<Arc<Opened>, String> {
+        let key = show.unwrap_or_else(|| self.key.clone());
+        let show = self.doors()?.open(&key).await;
+        let show = show.map_err(|why| format!("the show {key:?} cannot be read: {why}"))?;
+        show.ok_or_else(|| format!("there is no show {key:?}"))
+    }
+
+    async fn run(&self, of: Of, command: Command) -> Result<String, String> {
+        let show = self.show(of).await?;
+        match show.link.command_of(Some("mcp".into()), command).await {
             Outcome::Done(_) => Ok("Saved.".into()),
             Outcome::Failed(why) => Err(said(why)),
         }

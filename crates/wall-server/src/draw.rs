@@ -11,9 +11,9 @@ use gpu_card::{Card, Ring, Still};
 use ndi_stream::Stream;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -55,6 +55,8 @@ pub enum Order {
     Stand(Arc<Layout>, BTreeMap<String, String>),
     /// Gives back all that is open, and waits.
     Off,
+    /// What is told from here on goes to somebody else, who knows nothing of what was told before.
+    Hear(mpsc::UnboundedSender<News>),
 }
 
 /// A fader goes, see [`Mix::fade`].
@@ -78,6 +80,25 @@ pub enum News {
     Stood,
     Troubles(Vec<Trouble>),
     Output(Output),
+}
+
+/// Who is told the news now.
+pub struct Told(Mutex<mpsc::UnboundedSender<News>>);
+
+impl Told {
+    /// Nobody.
+    fn none() -> Told {
+        Told(Mutex::new(mpsc::unbounded_channel().0))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, mpsc::UnboundedSender<News>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// They may be gone: another show has the wall then, and says so itself.
+    pub fn send(&self, news: News) {
+        let _ = self.lock().send(news);
+    }
 }
 
 /// What the wall is drawn with.
@@ -144,20 +165,25 @@ pub fn run(
     orders: &Receiver<Order>,
     lines: &Lines,
     mut asked: mpsc::Receiver<oneshot::Sender<Still>>,
-    news: &mpsc::UnboundedSender<News>,
     is_on: &watch::Sender<bool>,
     pulse: &Pulse,
 ) -> anyhow::Result<()> {
+    let news = Told::none();
     while let Ok(order) = orders.recv() {
-        let Order::On(layout) = order else {
-            continue;
+        let layout = match order {
+            Order::On(layout) => layout,
+            Order::Hear(by) => {
+                *news.lock() = by;
+                continue;
+            }
+            _ => continue,
         };
         let tools = open(&layout)?;
         info!(card = tools.card.name, "the wall is on");
         pulse.beat();
         lines.is_old.store(true, Ordering::Release);
         is_on.send_replace(true);
-        let end = work(tools, &layout, orders, lines, &mut asked, news, pulse)?;
+        let end = work(tools, &layout, orders, lines, &mut asked, &news, pulse)?;
         if matches!(end, End::Over) {
             break;
         }
@@ -173,7 +199,7 @@ fn work(
     orders: &Receiver<Order>,
     lines: &Lines,
     asked: &mut mpsc::Receiver<oneshot::Sender<Still>>,
-    news: &mpsc::UnboundedSender<News>,
+    news: &Told,
     pulse: &Pulse,
 ) -> anyhow::Result<End> {
     let streams = std::mem::take(&mut tools.streams);
@@ -230,7 +256,7 @@ struct Coming {
 /// What goes on also when the outputs lie elsewhere in the picture.
 struct Drawing<'a> {
     lines: &'a Lines,
-    news: &'a mpsc::UnboundedSender<News>,
+    news: &'a Told,
     wall: Wall,
     mix: Mix,
     start: Instant,
@@ -246,12 +272,7 @@ struct Drawing<'a> {
 }
 
 impl Drawing<'_> {
-    fn new<'a>(
-        wall: Wall,
-        layout: &Arc<Layout>,
-        lines: &'a Lines,
-        news: &'a mpsc::UnboundedSender<News>,
-    ) -> Drawing<'a> {
+    fn new<'a>(wall: Wall, layout: &Arc<Layout>, lines: &'a Lines, news: &'a Told) -> Drawing<'a> {
         let mut mix = Mix::default();
         mix.stand(layout, 0.0);
         let mut said = lines.said.subscribe();
@@ -325,12 +346,12 @@ impl Drawing<'_> {
                     Ok(Order::Clear(layer, time)) => {
                         self.coming.remove(&layer);
                         self.mix.clear(&layer, time, now);
-                        let _ = self.news.send(News::Cleared(layer));
+                        self.news.send(News::Cleared(layer));
                     }
                     Ok(Order::Fade(fade)) => {
                         let element = fade.element.as_deref();
                         self.mix.fade(&fade.layer, element, fade.to, fade.time, now);
-                        let _ = self.news.send(News::Faded(fade));
+                        self.news.send(News::Faded(fade));
                     }
                     Ok(Order::Panels(pattern)) => {
                         self.panels.instead(pattern, now);
@@ -341,17 +362,22 @@ impl Drawing<'_> {
                     Ok(Order::NoPanels) => {
                         self.panels = Waiting::none();
                         self.mix.hide_panels(0.0, now);
-                        let _ = self.news.send(News::Panels(false));
+                        self.news.send(News::Panels(false));
                     }
                     Ok(Order::On(_)) => {}
                     Ok(Order::Stand(layout, renamed)) => {
                         let layout = self.stand(&layout, &renamed, now)?;
-                        let _ = self.news.send(News::Stood);
+                        self.news.send(News::Stood);
                         if Cut::of(&layout) != *cut {
                             return Ok(End::Recut(layout));
                         }
                     }
                     Ok(Order::Off) => return Ok(End::Off),
+                    Ok(Order::Hear(by)) => {
+                        *self.news.lock() = by;
+                        // What is wrong is told when it is something else than before.
+                        self.troubles.clear();
+                    }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => return Ok(End::Over),
                 }
@@ -385,9 +411,9 @@ impl Drawing<'_> {
                     .go(layer, scene.clone(), &started.look, now - f64::from(ago));
                 if next.ends_panels {
                     self.mix.hide_panels(scene.fade, now);
-                    let _ = self.news.send(News::Panels(false));
+                    self.news.send(News::Panels(false));
                 }
-                let _ = self.news.send(News::On(next.scene));
+                self.news.send(News::On(next.scene));
             }
             let ready = self.panels.take(now, |pattern| {
                 let (scene, look) = &**pattern;
@@ -398,7 +424,7 @@ impl Drawing<'_> {
             if let Some((pattern, _)) = ready {
                 let (scene, look) = *pattern;
                 self.mix.show_panels(scene, &look, now);
-                let _ = self.news.send(News::Panels(true));
+                self.news.send(News::Panels(true));
             }
             // After a restart those who show the wall have its last picture. They keep it until the scenes
             // are there, and get no dark one.
@@ -415,7 +441,7 @@ impl Drawing<'_> {
                 .draw(&mut encoder, &ring.view, &self.mix.at(now), now);
             if found != self.troubles {
                 self.troubles.clone_from(&found);
-                let _ = self.news.send(News::Troubles(found));
+                self.news.send(News::Troubles(found));
             }
             let drawn = ring.send(encoder, room).context("the card")?;
             let going = Going {

@@ -1,7 +1,7 @@
 //! Takes the pictures back from the card, sends them and counts them.
 
 use crate::count::Counter;
-use crate::draw::News;
+use crate::draw::{News, Told};
 use crate::memory;
 use crate::pulse::Pulse;
 use gpu_card::{Drawn, Picture, RING, Still};
@@ -81,7 +81,7 @@ pub struct Others<'a> {
     pub view: Part,
     /// Whoever asks gets the next one.
     pub asked: &'a mut mpsc::Receiver<oneshot::Sender<Still>>,
-    pub news: &'a mpsc::UnboundedSender<News>,
+    pub news: &'a Told,
     pub pulse: &'a Pulse,
 }
 
@@ -158,7 +158,7 @@ fn collect(
             let report = std::mem::take(&mut counter).report();
             let memory = memory::used();
             info!(%report, memory, "the last ten seconds");
-            let _ = others.news.send(News::Output(Output {
+            others.news.send(News::Output(Output {
                 pictures: report.pictures as u32,
                 missed: report.missed as u32,
                 p99_ms: report.p99 as f32,

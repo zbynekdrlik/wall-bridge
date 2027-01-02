@@ -7,7 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tracing::{info, warn};
@@ -72,12 +72,12 @@ struct Work {
 }
 
 pub struct Films {
-    store: Arc<Store>,
     ffmpeg: PathBuf,
     /// In bytes: what other programs need of the disk.
     keep_free: u64,
     /// What is not finished lies here.
     new: PathBuf,
+    media: PathBuf,
     all: watch::Sender<Vec<One>>,
     /// Files that are films now: the name, the size, and since when.
     finished: Mutex<Vec<(String, u64, Instant)>>,
@@ -94,8 +94,8 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Films {
     /// What an earlier start has not finished is gone.
-    pub fn new(store: Arc<Store>, ffmpeg: PathBuf, keep_free_gb: u32) -> io::Result<Films> {
-        let new = store.folder("new");
+    pub fn new(store: &Store, ffmpeg: PathBuf, keep_free_gb: u32) -> io::Result<Films> {
+        let (new, media) = (store.folder("new"), store.folder("media"));
         for left in fs::read_dir(&new)? {
             let left = left?.path();
             if let Err(why) = fs::remove_file(&left) {
@@ -103,10 +103,10 @@ impl Films {
             }
         }
         Ok(Films {
-            store,
             ffmpeg,
             keep_free: u64::from(keep_free_gb) << 30,
             new,
+            media,
             all: watch::Sender::default(),
             finished: Mutex::default(),
             writing: Mutex::default(),
@@ -227,10 +227,13 @@ impl Films {
         }
     }
 
-    /// Makes a film that is here into one that can be chosen. This takes its time.
-    pub fn convert(&self, file: &str) {
+    /// Makes a film that is here into one that can be chosen, for the stage of this show first of all. This
+    /// takes its time.
+    pub fn convert(&self, file: &str, by: &Store) {
         let _converting = lock(&self.converting);
-        let made = self.finish(file);
+        // A film for the map of the stage keeps every point of it.
+        let wide = by.now().stage.map_width().clamp(WIDE, LARGEST);
+        let made = self.finish(file, wide);
         for left in own_names() {
             let _ = fs::remove_file(self.new.join(left));
         }
@@ -239,7 +242,7 @@ impl Films {
                 info!(file, name, "a new film");
                 let _ = fs::remove_file(self.new.join(file));
                 // First it is in the menu, and then it is not on its way any more.
-                self.store.look_again();
+                by.look_again();
                 let _writing = lock(&self.writing);
                 self.all.send_modify(|all| {
                     for one in all.extract_if(.., |one| one.told.file == file) {
@@ -275,7 +278,7 @@ impl Films {
     }
 
     /// Gives the name that it has in the menu. What went wrong is for people.
-    fn finish(&self, file: &str) -> Result<String, &'static str> {
+    fn finish(&self, file: &str, wide: u32) -> Result<String, &'static str> {
         let from = self.new.join(file);
         let [made, said] = own_names().map(|name| self.new.join(name));
         let (title, end) = file.rsplit_once('.').unwrap_or((file, ""));
@@ -288,11 +291,11 @@ impl Films {
             }
             Err(why) => {
                 info!(file, why, "it has to be converted");
-                self.make(file, &made, &said)?;
+                self.make(file, wide, &made, &said)?;
                 (made, "mov")
             }
         };
-        let media = self.store.folder("media");
+        let media = &self.media;
         let mut names = (1..=u16::MAX).map(|number| match number {
             1 => format!("{title}.{end}"),
             _ => format!("{title} ({number}).{end}"),
@@ -319,7 +322,7 @@ impl Films {
         command
     }
 
-    fn make(&self, file: &str, to: &Path, said: &Path) -> Result<(), &'static str> {
+    fn make(&self, file: &str, wide: u32, to: &Path, said: &Path) -> Result<(), &'static str> {
         const MISSING: &str = "Na počítači so stenou chýba ffmpeg, bez neho sa video nedá prerobiť";
         const FAILED: &str = "Video sa nepodarilo prerobiť";
         const FULL: &str = "Na disku počítača so stenou nie je na toto video dosť miesta";
@@ -353,8 +356,6 @@ impl Films {
             command.args(["-map", "0:v:0", "-an", "-map_metadata", "-1"]);
             // For one that does not tell how long it is.
             command.args(["-t", &LONGEST.to_string()]);
-            // A film for the map of the stage keeps every point of it.
-            let wide = self.store.now().stage.map_width().clamp(WIDE, LARGEST);
             command.args(["-vf", &pictures(wide), "-c:v", "dxv"]);
             command.arg(to);
             command.stdout(Stdio::piped()).stderr(errors);

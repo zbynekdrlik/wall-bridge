@@ -1,27 +1,20 @@
-//! The files of the wall: its look, its scenes, and what is prepared for each day.
-//!
-//! People may change them by hand as well. A file that cannot be read never takes anything off the
-//! wall: the last good one counts until it is right again. Every save keeps the file before it.
+//! The files of a show: its look, its scenes, and what is prepared for each day.
 
+use crate::folder::Folder;
 use crate::sources::Sources;
 use rig_service::{PowerState, state_from_json, state_json};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use tracing::{info, warn};
 use wall_core::{
     Change, Day, Days, Layer, Layout, Look, Prepared, Scene, Show, Source, Style, in_order, is_key,
 };
 
-/// So many old versions of each file are kept.
-const KEPT: usize = 30;
-/// So many names are tried for an old version.
-const TRIES: usize = 1000;
 /// The look as it came with the program, and beside it the styles that people changed on the page: so a
 /// new version can bring another look, and theirs stays.
 const LOOK: &str = "look.toml";
@@ -34,11 +27,13 @@ const SHOW: &str = "show.toml";
 const NOW: &str = "now.toml";
 const SOURCES: &str = "sources.toml";
 const POWER: &str = "power.json";
-const FOLDERS: [&str; 6] = ["scenes", "days", "media", "fonts", "old", "new"];
+/// Every show has these of its own, and the others all shows have together.
+const OWN: [&str; 2] = ["scenes", "days"];
+const COMMON: [&str; 3] = ["media", "fonts", "new"];
 const MEDIA: [&str; 4] = ["mov", "png", "jpg", "jpeg"];
 const FONTS: [&str; 2] = ["ttf", "otf"];
 
-/// All that lies in the folder.
+/// All that a show has.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Book {
     /// What is played on. The wall of the hall when there is no file.
@@ -215,26 +210,31 @@ impl Kept {
 }
 
 pub struct Store {
-    dir: PathBuf,
+    own: Folder,
+    /// Also the own one of the show of the hall.
+    common: Folder,
     /// One at a time reads the folder or writes into it.
     at_work: Mutex<()>,
     book: watch::Sender<Arc<Book>>,
 }
 
 impl Store {
-    /// Where a kind of files lies, such as `media`.
+    /// Where a kind of files lies that all shows have together, such as `media`.
     pub fn folder(&self, kind: &str) -> PathBuf {
-        self.dir.join(kind)
+        self.common.path(kind)
     }
 
-    /// Reads the folder. What is missing in it is made.
-    pub fn open(dir: impl Into<PathBuf>) -> io::Result<Store> {
-        let dir = dir.into();
-        for folder in FOLDERS {
-            fs::create_dir_all(dir.join(folder))?;
-        }
+    /// Reads the show of the hall, in whose folder is also what all shows have together. What is missing
+    /// there is made.
+    pub fn open(dir: impl AsRef<Path>) -> io::Result<Store> {
+        Store::of(dir.as_ref(), dir.as_ref())
+    }
+
+    /// Reads the show in the folder `own`.
+    pub fn of(common: &Path, own: &Path) -> io::Result<Store> {
         let store = Store {
-            dir,
+            own: Folder::open(own, &OWN)?,
+            common: Folder::open(common, &COMMON)?,
             at_work: Mutex::new(()),
             book: watch::Sender::new(Arc::default()),
         };
@@ -314,9 +314,7 @@ impl Store {
         for (file, text) in &files {
             info!(file, text, "changed by people");
         }
-        self.write_all(&files)?;
-        self.read();
-        Ok(())
+        self.write_all(&files)
     }
 
     /// The files of a book that are others with this show, and what is in them then.
@@ -400,13 +398,31 @@ impl Store {
         }
         // The last one: as long as it is as before, this can be done once more.
         files.push(write(STAGE.into(), toml::to_string(&fitting))?);
-        self.write_all(&files)?;
-        self.read();
+        self.write_all(&files)
+    }
+
+    /// Puts into another folder what a new show begins with: the look and the styles, and when it is to be a
+    /// copy all but what was prepared for days and what was on the wall.
+    pub fn give(&self, to: &Path, is_copy: bool) -> io::Result<()> {
+        let _at_work = self.at_work.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut files = vec![LOOK.to_owned(), STYLES.into()];
+        if is_copy {
+            files.extend([STAGE.into(), SHOW.into()]);
+            let scenes = self.own.files("scenes", &mut |_, _| {});
+            files.extend(scenes.into_iter().map(|(file, _)| file));
+            fs::create_dir_all(to.join("scenes"))?;
+        }
+        for file in files {
+            let from = self.own.path(&file);
+            if from.exists() && !self.is_away(&file) {
+                fs::copy(from, to.join(file))?;
+            }
+        }
         Ok(())
     }
 
     pub fn kept(&self) -> Kept {
-        let Ok(text) = fs::read_to_string(self.dir.join(NOW)) else {
+        let Ok(text) = fs::read_to_string(self.own.path(NOW)) else {
             return Kept::default();
         };
         let kept = toml::from_str(&text);
@@ -417,13 +433,13 @@ impl Store {
     pub fn keep(&self, kept: &Kept) -> Result<(), SaveError> {
         let _at_work = self.at_work.lock().unwrap_or_else(PoisonError::into_inner);
         let text = toml::to_string(kept).map_err(io::Error::other);
-        text.and_then(|text| self.write_new(NOW, &text))
+        text.and_then(|text| self.own.write_new(NOW, &text))
             .map_err(|why| SaveError::File(NOW.into(), why))
     }
 
     /// Whether the wall is to work. On, when nobody has turned it off.
     pub fn power(&self) -> PowerState {
-        let Ok(text) = fs::read_to_string(self.dir.join(POWER)) else {
+        let Ok(text) = fs::read_to_string(self.common.path(POWER)) else {
             return PowerState::On;
         };
         let state = state_from_json(&text);
@@ -433,101 +449,22 @@ impl Store {
 
     pub fn turn(&self, to: PowerState) -> Result<(), SaveError> {
         let _at_work = self.at_work.lock().unwrap_or_else(PoisonError::into_inner);
-        let written = self.write_new(POWER, &state_json(to));
+        let written = self.common.write_new(POWER, &state_json(to));
         written.map_err(|why| SaveError::File(POWER.into(), why))
     }
 
     fn write(&self, file: &str, what: &impl serde::Serialize) -> Result<(), SaveError> {
         let text = toml::to_string(what).map_err(io::Error::other);
-        text.and_then(|text| self.write_over(file, &text))
+        text.and_then(|text| self.own.write_over(file, &text))
             .map_err(|why| SaveError::File(file.into(), why))?;
         self.read();
         Ok(())
     }
 
-    /// When one of them cannot be written, those before it are as they were.
     fn write_all(&self, files: &[(String, String)]) -> Result<(), SaveError> {
-        let mut done: Vec<(&String, Option<String>)> = Vec::new();
-        for (file, text) in files {
-            let was = fs::read_to_string(self.dir.join(file)).ok();
-            if let Err(why) = self.write_over(file, text) {
-                for (file, was) in done.into_iter().rev() {
-                    let back = match was {
-                        Some(was) => self.write_new(file, &was),
-                        None => fs::remove_file(self.dir.join(file)),
-                    };
-                    if let Err(why) = back {
-                        warn!(file, %why, "it stays changed, and what belongs to it is not");
-                    }
-                }
-                self.read();
-                return Err(SaveError::File(file.clone(), why));
-            }
-            done.push((file, was));
-        }
-        Ok(())
-    }
-
-    /// At no moment there is half a file.
-    fn write_new(&self, file: &str, text: &str) -> io::Result<()> {
-        let path = self.dir.join(file);
-        let new = path.with_extension("new");
-        let mut written = fs::File::create(&new)?;
-        written.write_all(text.as_bytes())?;
-        written.sync_all()?;
-        drop(written);
-        fs::rename(new, path)
-    }
-
-    /// What was there goes to the old ones.
-    fn write_over(&self, file: &str, text: &str) -> io::Result<()> {
-        let path = self.dir.join(file);
-        if path.exists() {
-            self.put_by(file, &fs::read(&path)?)?;
-        }
-        self.write_new(file, text)
-    }
-
-    /// Puts a version of a file to the old ones.
-    fn put_by(&self, file: &str, version: &[u8]) -> io::Result<()> {
-        let name = old_name(file);
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        let now = now.map_or(0, |since| since.as_millis());
-        // Two may be saved at the same moment.
-        let names = (now..).map(|at| self.dir.join(format!("old/{name}{at:013}.toml")));
-        let free = names.take(TRIES).find(|kept| !kept.exists());
-        fs::write(free.ok_or(io::ErrorKind::AlreadyExists)?, version)?;
-        let old = self.old(file)?;
-        for too_old in &old[..old.len().saturating_sub(KEPT)] {
-            fs::remove_file(too_old)?;
-        }
-        Ok(())
-    }
-
-    /// Somebody has broken a file by hand: after a restart only the old ones know how it was. This is
-    /// asked as long as it is broken, and the version is put by once.
-    fn rescue(&self, file: &str, good: &impl serde::Serialize) -> io::Result<()> {
-        let good = toml::to_string(good).map_err(io::Error::other)?;
-        let old = self.old(file)?;
-        let is_there = old
-            .last()
-            .is_some_and(|last| fs::read_to_string(last).is_ok_and(|last| last == good));
-        if is_there {
-            return Ok(());
-        }
-        info!(file, "it is broken, and its last good version is put by");
-        self.put_by(file, good.as_bytes())
-    }
-
-    /// The old versions of a file, the oldest first.
-    fn old(&self, file: &str) -> io::Result<Vec<PathBuf>> {
-        let begin = old_name(file);
-        let mut old: Vec<_> = names(&self.dir.join("old"))?
-            .into_iter()
-            .filter(|name| name.starts_with(&begin))
-            .collect();
-        old.sort();
-        Ok((old.iter().map(|name| self.dir.join("old").join(name))).collect())
+        let written = self.own.write_all(files);
+        self.read();
+        written
     }
 
     /// Takes over what is in the folder, and tells of it when it is something else than before.
@@ -546,12 +483,12 @@ impl Store {
         let sources = (last.sources != Sources::default()).then_some(&last.sources);
         let stage = Fitting(Layout::clone(&last.stage));
         let stage = (*last.stage != Layout::default()).then_some(&stage);
-        let stage = self.part(STAGE, stage, &mut trouble);
+        let stage = self.own.part(STAGE, stage, &mut trouble);
         let mut book = Book {
             stage: stage.map_or_else(Arc::default, |Fitting(stage)| stage.into()),
-            came: self.part(LOOK, came, &mut trouble).unwrap_or_default(),
-            changed: (self.part(STYLES, changed, &mut trouble)).unwrap_or_default(),
-            sources: (self.part(SOURCES, sources, &mut trouble)).unwrap_or_default(),
+            came: self.own.part(LOOK, came, &mut trouble).unwrap_or_default(),
+            changed: (self.own.part(STYLES, changed, &mut trouble)).unwrap_or_default(),
+            sources: (self.common.part(SOURCES, sources, &mut trouble)).unwrap_or_default(),
             ..Default::default()
         };
         book.look = book.came.clone();
@@ -565,7 +502,7 @@ impl Store {
             layers: last.layers.clone(),
         };
         let about = (about != About::default()).then_some(about);
-        let is: About = (self.part(SHOW, about.as_ref(), &mut trouble)).unwrap_or_default();
+        let is: About = (self.own.part(SHOW, about.as_ref(), &mut trouble)).unwrap_or_default();
         book.layers = match Layer::wrong(&is.layers) {
             None => is.layers,
             Some(wrong) => {
@@ -578,18 +515,21 @@ impl Store {
             layers: book.layers.clone(),
             ..Show::default()
         };
-        for (file, key) in self.files("scenes", &mut trouble) {
+        for (file, key) in self.own.files("scenes", &mut trouble) {
             if self.is_away(&file) {
                 continue;
             }
-            if let Some(scene) = self.part::<Scene>(&file, last.scenes.get(&key), &mut trouble) {
+            if let Some(scene) = self
+                .own
+                .part::<Scene>(&file, last.scenes.get(&key), &mut trouble)
+            {
                 for wrong in show.check(&scene, &book.stage) {
                     trouble(&file, wrong.to_string());
                 }
                 book.scenes.insert(key, scene);
             }
         }
-        for (file, key) in self.files("days", &mut trouble) {
+        for (file, key) in self.own.files("days", &mut trouble) {
             let day: Day = match key.parse() {
                 Ok(day) => day,
                 Err(why) => {
@@ -597,11 +537,13 @@ impl Store {
                     continue;
                 }
             };
-            let prepared = self.part::<Prepared>(&file, last.days.0.get(&day), &mut trouble);
+            let prepared = self
+                .own
+                .part::<Prepared>(&file, last.days.0.get(&day), &mut trouble);
             book.days.0.extend(prepared.map(|prepared| (day, prepared)));
         }
-        book.media = self.with_end("media", &MEDIA, &mut trouble);
-        book.fonts = self.with_end("fonts", &FONTS, &mut trouble);
+        book.media = self.common.with_end("media", &MEDIA, &mut trouble);
+        book.fonts = self.common.with_end("fonts", &FONTS, &mut trouble);
         book.troubles = troubles;
         if book == *last {
             return;
@@ -612,74 +554,8 @@ impl Store {
         self.book.send_replace(Arc::new(book));
     }
 
-    /// The files of a folder that end with one of these, in order.
-    fn with_end(
-        &self,
-        folder: &str,
-        ends: &[&str],
-        trouble: &mut impl FnMut(&str, String),
-    ) -> Vec<String> {
-        let found = names(&self.dir.join(folder));
-        let mut names = found.unwrap_or_else(|why| {
-            trouble(folder, why.to_string());
-            Vec::new()
-        });
-        names.retain(|name| {
-            let end = Path::new(name).extension().unwrap_or_default();
-            !name.starts_with('.') && ends.iter().any(|one| end.eq_ignore_ascii_case(one))
-        });
-        names.sort();
-        names
-    }
-
-    /// The files of a folder, each with its name without the end.
-    fn files(&self, folder: &str, trouble: &mut impl FnMut(&str, String)) -> Vec<(String, String)> {
-        let names = self.with_end(folder, &["toml"], trouble);
-        let keys = names.iter().filter_map(|name| name.strip_suffix(".toml"));
-        keys.map(|key| (format!("{folder}/{key}.toml"), key.into()))
-            .collect()
-    }
-
     fn is_away(&self, file: &str) -> bool {
-        let text = fs::read_to_string(self.dir.join(file));
+        let text = fs::read_to_string(self.own.path(file));
         text.is_ok_and(|text| text == AWAY)
     }
-
-    /// One file; when it is broken the last good one, and at the start the newest good one of the old.
-    fn part<T: serde::de::DeserializeOwned + serde::Serialize + Clone>(
-        &self,
-        file: &str,
-        last: Option<&T>,
-        trouble: &mut impl FnMut(&str, String),
-    ) -> Option<T> {
-        let why = match fs::read_to_string(self.dir.join(file)) {
-            Ok(text) => match toml::from_str(&text) {
-                Ok(part) => return Some(part),
-                Err(why) => why.to_string(),
-            },
-            Err(why) if why.kind() == io::ErrorKind::NotFound => return None,
-            Err(why) => why.to_string(),
-        };
-        trouble(file, why);
-        if let Some(Err(why)) = last.map(|last| self.rescue(file, last)) {
-            warn!(file, %why, "its last good version is only in memory");
-        }
-        last.cloned().or_else(|| {
-            let old = self.old(file).unwrap_or_default();
-            let read = |path: &PathBuf| toml::from_str(&fs::read_to_string(path).ok()?).ok();
-            old.iter().rev().find_map(read)
-        })
-    }
-}
-
-/// How the names of the old versions of a file begin.
-fn old_name(file: &str) -> String {
-    let name = file.strip_suffix("toml").unwrap_or(file);
-    name.replace('/', "-")
-}
-
-fn names(folder: &Path) -> io::Result<Vec<String>> {
-    fs::read_dir(folder)?
-        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
-        .collect()
 }

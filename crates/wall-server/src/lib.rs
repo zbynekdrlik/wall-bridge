@@ -7,8 +7,10 @@
 mod beat;
 pub mod config;
 mod count;
+mod doors;
 mod draw;
 pub mod films;
+mod folder;
 mod http;
 pub mod lines;
 mod mcp;
@@ -22,6 +24,7 @@ mod pictures;
 mod pulse;
 mod rig;
 mod send;
+mod shows;
 pub mod sources;
 #[cfg(windows)]
 mod spout;
@@ -33,24 +36,26 @@ use anyhow::Context;
 use axum::Router;
 use axum::serve::ListenerExt;
 use config::{Config, Tls};
+use doors::{Behind, Doors};
 use draw::Tools;
 use films::Films;
 use gpu_card::{Card, Wanted};
 use lines::{Lines, Pace, Program};
 use ndi::Senders;
 use ndi_stream::Stream;
+use owner::Common;
 use pulse::Pulse;
 use rig::Rig;
+use shows::{HALL, Shows};
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::future::{Future, pending};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use store::Store;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
@@ -58,7 +63,6 @@ use tracing::{error, info, warn};
 use views::Views;
 use wall_core::{Day, Layout, Said};
 use wstack_https::{Https, Site, Store as Secrets};
-use wstack_state::Link;
 
 /// The folder is looked at so often for what was changed by hand.
 const LOOK: Duration = Duration::from_secs(2);
@@ -94,14 +98,18 @@ pub async fn run(
     listener: TcpListener,
     stop: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
-    let store = Store::open(&settings.data)
-        .with_context(|| format!("the folder {}", settings.data.display()))?;
-    let store = Arc::new(store);
+    let (orders, to_draw) = std::sync::mpsc::channel();
+    let shows = Shows::open(&settings.data, orders);
+    // What all shows have together can be read from any of them.
+    let read = shows.and_then(|shows| {
+        let store = shows.store(HALL)?;
+        Ok((shows, store))
+    });
+    let read = read.with_context(|| format!("the folder {}", settings.data.display()));
+    let (shows, store) = read?;
     let config = settings.config;
     info!(data = %settings.data.display(), ?config, "the wall starts");
 
-    let (orders, to_draw) = std::sync::mpsc::channel();
-    let (news, heard) = mpsc::unbounded_channel();
     let (pictures, asked) = mpsc::channel(8);
     let (broke, mut broken) = oneshot::channel();
     let (media, fonts) = (store.folder("media"), store.folder("fonts"));
@@ -133,16 +141,15 @@ pub async fn run(
         let (lines, beats) = (lines.clone(), pulse.clone());
         // Both threads end with the last sender of orders.
         let work = move || {
-            let done = draw::run(open, &to_draw, &lines, asked, &news, &turned, &beats);
+            let done = draw::run(open, &to_draw, &lines, asked, &turned, &beats);
             let _ = broke.send(done);
         };
         thread::Builder::new().name("wall".into()).spawn(work)?
     };
     let stills = stills::start(config.card.clone(), media, fonts)?;
 
-    let films = Films::new(store.clone(), config.ffmpeg.clone(), config.keep_free_gb)?;
+    let films = Films::new(&store, config.ffmpeg.clone(), config.keep_free_gb)?;
     let films = Arc::new(films);
-    let (link, requests) = Link::new();
     let programs = [
         (Program::Presenter, sources.presenter),
         (Program::SongPlayer, sources.songplayer),
@@ -150,24 +157,37 @@ pub async fn run(
     let programs = programs.map(|(program, address)| address.map(|address| (program, address)));
     let programs: Vec<_> = programs.into_iter().flatten().collect();
     let listening = tokio::spawn(listen(programs.clone(), lines.clone(), is_on.clone()));
-    let owner = owner::Owner::new(
-        store.clone(),
-        orders,
-        films.watch(),
-        lines.silent.subscribe(),
-        is_on.clone(),
-        settings.today,
-    );
-    let owner = tokio::spawn(owner.run(requests, heard));
+    let (end, ended) = oneshot::channel();
+    let senders = Senders::new(config.ndi.as_ref().map(|ndi| ndi.library.clone()));
+    let (told, https) = watch::channel(None);
+    let silent = lines.silent.subscribe();
+    let behind = Behind {
+        films: films.clone(),
+        views: Views::new(pictures, stills, senders),
+        rig: Rig::new(&config, programs, silent, is_on.clone(), pulse, https),
+        end: Arc::new(Mutex::new(Some(end))),
+        name: config.tls.as_ref().map(|tls| tls.name.clone()),
+    };
+    let common = Common {
+        shows: Arc::new(shows),
+        films: films.watch(),
+        silent: lines.silent.subscribe(),
+        is_on,
+        today: settings.today,
+    };
+    let doors = Doors::new(common, behind);
+    let on_the_wall = doors.wall();
+    let opened = doors.open(&on_the_wall).await;
+    opened.with_context(|| format!("the show {on_the_wall:?}"))?;
     let looks = {
-        let (store, films) = (store.clone(), films.clone());
+        let (doors, films) = (doors.clone(), films.clone());
         tokio::spawn(async move {
             let mut rounds = tokio::time::interval(LOOK);
             loop {
                 rounds.tick().await;
-                let (store, films) = (store.clone(), films.clone());
+                let (doors, films) = (doors.clone(), films.clone());
                 let look = move || {
-                    store.look_again();
+                    doors.look_again();
                     films.give_up(SILENCE);
                 };
                 let looked = tokio::task::spawn_blocking(look).await;
@@ -178,14 +198,7 @@ pub async fn run(
         })
     };
     info!(address = %listener.local_addr()?, "listens");
-    let (end, ended) = oneshot::channel();
-    let senders = Senders::new(config.ndi.as_ref().map(|ndi| ndi.library.clone()));
-    let views = Views::new(pictures, stills, senders);
-    let (told, https) = watch::channel(None);
-    let silent = lines.silent.subscribe();
-    let rig = Rig::new(&config, programs, silent, is_on, pulse, https);
-    let name = config.tls.as_ref().map(|tls| tls.name.as_str());
-    let router = http::router(link, store, films.clone(), views, rig, end, name);
+    let router = http::router(doors.clone());
     let public = public(
         config.tls,
         Secrets::new(&settings.secrets),
@@ -210,10 +223,9 @@ pub async fn run(
     films.end();
     looks.abort();
     listening.abort();
-    owner.abort();
-    // With the owner goes the last sender of orders, and with it the wall ends: first the picture that
-    // is being sent, and then the source.
-    let _ = owner.await;
+    // With this nobody gives orders any more, and so the wall ends: first the picture that is being sent, and
+    // then the source.
+    doors.end();
     let joined = tokio::task::spawn_blocking(move || wall.join()).await;
     let joined = joined.ok().and_then(Result::ok);
     let done = done.and(joined.context("the wall did not end well"));

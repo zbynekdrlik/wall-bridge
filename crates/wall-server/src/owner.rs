@@ -1,15 +1,15 @@
-//! The one owner of the state. Everything that changes it comes here, one after the other, and every
-//! change is told to whoever watches.
+//! The one owner of the state of a show. Everything that changes it comes here, one after the other, and
+//! every change is told to whoever watches. Only the one whose show has the wall orders the drawing.
 
 use crate::draw::{Fade, News, Order, Started};
 use crate::films::One;
 use crate::lines::Program;
+use crate::shows::{All, Shows};
 use crate::store::{Book, Kept, SaveError, Store};
 use rig_service::PowerState;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::block_in_place;
@@ -55,16 +55,30 @@ impl Lane {
     }
 }
 
-pub struct Owner {
-    store: Arc<Store>,
-    orders: Sender<Order>,
-    films: watch::Receiver<Vec<One>>,
+/// What the owners of all shows have together.
+#[derive(Clone)]
+pub struct Common {
+    pub shows: Arc<Shows>,
+    pub films: watch::Receiver<Vec<One>>,
     /// The programs that cannot be heard.
-    silent: watch::Receiver<BTreeSet<Program>>,
-    /// As it is to be, and whether it is so already.
+    pub silent: watch::Receiver<BTreeSet<Program>>,
+    /// Whether the wall is drawn.
+    pub is_on: watch::Receiver<bool>,
+    pub today: fn() -> Day,
+}
+
+pub struct Owner {
+    /// Of the show.
+    key: String,
+    store: Arc<Store>,
+    common: Common,
+    all: watch::Receiver<Arc<All>>,
+    /// Whether the show has the wall, as far as this has been looked at.
+    has_wall: bool,
+    /// What the drawing tells. Nothing comes when another show has the wall.
+    heard: mpsc::UnboundedReceiver<News>,
+    /// As the wall is to be.
     power: PowerState,
-    is_on: watch::Receiver<bool>,
-    today: fn() -> Day,
     state: State,
     /// As everybody knows it.
     told: Map<String, Value>,
@@ -86,17 +100,11 @@ pub struct Owner {
 }
 
 impl Owner {
-    pub fn new(
-        store: Arc<Store>,
-        orders: Sender<Order>,
-        films: watch::Receiver<Vec<One>>,
-        silent: watch::Receiver<BTreeSet<Program>>,
-        is_on: watch::Receiver<bool>,
-        today: fn() -> Day,
-    ) -> Owner {
+    pub fn new(key: String, store: Arc<Store>, common: Common) -> Owner {
         let state = State {
             rev: 1,
             version: env!("CARGO_PKG_VERSION").into(),
+            show: key.clone(),
             ..State::default()
         };
         let mut owner = Owner {
@@ -108,12 +116,12 @@ impl Owner {
             layers: Vec::new(),
             kept: store.kept(),
             keep_at: None,
+            all: common.shows.watch(),
+            has_wall: common.shows.now().wall == key,
+            heard: nothing(),
+            key,
             store,
-            orders,
-            films,
-            silent,
-            is_on,
-            today,
+            common,
             changes: broadcast::Sender::new(WAITING),
             found: Vec::new(),
             renamed: VecDeque::new(),
@@ -121,7 +129,8 @@ impl Owner {
         owner.arrange();
         match owner.power {
             // When nobody draws, that is told elsewhere.
-            PowerState::On => drop(owner.begin()),
+            _ if !owner.has_wall => {}
+            PowerState::On => drop(owner.begin(false)),
             PowerState::Off => info!("the wall stays off"),
         }
         owner.look_up();
@@ -129,14 +138,22 @@ impl Owner {
         owner
     }
 
-    /// Turns the drawing on, with the scenes that were on the wall last.
-    fn begin(&mut self) -> Result<(), Failed<Code>> {
-        self.order(Order::On(self.stage.clone()))?;
+    /// Turns the drawing on, with the scenes that were on the wall last. Or it `goes_on` from another show,
+    /// and they come instead of those.
+    fn begin(&mut self, goes_on: bool) -> Result<(), Failed<Code>> {
+        let (news, heard) = mpsc::unbounded_channel();
+        self.order(Order::Hear(news))?;
+        self.heard = heard;
+        self.renamed.clear();
+        self.order(match goes_on {
+            true => Order::NoPanels,
+            false => Order::On(self.stage.clone()),
+        })?;
         self.order(Order::Layers(self.layers.clone()))?;
         for at in 0..self.lanes.len() {
             let layer = self.lanes[at].key.clone();
             let last = self.kept.of(&layer).clone();
-            if last.share != 1.0 {
+            if goes_on || last.share != 1.0 {
                 self.order(Order::Fade(Fade {
                     layer: layer.clone(),
                     element: None,
@@ -144,18 +161,60 @@ impl Owner {
                     time: 0.0,
                 }))?;
             }
-            let (Some(scene), Some(day)) = (last.scene, last.day) else {
-                continue;
-            };
-            info!(scene, layer, %day, "on the wall again");
-            if self.start(&scene, day, true).is_err() {
-                warn!(
-                    scene,
-                    "the scene that was on the wall is not there any more"
-                );
+            self.lanes[at].coming = None;
+            let is_there = last.scene.zip(last.day).is_some_and(|(scene, day)| {
+                info!(scene, layer, %day, "on the wall again");
+                let started = self.start(&scene, day, !goes_on);
+                if started.is_err() {
+                    warn!(
+                        scene,
+                        "the scene that was on the wall is not there any more"
+                    );
+                }
+                started.is_ok()
+            });
+            if goes_on && !is_there {
+                self.order(Order::Clear(layer, None))?;
             }
         }
         Ok(())
+    }
+
+    /// The wall is this show's from now on.
+    fn take(&mut self) -> Result<(), Failed<Code>> {
+        if self.has_wall {
+            return Ok(());
+        }
+        let goes_on = self.common.shows.take(&self.key, &self.stage);
+        let goes_on = goes_on.map_err(failed)?;
+        self.has_wall = true;
+        self.power = self.store.power();
+        match self.power {
+            PowerState::On => self.begin(goes_on),
+            PowerState::Off => Ok(()),
+        }
+    }
+
+    /// Looks who has the wall. With another show on it all connections end: those that only asked for the
+    /// wall come again at that one.
+    fn look_at_wall(&mut self) {
+        let has_wall = self.all.borrow_and_update().wall == self.key;
+        if has_wall || !self.has_wall {
+            return;
+        }
+        info!(show = self.key, "the wall is not its any more");
+        if self.keep_at.is_some() {
+            self.keep();
+        }
+        self.has_wall = false;
+        self.heard = nothing();
+        self.renamed.clear();
+        self.changes = broadcast::Sender::new(WAITING);
+    }
+
+    /// Whether what is done here is seen on the wall.
+    fn draws(&self) -> bool {
+        self.has_wall && self.power == PowerState::On
     }
 
     /// Takes over the layers that there are in the files. What is in one that goes, goes too.
@@ -174,7 +233,7 @@ impl Owner {
         }
         let kept = &mut self.kept.layers;
         kept.retain(|key, _| book.layers.iter().any(|layer| layer.key == *key));
-        if self.power == PowerState::On
+        if self.draws()
             && let Err(why) = self.order(Order::Layers(self.layers.clone()))
         {
             warn!(?why, "the layers are as they were");
@@ -206,14 +265,14 @@ impl Owner {
         for on in self.lanes.iter_mut().filter_map(|lane| lane.on.as_mut()) {
             Arc::make_mut(on).scene.rename_places(&renamed);
         }
-        if self.power == PowerState::Off {
+        if !self.draws() {
             return;
         }
         let told = if last.goes_on_as(stage) {
             self.renamed.push_back(renamed.clone());
             self.order(Order::Stand(stage.clone(), renamed))
         } else {
-            self.order(Order::Off).and_then(|()| self.begin())
+            self.order(Order::Off).and_then(|()| self.begin(false))
         };
         let told = told.and_then(|()| match self.state.is_test {
             true => self.test(true),
@@ -225,15 +284,10 @@ impl Owner {
     }
 
     fn order(&self, order: Order) -> Result<(), Failed<Code>> {
-        let given = self.orders.send(order);
-        given.map_err(|_| Failed::new(Code::Unavailable, "nobody draws the wall"))
+        self.common.shows.order(&self.key, order)
     }
 
-    pub async fn run(
-        mut self,
-        mut requests: mpsc::Receiver<Request<Wall>>,
-        mut heard: mpsc::UnboundedReceiver<News>,
-    ) {
+    pub async fn run(mut self, mut requests: mpsc::Receiver<Request<Wall>>) {
         let mut changed = self.store.changes();
         loop {
             let keep_at = self.keep_at;
@@ -246,10 +300,11 @@ impl Owner {
             tokio::select! {
                 Some(request) = requests.recv() => self.answer(request),
                 Ok(()) = changed.changed() => self.look_up(),
-                Ok(()) = self.films.changed() => self.look_up(),
-                Ok(()) = self.silent.changed() => self.look_up(),
-                Ok(()) = self.is_on.changed() => self.look_up(),
-                Some(news) = heard.recv() => self.hear(news),
+                Ok(()) = self.all.changed() => self.look_up(),
+                Ok(()) = self.common.films.changed() => self.look_up(),
+                Ok(()) = self.common.silent.changed() => self.look_up(),
+                Ok(()) = self.common.is_on.changed() => self.look_up(),
+                Some(news) = self.heard.recv() => self.hear(news),
                 () = keep => self.keep(),
                 else => return,
             }
@@ -288,15 +343,35 @@ impl Owner {
     }
 
     fn obey(&mut self, command: Command) -> Result<(), Failed<Code>> {
+        self.look_at_wall();
         let was = self.power;
         match command {
+            Command::Start { .. }
+            | Command::Again {}
+            | Command::Test { .. }
+            | Command::Clear { .. }
+            | Command::Fade { .. }
+            | Command::Turn { .. }
+                if !self.has_wall =>
+            {
+                Err(Failed::new(Code::NoWall, "another show has the wall"))
+            }
+            Command::Take {} => self.take(),
+            Command::NewShow { key, name, copy } => {
+                let made = self.common.shows.make(&key, &name, &self.store, copy);
+                made.map_err(failed)
+            }
+            Command::NameShow { key, name } => self.common.shows.name(&key, &name).map_err(failed),
+            Command::PutAway { key, away } => {
+                self.common.shows.put_away(&key, away).map_err(failed)
+            }
             Command::Turn { on } => {
                 let to = if on { PowerState::On } else { PowerState::Off };
                 self.store.turn(to).map_err(failed)?;
                 info!(to = to.name(), was = was.name(), "turned");
                 self.power = to;
                 match (was, to) {
-                    (PowerState::Off, PowerState::On) => self.begin(),
+                    (PowerState::Off, PowerState::On) => self.begin(false),
                     (PowerState::On, PowerState::Off) => self.order(Order::Off),
                     _ => Ok(()),
                 }
@@ -312,7 +387,7 @@ impl Owner {
             }
             Command::Test { on } => self.test(on),
             Command::Start { scene, day } => {
-                let day = day.unwrap_or_else(|| self.store.now().days.next((self.today)()));
+                let day = day.unwrap_or_else(|| self.store.now().days.next((self.common.today)()));
                 self.start(&scene, day, false)
             }
             Command::Again {} => self.again(),
@@ -528,14 +603,19 @@ impl Owner {
 
     /// Takes over what is in the files now, and what it means for the scene that is on.
     fn look_up(&mut self) {
+        self.look_at_wall();
+        let all = self.common.shows.now();
+        self.state.wall.clone_from(&all.wall);
+        self.state.shows.clone_from(&all.shows);
         let book = self.store.now();
         if book.stage != self.stage {
             self.stand(&book.stage, BTreeMap::new());
         }
         self.arrange();
         // At the start and while it is turned on it is not on yet, but it is not off either.
-        self.state.is_off = self.power == PowerState::Off && !*self.is_on.borrow_and_update();
-        if self.state.is_off {
+        let is_on = *self.common.is_on.borrow_and_update();
+        self.state.is_off = self.has_wall && self.power == PowerState::Off && !is_on;
+        if self.state.is_off || !self.has_wall {
             for lane in &mut self.lanes {
                 (lane.on, lane.coming) = (None, None);
                 lane.faded.clear();
@@ -555,15 +635,16 @@ impl Owner {
         self.state.media.clone_from(&book.media);
         self.state.fonts.clone_from(&book.fonts);
         self.state.pictures = book.sources.pictures.keys().cloned().collect();
-        let arriving = self.films.borrow_and_update();
+        let arriving = self.common.films.borrow_and_update();
         self.state.arriving = arriving.iter().map(|one| one.told.clone()).collect();
         drop(arriving);
         let files = book.troubles.iter().map(|trouble| Trouble {
             place: trouble.file.clone(),
             what: trouble.what.clone(),
         });
-        let silent = self.silent.borrow_and_update();
-        let lines = silent.iter().map(|program| Trouble {
+        let silent = self.common.silent.borrow_and_update();
+        let silent_here = silent.iter().filter(|_| self.has_wall);
+        let lines = silent_here.map(|program| Trouble {
             place: program.name().into(),
             what: "neodpovedá, na stene ostáva, čo povedal naposledy".into(),
         });
@@ -611,6 +692,11 @@ impl Owner {
             set: now,
         });
     }
+}
+
+/// Of a drawing that is somebody else's.
+fn nothing() -> mpsc::UnboundedReceiver<News> {
+    mpsc::unbounded_channel().1
 }
 
 /// A scene with what was prepared for the day.
@@ -672,6 +758,7 @@ fn failed(why: SaveError) -> Failed<Code> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shows::HALL;
     use std::fs;
     use std::sync::mpsc::channel;
 
@@ -692,7 +779,14 @@ mod tests {
         let (_silent, silent) = watch::channel(BTreeSet::new());
         let (_is_on, is_on) = watch::channel(true);
         let today = || "2027-01-03".parse().unwrap();
-        let mut owner = Owner::new(store, orders, films, silent, is_on, today);
+        let common = Common {
+            shows: Arc::new(Shows::open(dir.path(), orders).unwrap()),
+            films,
+            silent,
+            is_on,
+            today,
+        };
+        let mut owner = Owner::new(HALL.into(), store, common);
         owner.start("logo", today(), false).unwrap();
         let drawn = ordered.try_iter().find_map(|order| match order {
             Order::Scene(scene, _) => Some(scene),

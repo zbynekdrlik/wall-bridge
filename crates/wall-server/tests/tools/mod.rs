@@ -87,6 +87,7 @@ fn an_ai_sees_what_there_is_to_choose() {
         "scenes",
         "senders",
         "show_films",
+        "shows",
         "stage",
         "styles",
     ];
@@ -330,5 +331,56 @@ fn an_ai_makes_layers_and_puts_scenes_into_them() {
     tool(&server, "change_layers", change).unwrap();
     let told = told_json(&server, "scenes", sunday());
     assert_eq!(told["layers"], json!([aside, names]));
+    server.end();
+}
+
+#[test]
+fn an_ai_prepares_a_show_that_is_not_on_the_wall() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let show = json!({"key": "goodfest", "name": "Goodfest", "copy": true});
+    server.done("newShow", show);
+    let shows = told_json(&server, "shows", json!({}));
+    let all = json!([{"key": "sala", "name": "Sála"}, {"key": "goodfest", "name": "Goodfest"}]);
+    assert_eq!(shows, json!({"wall": "sala", "shows": all}));
+
+    let values = json!({"element": "film", "value": "green.mov", "show": "goodfest"});
+    told(&server, "choose", kazen(values));
+    let film = |show: Value| {
+        let mut with = sunday();
+        with["show"] = show;
+        told_json(&server, "scenes", with)["scenes"][1]["choices"][0]["value"].clone()
+    };
+    assert_eq!(film(json!("goodfest")), "green.mov");
+    assert_eq!(
+        [film(Value::Null), film(json!("sala"))],
+        ["red.mov", "red.mov"]
+    );
+    let drawn_in = |show: &str| {
+        let said = tool(&server, "draw_scene", kazen(json!({"show": show})));
+        drawn(&said.unwrap()[0]).at(100, 90)
+    };
+    assert_ne!(drawn_in("goodfest"), drawn_in("sala"));
+
+    // Every tool takes the one that is meant.
+    let to = json!({"name": "Len tu"});
+    let change = json!({"scene": "len-tu", "to": to, "show": "goodfest"});
+    told(&server, "change_scene", change);
+    let scene = json!({"scene": "len-tu", "show": "goodfest"});
+    assert_eq!(told_json(&server, "scene", scene)["name"], "Len tu");
+    let why = tool(&server, "scene", json!({"scene": "len-tu"})).unwrap_err();
+    assert_eq!(why, "there is no scene \"len-tu\"");
+    let layers = json!({"to": [{"key": "loga", "name": "Logá"}], "show": "goodfest"});
+    told(&server, "change_layers", layers);
+    let style = json!({"font": "Anton-Regular.ttf", "size": 60});
+    let change = json!({"style": "maly", "to": style, "show": "goodfest"});
+    told(&server, "change_style", change);
+    let styles = |show: &str| {
+        let styles = told_json(&server, "styles", json!({"show": show}));
+        styles["styles"].as_object().unwrap().len()
+    };
+    assert_eq!([styles("goodfest"), styles("sala")], [2, 1]);
+    let why = tool(&server, "stage", json!({"show": "nic"})).unwrap_err();
+    assert_eq!(why, "there is no show \"nic\"");
     server.end();
 }

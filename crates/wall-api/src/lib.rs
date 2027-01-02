@@ -32,6 +32,12 @@ pub struct State {
     pub rev: u64,
     /// Of the program.
     pub version: String,
+    /// The key of the show that all of this is of.
+    pub show: String,
+    /// That of the one which has the wall. What is on the wall is only known to that one.
+    pub wall: String,
+    /// All there are, that of the hall first.
+    pub shows: Vec<Show>,
     /// Nothing is drawn or sent until somebody turns it on again.
     pub is_off: bool,
     /// Instead of the scene every panel shows its name.
@@ -67,6 +73,19 @@ impl wstack_state::State for State {
     fn rev(&self) -> u64 {
         self.rev
     }
+}
+
+/// Scenes, a stage and days of their own, for an event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Show {
+    /// The name of its folder. Its page and its interface are under `/show/<key>/`.
+    pub key: String,
+    pub name: String,
+    /// It is put away: nobody needs it now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub away: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,7 +175,10 @@ pub struct Output {
 pub enum Command {
     /// Puts a scene on the wall, as it is prepared for a day. Without one it is the nearest day from
     /// today on that something is prepared for.
-    Start { scene: String, day: Option<Day> },
+    Start {
+        scene: String,
+        day: Option<Day>,
+    },
     /// Puts on the wall what was changed since its scenes came.
     Again {},
     /// Takes the scene of a layer off the wall, in the time of that scene when there is no other.
@@ -181,9 +203,32 @@ pub enum Command {
         time: f32,
     },
     /// Shows the name and the points of every panel on it, until a scene is started or this is turned off.
-    Test { on: bool },
+    Test {
+        on: bool,
+    },
     /// Turns the wall on or off. It stays so over a restart.
-    Turn { on: bool },
+    Turn {
+        on: bool,
+    },
+    /// Gives the wall to this show. What was on it last comes back. When the stage is the same as that of the
+    /// show before, its scenes come in their time, and with another one the wall is dark for a moment.
+    Take {},
+    /// Makes another show: a copy of this one without its days, or one that has only its styles of letters.
+    NewShow {
+        /// Small letters without accents, digits and `-`. It stays when the show gets another name.
+        key: String,
+        name: String,
+        copy: bool,
+    },
+    NameShow {
+        key: String,
+        name: String,
+    },
+    /// Puts a show away that nobody needs now, or takes it back. All of it stays as it is.
+    PutAway {
+        key: String,
+        away: bool,
+    },
     /// Chooses a film or a text of a scene for a day. The wall stays as it is.
     Choose {
         day: Day,
@@ -247,6 +292,8 @@ pub enum Code {
     Unavailable,
     /// The wall is off.
     Off,
+    /// Another show has the wall.
+    NoWall,
     /// Somebody else has changed it meanwhile.
     Changed,
     /// It cannot be like this. The message says why, in Slovak.
@@ -265,7 +312,7 @@ impl wstack_state::Code for Code {
     fn status(self) -> u16 {
         match self {
             Code::NotFound => 404,
-            Code::Changed | Code::Off => 409,
+            Code::Changed | Code::Off | Code::NoWall => 409,
             Code::Unfit => 422,
             _ => 500,
         }
@@ -273,6 +320,10 @@ impl wstack_state::Code for Code {
 }
 
 impl State {
+    pub fn has_wall(&self) -> bool {
+        self.show == self.wall
+    }
+
     /// The layers as they are made, without what is in them.
     pub fn made(&self) -> Vec<Layer> {
         let layers = self.layers.iter().filter(|one| !one.key.is_empty());
