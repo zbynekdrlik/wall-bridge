@@ -17,6 +17,8 @@ use wall_server::{Settings, run};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // What went wrong on a computer that nobody can look at stands in its log.
+    tracing_subscriber::fmt().with_ansi(false).init();
     let port = std::env::args().nth(1).unwrap_or_default();
     let dir = folder();
     // One that nobody prepares in the tests.

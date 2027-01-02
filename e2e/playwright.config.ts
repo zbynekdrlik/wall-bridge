@@ -19,7 +19,7 @@ export default defineConfig({
   ],
   use: { baseURL: `http://127.0.0.1:${port}`, timezoneId: "Europe/Bratislava" },
   webServer: {
-    command: `../target/debug/examples/wall_fixture ${port}`,
+    command: `exec ../target/debug/examples/wall_fixture ${port} >fixture.log 2>&1`,
     env: { TZ: "Europe/Bratislava" },
     url: `http://127.0.0.1:${port}/api/status`,
   },

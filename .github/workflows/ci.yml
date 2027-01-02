@@ -256,6 +256,14 @@ jobs:
           npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium
           npx playwright test
+      - name: What went wrong
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wall-e2e
+          path: |
+            e2e/fixture.log
+            e2e/test-results
 
   all-pass:
     if: always()
