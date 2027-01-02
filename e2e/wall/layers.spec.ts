@@ -200,6 +200,10 @@ test("an element shows a layer that no panel has", async ({ page }) => {
   await lane(page, "Zdroj").getByRole("button", { name: "Zhasnúť" }).click();
   await expectColour(page, onTheWall, BLUE, RIGHT);
   await lane(page, "Vpredu").getByRole("button", { name: "Zhasnúť" }).click();
+  // A layer with a scene stays.
+  for (const name of ["Zdroj", "Vpredu"]) {
+    await expect.poll(async () => (await layer(page, name)).on).toBeNull();
+  }
 
   const { scenes, layers: now } = await state(page);
   const mine = scenes.filter((one: { scene: { name: string } }) => ["Plocha", "Kópia"].includes(one.scene.name));

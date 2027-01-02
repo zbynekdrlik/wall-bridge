@@ -1190,7 +1190,8 @@ fn a_verse_from_before_it_was_turned_off_does_not_come_back() {
     server.wall_with(RED, |wall| wall.letters() > 1000);
     turn(&server, r#"{"state": "off"}"#);
     drop(before);
-    sleep(Duration::from_millis(200));
+    // Whoever asks gets the last picture of the wall for 0.4 seconds, and in that one the verse is.
+    sleep(Duration::from_millis(500));
     turn(&server, r#"{"state": "on"}"#);
     let _now = presenter(called(&listener));
     server.wall(RED);
