@@ -108,14 +108,17 @@ impl Letters {
         let (jobs, todo) = channel::<(u64, Job)>();
         let (tell, done) = channel();
         let mut painter = Painter::new(fonts);
-        std::thread::spawn(move || {
+        let work = move || {
             // It ends with the one who asks.
             for (number, job) in todo {
                 if tell.send((number, painter.paint(&job))).is_err() {
                     return;
                 }
             }
-        });
+        };
+        // Nobody waits for it, so it has to be told from the thread that asks: it has nothing of the card.
+        let thread = std::thread::Builder::new().name("letters".into());
+        thread.spawn(work).expect("a thread for the letters");
         Letters {
             card: card.clone(),
             texts: Vec::new(),
