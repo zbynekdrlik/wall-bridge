@@ -24,6 +24,7 @@ fn name(of: Of) -> &'static str {
         Of::Down => "Dolu a hore",
         Of::Turn => "Otáčanie",
         Of::Hue => "Odtieň",
+        Of::Invert => "Opačné farby",
         Of::Brightness => "Jas",
         Of::Contrast => "Kontrast",
         Of::Saturation => "Farebnosť",
@@ -41,6 +42,7 @@ fn means(of: Of) -> &'static str {
         Of::Right => "O koľko bodov je vpravo od svojho miesta. Záporné číslo je vľavo.",
         Of::Down => "O koľko bodov je pod svojím miestom. Záporné číslo je nad ním.",
         Of::Blur => "O koľko bodov viac, než má nastavené.",
+        Of::Invert => "O koľko percent viac, než má nastavené.",
         _ if of.is_times() => "V percentách toho, čo má nastavené.",
         _ => "O koľko stupňov ďalej, než má nastavené. Celý kruh má 360.",
     }
@@ -55,6 +57,7 @@ fn usual(of: Of) -> Move {
         Of::Down => (-20.0, 20.0, How::Back),
         Of::Brightness | Of::Contrast | Of::Saturation => (0.5, 1.0, How::Back),
         Of::Blur => (0.0, 20.0, How::Back),
+        Of::Invert => (0.0, 1.0, How::Back),
         Of::Turn | Of::Hue | Of::TintHue | Of::GradientTurn | Of::ShadowTurn | Of::ShadowHue => {
             (0.0, 360.0, How::Again)
         }
@@ -66,6 +69,7 @@ fn usual(of: Of) -> Move {
         time: 10.0,
         how,
         smooth: how == How::Back,
+        path: Vec::new(),
     }
 }
 
@@ -151,7 +155,7 @@ fn OneMove(one: One, at: usize) -> impl IntoView {
         (How::Back, "Tam a späť"),
         (How::Once, "Raz"),
     ];
-    let now = one.of(move |one| one.moves.get(at).copied());
+    let now = one.of(move |one| one.moves.get(at).cloned());
     let now = Memo::new(move |_| now.get().unwrap_or_else(|| usual(Of::Share)));
     let change = move |how: &dyn Fn(&mut Move)| {
         one.change(|one| one.moves.get_mut(at).into_iter().for_each(how));
@@ -161,7 +165,7 @@ fn OneMove(one: One, at: usize) -> impl IntoView {
         all.map(|of| (name(of).to_owned(), name(of).to_owned()))
             .collect::<Vec<_>>()
     });
-    let of = Memo::new(move |_| now.get().of);
+    let of = Memo::new(move |_| now.read().of);
     let set_of = move |to: String| {
         let to = Of::ALL.into_iter().find(|of| name(*of) == to);
         let to = to.filter(|to| *to != of.get_untracked());
@@ -169,7 +173,8 @@ fn OneMove(one: One, at: usize) -> impl IntoView {
             .for_each(|of| change(&|one| *one = usual(of)));
     };
     // People read percents.
-    let by = move || if of.get().is_times() { PART } else { 1.0 };
+    let is_part = move || of.get().is_times() || of.get() == Of::Invert;
+    let by = move || if is_part() { PART } else { 1.0 };
     let title = move || format!("{}. pohyb", at + 1);
     view! {
         <div class="field move" role="group" aria-label=title>
@@ -183,31 +188,32 @@ fn OneMove(one: One, at: usize) -> impl IntoView {
             <div class="numbers">
                 <Number
                     name="Od"
-                    value=Signal::derive(move || now.get().from * by())
+                    value=Signal::derive(move || now.read().from * by())
                     set=move |to| change(&|one| one.from = to / by())
                 />
                 <Number
                     name="Do"
-                    value=Signal::derive(move || now.get().to * by())
+                    value=Signal::derive(move || now.read().to * by())
                     set=move |to| change(&|one| one.to = to / by())
                 />
                 <Number
                     name="Za (sekundy)"
-                    value=Signal::derive(move || now.get().time)
+                    value=Signal::derive(move || now.read().time)
                     set=move |to| change(&|one| one.time = to)
                 />
             </div>
             <Choose
                 name="Čo potom"
                 all=HOWS
-                value=Signal::derive(move || now.get().how)
+                value=Signal::derive(move || now.read().how)
                 set=move |how| change(&|one| one.how = how)
             />
             <Tick
                 name="Pomaly sa rozbehne aj zastaví"
-                value=Signal::derive(move || now.get().smooth)
+                value=Signal::derive(move || now.read().smooth)
                 set=move |on| change(&|one| one.smooth = on)
             />
+            <Path now change />
             <button
                 type="button"
                 class="ws-button"
@@ -223,6 +229,77 @@ fn OneMove(one: One, at: usize) -> impl IntoView {
     }
 }
 
+/// A point more, behind the last one.
+fn longer(path: &mut Vec<[f32; 2]>) {
+    let last = path.last().map_or(0.0, |[time, _]| *time);
+    let way = if path.len() % 2 == 0 { 0.0 } else { 1.0 };
+    path.push([(last + 0.25).min(1.0), way]);
+}
+
+/// Another moment for a point, which stays between those beside it.
+fn meanwhile(path: &mut [[f32; 2]], at: usize, to: f32) {
+    let before = at.checked_sub(1).map_or(0.0, |at| path[at][0]);
+    let after = path.get(at + 1).map_or(1.0, |[time, _]| *time);
+    path[at][0] = to.clamp(before, after);
+}
+
+/// Where it is in between.
+#[component]
+fn Path(
+    now: Memo<Move>,
+    change: impl Fn(&dyn Fn(&mut Move)) + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let count = Memo::new(move |_| now.read().path.len());
+    let of = move |at: usize, which: usize| {
+        let point = move || now.read().path.get(at).map_or(0.0, |point| point[which]);
+        Signal::derive(move || point() * PART)
+    };
+    let point = move |at: usize| {
+        let title = format!("{}. krok", at + 1);
+        view! {
+            <div class="numbers" role="group" aria-label=title>
+                <Number
+                    name="V čase (%)"
+                    value=of(at, 0)
+                    set=move |to| change(&|one| meanwhile(&mut one.path, at, to / PART))
+                />
+                <Number
+                    name="Prešiel (%)"
+                    value=of(at, 1)
+                    set=move |to| change(&|one| one.path[at][1] = (to / PART).clamp(0.0, 1.0))
+                />
+            </div>
+        }
+    };
+    let shorter = move |_| {
+        change(&|one| {
+            one.path.pop();
+        });
+    };
+    view! {
+        <Show when=move || count.get() != 0>
+            <p class="hint">
+                "V každom kroku je povedané, akú časť cesty od prvého čísla k druhému už prešiel. Dva kroky v tom istom čase sú skok."
+            </p>
+        </Show>
+        <For each=move || 0..count.get() key=|at| *at children=point />
+        <div class="keys">
+            <button
+                type="button"
+                class="ws-button"
+                on:click=move |_| change(&|one| longer(&mut one.path))
+            >
+                "+ Krok"
+            </button>
+            <Show when=move || count.get() != 0>
+                <button type="button" class="ws-button" on:click=shorter>
+                    "− Krok"
+                </button>
+            </Show>
+        </div>
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,7 +310,7 @@ mod tests {
         let place = Place::from([0.0, 0.0, 9.0, 9.0]);
         let offered = |element: &Element| {
             let all = Of::ALL.into_iter().filter(|of| can(element, *of));
-            all.skip(10).collect::<Vec<_>>()
+            all.skip(11).collect::<Vec<_>>()
         };
         let mut one = Element::new("a", Source::Colour(Colour([0; 3])), place);
         assert!(offered(&one).is_empty());
@@ -249,6 +326,20 @@ mod tests {
         assert_eq!(offered(&one), [Of::GradientTurn]);
         one.source = Source::Text("a".into());
         assert_eq!(offered(&one), [Of::ShadowTurn, Of::ShadowHue]);
+    }
+
+    #[test]
+    fn the_steps_of_a_path_stay_in_order() {
+        let mut path = Vec::new();
+        (0..5).for_each(|_| longer(&mut path));
+        let wanted = [[0.25, 0.0], [0.5, 1.0], [0.75, 0.0], [1.0, 1.0], [1.0, 0.0]];
+        assert_eq!(path, wanted);
+        meanwhile(&mut path, 1, 0.1);
+        meanwhile(&mut path, 2, 0.9);
+        meanwhile(&mut path, 0, -3.0);
+        meanwhile(&mut path, 4, 3.0);
+        let times: Vec<_> = path.iter().map(|[time, _]| *time).collect();
+        assert_eq!(times, [0.0, 0.25, 0.9, 1.0, 1.0]);
     }
 
     #[test]

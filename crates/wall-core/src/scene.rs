@@ -10,6 +10,8 @@ use std::fmt;
 const LONGEST: f32 = 10.0;
 /// So many times as bright, as full of contrast or of colour an element can be.
 const MOST: f32 = 10.0;
+/// So much of a side of a picture can be cut off.
+pub const CROPPED: f32 = 0.99;
 /// The widest blur or soft edge, in points of the stage.
 const FARTHEST: f32 = 10_000.0;
 
@@ -60,6 +62,9 @@ pub struct Element {
     pub each: bool,
     /// It lies as the arrangement of this name on the stage says, and has nothing of the four above.
     pub arranged: Option<String>,
+    /// So much of its picture is cut off on the left, at the top, on the right and at the bottom, in parts
+    /// of it from 0 to 1. What is left is the picture that lies in the place.
+    pub crop: [f32; 4],
     pub fit: Fit,
     pub flip: Flip,
     /// What it does with what is under it.
@@ -94,6 +99,7 @@ impl Element {
             on: Vec::new(),
             each: false,
             arranged: None,
+            crop: [0.0; 4],
             fit: Fit::default(),
             flip: Flip::default(),
             blend: Blend::default(),
@@ -394,6 +400,10 @@ struct Written {
     arranged: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     turn: f32,
+    /// How much of its picture is cut off on the left, at the top, on the right and at the bottom, from 0
+    /// to 1. What is left is the picture that lies in the place.
+    #[serde(default, skip_serializing_if = "is_usual")]
+    crop: [f32; 4],
     #[serde(default, skip_serializing_if = "is_usual")]
     fit: Fit,
     /// Seen as in a mirror.
@@ -473,6 +483,7 @@ impl TryFrom<Written> for Element {
             on: is.on,
             each: is.each,
             arranged: is.arranged,
+            crop: is.crop,
             fit: is.fit,
             flip: is.flip,
             blend: is.blend,
@@ -509,6 +520,7 @@ impl From<Element> for Written {
             each: is.each,
             arranged: is.arranged,
             turn: is.place.map_or(0.0, |is| is.turn),
+            crop: is.crop,
             fit: is.fit,
             flip: is.flip,
             blend: is.blend,
@@ -714,7 +726,11 @@ impl Scene {
                 }
                 _ => false,
             };
-            if is_askew || !element.paint.can_be_drawn() {
+            let [left, top, right, bottom] = element.crop;
+            let is_cropped_away = [[left, right], [top, bottom]]
+                .iter()
+                .any(|[one, other]| !(*one >= 0.0 && *other >= 0.0 && one + other <= CROPPED));
+            if is_askew || is_cropped_away || !element.paint.can_be_drawn() {
                 wrong.push(Wrong::Paint(name()));
             }
             if !element.moves.iter().all(Move::can_be_drawn) {

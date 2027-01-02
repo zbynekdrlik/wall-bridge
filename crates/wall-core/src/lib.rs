@@ -27,7 +27,7 @@ pub use moves::{How, Move, Moved, Of};
 pub use pattern::shade;
 pub use prepared::{Chosen, Days, Prepared};
 pub use said::Said;
-pub use scene::{Element, Fit, Paint, Place, Scene, Source, Vignette, Words, Wrong};
+pub use scene::{CROPPED, Element, Fit, Paint, Place, Scene, Source, Vignette, Words, Wrong};
 pub use show::{Change, Layer, Show, Swap, behind, in_order, is_key, key_for};
 pub use stage::{Shown, Stage, is_alike};
 pub use tone::{Step, Tone, steps};

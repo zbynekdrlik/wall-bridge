@@ -692,6 +692,7 @@ fn moving(of: Of, [from, to]: [f32; 2]) -> Move {
         time: 10.0,
         how: How::Once,
         smooth: false,
+        path: Vec::new(),
     }
 }
 

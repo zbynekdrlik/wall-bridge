@@ -184,7 +184,7 @@ test("an element moves by itself, in the picture of who makes it and on the wall
   const move = page.getByRole("group", { name: "1. pohyb" });
   await expect(move.getByLabel("Od", { exact: true })).toHaveValue("30");
   // Only what this one has can move.
-  await expect(move.getByLabel("Čo sa hýbe").locator("option")).toHaveCount(10);
+  await expect(move.getByLabel("Čo sa hýbe").locator("option")).toHaveCount(11);
   await move.getByLabel("Čo sa hýbe").selectOption("Doprava a doľava");
   await move.getByRole("button", { name: "Raz" }).click();
   await write(page, "Prvok", "Od", "0");
@@ -207,6 +207,62 @@ test("an element moves by itself, in the picture of who makes it and on the wall
   await expectColour(page, async () => `/api/v1/wall.jpg?at=${Date.now()}`, BLACK, RIGHT);
   await clear(page);
   await takeAway(page, "Pohyb");
+});
+
+test("a move can wait and jump on its way", async ({ page }) => {
+  await page.goto("/");
+  await press(page, "Scény");
+  await press(page, "+ Nová scéna");
+  await write(page, "Scéna", "Meno scény", "Kroky");
+  await press(page, "+ Farba");
+  await press(page, "+ Pohyb");
+  const move = page.getByRole("group", { name: "1. pohyb" });
+  for (const at of [1, 2, 3]) {
+    await move.getByRole("button", { name: "+ Krok" }).click();
+    await expect(move.getByRole("group", { name: `${at}. krok` })).toBeVisible();
+  }
+  await move.getByRole("button", { name: "− Krok" }).click();
+  await expect(move.getByRole("group", { name: "3. krok" })).toHaveCount(0);
+  const step = (at: number, name: string) => move.getByRole("group", { name: `${at}. krok` }).getByLabel(name);
+  const type = async (at: number, name: string, value: string) => {
+    await step(at, name).fill(value);
+    await step(at, name).press("Tab");
+  };
+  // One never comes before the one it follows, and nothing goes further than to the end.
+  await type(2, "V čase (%)", "10");
+  await expect(step(2, "V čase (%)")).toHaveValue("25");
+  await type(2, "Prešiel (%)", "130");
+  await expect(step(2, "Prešiel (%)")).toHaveValue("100");
+  await save(page);
+  const [element] = await saved(page, "Kroky");
+  expect(element.move[0].path).toEqual([
+    [0.25, 0],
+    [0.25, 1],
+  ]);
+  await takeAway(page, "Kroky");
+});
+
+test("of a picture that is cropped the rest fills its place", async ({ page }) => {
+  await page.goto("/");
+  await press(page, "Scény");
+  await press(page, "+ Nová scéna");
+  await write(page, "Scéna", "Meno scény", "Orezanie");
+  await press(page, "+ Film");
+  await part(page, "Prvok").getByRole("button", { name: "maska", exact: true }).click();
+  await press(page, "Cez celé");
+  // Its left half is white.
+  const BLACK: Colour = [0, 0, 0];
+  await expectColour(page, under(page), BLACK, RIGHT);
+  await write(page, "Vzhľad prvku", "Z pravej", "60");
+  await expectColour(page, under(page), WHITE, RIGHT);
+  // Something of it has to stay.
+  await write(page, "Vzhľad prvku", "Z ľavej", "70");
+  await expect(part(page, "Vzhľad prvku").getByLabel("Z ľavej", { exact: true })).toHaveValue("39");
+  await write(page, "Vzhľad prvku", "Z ľavej", "0");
+  await save(page);
+  const [element] = await saved(page, "Orezanie");
+  expect(element.crop.map((side: number) => Math.round(side * 100))).toEqual([0, 0, 60, 0]);
+  await takeAway(page, "Orezanie");
 });
 
 test("a move that is not wanted any more goes away", async ({ page }) => {

@@ -11,10 +11,12 @@ const LONGEST: f32 = 86_400.0;
 const FARTHEST: f32 = 10_000.0;
 /// Nothing is made more than so many times brighter, larger and so on.
 const MOST: f32 = 100.0;
+/// A path has no more points: nobody could follow it.
+const POINTS: usize = 100;
 
 /// Something of an element goes from one number to another. What the element has itself stays as it is:
 /// the number is added to it, or it is taken so many times. Several moves of one thing come together.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Move {
@@ -25,9 +27,13 @@ pub struct Move {
     pub time: f32,
     #[serde(default, skip_serializing_if = "is_usual")]
     pub how: How,
-    /// It begins and ends slowly.
+    /// It begins and ends slowly, and so does each part of a path.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth: bool,
+    /// Where it is in between, when it does not go straight on: after which part of the time it has come
+    /// which part of the way, both from 0 to 1. `[[0.4, 0], [0.5, 1]]` waits, goes, and stays there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<[f32; 2]>,
 }
 
 /// What a move changes.
@@ -47,6 +53,8 @@ pub enum Of {
     Turn,
     /// By so many degrees.
     Hue,
+    /// By so much of each of its three colours.
+    Invert,
     /// So many times.
     Brightness,
     /// So many times.
@@ -85,13 +93,14 @@ fn is_usual(how: &How) -> bool {
 
 impl Of {
     /// As the page offers them.
-    pub const ALL: [Of; 14] = [
+    pub const ALL: [Of; 15] = [
         Of::Share,
         Of::Size,
         Of::Right,
         Of::Down,
         Of::Turn,
         Of::Hue,
+        Of::Invert,
         Of::Brightness,
         Of::Contrast,
         Of::Saturation,
@@ -118,11 +127,26 @@ impl Move {
             How::Back => 1.0 - (1.0 - rounds % 2.0).abs(),
             How::Once => rounds.min(1.0),
         };
-        let part = match self.smooth {
-            true => part * part * (3.0 - 2.0 * part),
-            false => part,
-        };
-        self.from + (self.to - self.from) * part as f32
+        self.from + (self.to - self.from) * self.way(part) as f32
+    }
+
+    /// How much of the way it has gone after a part of the time.
+    fn way(&self, part: f64) -> f64 {
+        let points = self.path.iter().map(|point| point.map(f64::from));
+        let is_ended = self.path.last().is_some_and(|[time, _]| *time >= 1.0);
+        let mut before = [0.0, 0.0];
+        for point in points.chain((!is_ended).then_some([1.0, 1.0])) {
+            if part < point[0] {
+                let leg = (part - before[0]) / (point[0] - before[0]);
+                let leg = match self.smooth {
+                    true => leg * leg * (3.0 - 2.0 * leg),
+                    false => leg,
+                };
+                return before[1] + (point[1] - before[1]) * leg;
+            }
+            before = point;
+        }
+        before[1]
     }
 
     pub(crate) fn can_be_drawn(&self) -> bool {
@@ -130,8 +154,12 @@ impl Move {
             true => 0.0..=MOST,
             false => -FARTHEST..=FARTHEST,
         };
+        let path = &self.path;
         (SHORTEST..=LONGEST).contains(&self.time)
             && [self.from, self.to].iter().all(|to| numbers.contains(to))
+            && path.len() <= POINTS
+            && path.iter().flatten().all(|one| (0.0..=1.0).contains(one))
+            && path.is_sorted_by(|[one, _], [next, _]| one <= next)
     }
 }
 
@@ -187,6 +215,7 @@ impl Moved {
     pub fn paint(&self, paint: &Paint) -> Paint {
         Paint {
             hue: paint.hue + self.get(Of::Hue),
+            invert: (paint.invert).map(|one| (one + self.get(Of::Invert)).clamp(0.0, 1.0)),
             brightness: paint.brightness * self.get(Of::Brightness),
             contrast: paint.contrast * self.get(Of::Contrast),
             saturation: paint.saturation * self.get(Of::Saturation),
@@ -255,6 +284,7 @@ mod tests {
             time,
             how,
             smooth: false,
+            path: Vec::new(),
         }
     }
 
@@ -263,7 +293,7 @@ mod tests {
             smooth,
             ..one(Of::Right, [10.0, 50.0], 4.0, how)
         };
-        let at = |gone: &f64| Moved::at(&[one], *gone).get(Of::Right);
+        let at = |gone: &f64| Moved::at(std::slice::from_ref(&one), *gone).get(Of::Right);
         moments.iter().map(at).collect()
     }
 
@@ -282,6 +312,39 @@ mod tests {
     fn a_smooth_one_begins_and_ends_slowly() {
         let back = rights(How::Back, true, &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
         assert_eq!(back, [10.0, 16.25, 30.0, 43.75, 50.0, 43.75]);
+    }
+
+    #[test]
+    fn a_move_can_wait_and_go_in_several_steps() {
+        let along = |path: &[[f32; 2]], smooth, how, moments: &[f64]| -> Vec<f32> {
+            let one = Move {
+                path: path.into(),
+                smooth,
+                ..one(Of::Right, [10.0, 50.0], 4.0, how)
+            };
+            let at = |gone: &f64| Moved::at(std::slice::from_ref(&one), *gone).get(Of::Right);
+            moments.iter().map(at).collect()
+        };
+        let quarters: Vec<f64> = (0..=8).map(|quarter| f64::from(quarter) / 2.0).collect();
+        // It waits, goes, and stays there until it begins anew.
+        let found = along(&[[0.25, 0.0], [0.5, 1.0]], false, How::Again, &quarters);
+        assert_eq!(
+            found,
+            [10.0, 10.0, 10.0, 30.0, 50.0, 50.0, 50.0, 50.0, 10.0]
+        );
+        // It has ends of its own, and two points at one moment are a jump.
+        let path = [[0.0, 0.5], [0.5, 0.5], [0.5, 1.0], [1.0, 0.0]];
+        let found = along(&path, false, How::Once, &quarters);
+        assert_eq!(
+            found,
+            [30.0, 30.0, 30.0, 30.0, 50.0, 40.0, 30.0, 20.0, 10.0]
+        );
+        // Each part of it begins and ends slowly.
+        let found = along(&[[0.5, 1.0]], true, How::Again, &[0.5, 1.0, 1.5, 3.0]);
+        assert_eq!(found, [16.25, 30.0, 43.75, 50.0]);
+        // Back it is the same way.
+        let found = along(&[[0.5, 0.0]], false, How::Back, &[1.0, 3.0, 5.0, 7.0]);
+        assert_eq!(found, [10.0, 30.0, 30.0, 10.0]);
     }
 
     /// The program runs for days, and then a moment is as fine as at the beginning.
@@ -311,6 +374,7 @@ mod tests {
     fn each_changes_what_it_says() {
         let paint = Paint {
             hue: 10.0,
+            invert: [0.1, 0.0, 0.5],
             brightness: 0.5,
             contrast: 0.5,
             saturation: 0.5,
@@ -357,6 +421,7 @@ mod tests {
                 top,
                 turn,
                 paint.hue,
+                paint.invert[0],
                 paint.brightness,
                 paint.contrast,
                 paint.saturation,
@@ -374,21 +439,29 @@ mod tests {
         };
         let usual = all(Moved::default());
         let first = [
-            1.0, 1.0, 1.0, 2.0, 5.0, 10.0, 0.5, 0.5, 0.5, 3.0, 0.0, 90.0, 0.0, 0.0,
+            1.0, 1.0, 1.0, 2.0, 5.0, 10.0, 0.1, 0.5, 0.5, 0.5, 3.0, 0.0, 90.0, 0.0, 0.0,
         ];
-        assert_eq!(usual[..14], first);
+        assert_eq!(usual[..15], first);
         for (at, of) in Of::ALL.into_iter().enumerate() {
-            let by = if of.is_times() { 1.5 } else { 120.0 };
+            let by = match of {
+                Of::Invert => 0.25,
+                _ if of.is_times() => 1.5,
+                _ => 120.0,
+            };
             let moved = Moved::at(&[one(of, [by, by], 1.0, How::Again)], 0.0);
             let mut meant = usual.clone();
             meant[at] = match of {
                 Of::TintHue | Of::ShadowHue => 255.0,
                 Of::ShadowTurn => 3.464,
                 _ if of.is_times() => usual[at] * 1.5,
-                _ => usual[at] + 120.0,
+                _ => usual[at] + by,
             };
             assert_eq!(all(moved), meant, "{of:?}");
         }
+        // Nothing is more than turned into its opposite, and nothing less than as it is.
+        let inverted = |by| Moved::at(&[one(Of::Invert, [by; 2], 1.0, How::Again)], 0.0);
+        assert_eq!(inverted(0.75).paint(&paint).invert, [0.85, 0.75, 1.0]);
+        assert_eq!(inverted(-0.25).paint(&paint).invert, [0.0, 0.0, 0.25]);
         // There is nothing sharper than sharp.
         let sharper = Moved::at(&[one(Of::Blur, [-9.0; 2], 1.0, How::Again)], 0.0);
         assert_eq!(sharper.paint(&paint).blur, 0.0);
@@ -444,5 +517,14 @@ mod tests {
         for time in [0.0, 0.04, 86_401.0, f32::NAN] {
             assert!(!can(Of::Hue, 0.0, 1.0, time), "{time}");
         }
+        let along = |path: &[[f32; 2]]| {
+            let path = path.into();
+            let one = one(Of::Hue, [0.0, 1.0], 1.0, How::Again);
+            Move { path, ..one }.can_be_drawn()
+        };
+        assert!(along(&[[0.0, 1.0], [0.5, 0.0], [0.5, 1.0], [1.0, 0.0]]));
+        assert!(!along(&[[0.5, 0.0], [0.4, 1.0]]));
+        assert!(!along(&[[0.5, 1.1]]) && !along(&[[-0.1, 0.0]]) && !along(&[[0.5, f32::NAN]]));
+        assert!(along(&[[0.5, 0.5]; 100]) && !along(&[[0.5, 0.5]; 101]));
     }
 }

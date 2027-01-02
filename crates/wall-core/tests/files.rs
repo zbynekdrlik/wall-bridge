@@ -151,6 +151,7 @@ place = [0.0, 1.0, 2.0, 3.0]
     assert_eq!(toml::to_string(&scene).unwrap(), plain);
     for more in [
         "swells = true",
+        "crop = [0.0, 0.25, 0.5, 0.0]",
         "turn = 180.0",
         "flip = \"across\"",
         "blend = \"soft-light\"",
@@ -208,6 +209,7 @@ to = 90.0
 time = 10.0
 how = "back"
 smooth = true
+path = [[0.25, 0.0], [0.5, 1.0]]
 
 [[element.move]]
 of = "turn"
@@ -217,7 +219,7 @@ time = 60.0
 "##;
     let mut scene: Scene = toml::from_str(text).unwrap();
     assert_eq!(toml::to_string(&scene).unwrap(), text);
-    let turn = scene.elements[0].moves[1];
+    let turn = &scene.elements[0].moves[1];
     assert_eq!(
         (turn.of, turn.how, turn.smooth),
         (Of::Turn, How::Again, false)

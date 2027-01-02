@@ -235,6 +235,62 @@ fn a_picture_fills_its_place_or_is_seen_whole_but_is_never_stretched() {
 }
 
 #[test]
+fn what_is_left_of_a_picture_that_is_cropped_lies_in_its_place() {
+    // White on the left and blue on the right, twice as wide as high.
+    let cropped = |name, crop, place, more: fn(&mut Element)| {
+        let mut one = film(name, "still.png", place);
+        one.crop = crop;
+        more(&mut one);
+        one
+    };
+    let as_usual: fn(&mut Element) = |_| {};
+    let (still, troubles) = still(&[
+        cropped(
+            "filled",
+            [0.25, 0.0, 0.25, 0.0],
+            [0.0, 0.0, 200.0, 200.0],
+            as_usual,
+        ),
+        cropped(
+            "whole",
+            [0.375, 0.0, 0.125, 0.0],
+            [300.0, 0.0, 200.0, 100.0],
+            |one| {
+                one.fit = Fit::Whole;
+            },
+        ),
+        cropped(
+            "mirror",
+            [0.375, 0.5, 0.125, 0.0],
+            [600.0, 0.0, 200.0, 100.0],
+            |one| {
+                one.flip = Flip::Across;
+            },
+        ),
+    ]);
+    assert_eq!(troubles, [""; 0]);
+    for (x, y, wanted) in [
+        (5, 5, WHITE),
+        (85, 195, WHITE),
+        (115, 5, BLUE),
+        (195, 195, BLUE),
+        // A square in the middle, a quarter of it white.
+        (345, 50, BLACK),
+        (355, 50, WHITE),
+        (365, 50, WHITE),
+        (385, 50, BLUE),
+        (445, 50, BLUE),
+        (455, 50, BLACK),
+        (605, 50, BLUE),
+        (735, 50, BLUE),
+        (765, 50, WHITE),
+        (795, 50, WHITE),
+    ] {
+        near(still.pixel(x, y), wanted, 2);
+    }
+}
+
+#[test]
 fn what_is_not_there_is_told_and_the_rest_is_drawn() {
     let mut no_style = text("bez", "A", ALL);
     no_style.style = Some("iný".into());
@@ -1964,6 +2020,7 @@ fn goes(mut element: Element, moves: &[(Of, f32, f32)]) -> Element {
         time: 10.0,
         how: How::Once,
         smooth: false,
+        path: Vec::new(),
     });
     element.moves = moves.collect();
     element
@@ -2069,6 +2126,11 @@ fn how_much_is_seen_and_how_large_and_in_which_colours_it_is_goes_with_the_moves
     near(
         at(&[(Of::Brightness, 0.0, 1.0)]).pixel(1100, 150),
         [100, 0, 0, 255],
+        2,
+    );
+    near(
+        at(&[(Of::Invert, 0.0, 2.0)]).pixel(1100, 150),
+        [55, 255, 255, 255],
         2,
     );
     let larger = at(&[(Of::Size, 1.0, 3.0)]);

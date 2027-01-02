@@ -274,6 +274,30 @@ fn a_gradient_that_goes_nowhere_is_named() {
 }
 
 #[test]
+fn something_of_a_cropped_picture_has_to_stay() {
+    let is_right = |crop: [f32; 4]| {
+        let element = Element {
+            crop,
+            ..element("film", Source::File("a.mov".into()))
+        };
+        let look: Look = toml::from_str(LOOK).unwrap();
+        let wrong = scene("x", vec![element]).check(&look, &Layout::default());
+        assert!(wrong.is_empty() || wrong == [Wrong::Paint("film".into())]);
+        wrong.is_empty()
+    };
+    assert!(is_right([0.25, 0.9, 0.5, 0.0]) && is_right([0.99, 0.0, 0.0, 0.99]));
+    for wrong in [
+        [0.5, 0.0, 0.5, 0.0],
+        [0.0, 0.995, 0.0, 0.0],
+        [-0.1, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, -0.1],
+        [f32::NAN, 0.0, 0.0, 0.0],
+    ] {
+        assert!(!is_right(wrong), "{wrong:?}");
+    }
+}
+
+#[test]
 fn a_new_scene_has_a_key_that_is_a_good_name_for_a_file() {
     let free = |_: &str| false;
     for (name, key) in [

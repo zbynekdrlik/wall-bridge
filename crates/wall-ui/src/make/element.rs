@@ -1,6 +1,6 @@
 //! One element of a scene: what it is, where it lies, how it looks and when it is there.
 
-use super::change::{self, Lies, arrange, centre, fill, grow, lie, lies, seen, show_on};
+use super::change::{self, Lies, arrange, centre, cropped, fill, grow, lie, lies, seen, show_on};
 use super::effect::{BlendOf, ColourOf, FlipOf, MaskOf};
 use super::letters::ShadowOf;
 use super::live::Live;
@@ -581,6 +581,7 @@ fn Paint(one: One) -> impl IntoView {
         )
     });
     let fit = one.of(|one| one.fit);
+    let crop = one.of(|one| one.crop.map(|side| (side * PART * 100.0).round() / 100.0));
     let flip = one.of(|one| one.flip);
     let hue = one.of(|one| one.paint.hue.rem_euclid(360.0).round());
     // A file can turn each of the three by its own.
@@ -602,6 +603,13 @@ fn Paint(one: One) -> impl IntoView {
     view! {
         <Show when=move || is_picture.get()>
             <Choose name="Tvar obrazu" all=FITS value=fit set=move |fit| one.change(|one| one.fit = fit) />
+            <h3>"Odrezať zo strany obrazu (v percentách)"</h3>
+            <Four
+                names=["Z ľavej", "Z hornej", "Z pravej", "Z dolnej"]
+                value=crop
+                least=0.0
+                set=move |to| one.change(|one| one.crop = cropped(one.crop, to.map(|side| side / PART)))
+            />
         </Show>
         {one.part("Vidno", 100.0, |one| &mut one.paint.share)}
         <BlendOf one />

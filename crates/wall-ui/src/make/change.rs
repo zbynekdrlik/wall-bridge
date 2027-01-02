@@ -8,8 +8,8 @@ use crate::words::free;
 use std::collections::{BTreeMap, BTreeSet};
 use wall_api::{Command, State};
 use wall_core::{
-    Change, Colour, Days, Element, Layer, Layout, OfLayer, Place, Scene, Show, Source, Style,
-    Words, behind, in_order, key_for,
+    CROPPED, Change, Colour, Days, Element, Layer, Layout, OfLayer, Place, Scene, Show, Source,
+    Style, Words, behind, in_order, key_for,
 };
 
 /// From one scene to the next, when they get their order anew.
@@ -724,6 +724,16 @@ pub fn show_on(element: &mut Element, name: &str, stage: &Layout) {
     }
 }
 
+/// What is cut off of each side when somebody wants so much. Something of the picture stays.
+pub fn cropped(was: [f32; 4], to: [f32; 4]) -> [f32; 4] {
+    let mut all = was;
+    for (at, to) in to.into_iter().enumerate() {
+        let most = (CROPPED - all[(at + 2) % 4]).max(0.0);
+        all[at] = to.clamp(0.0, most);
+    }
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -733,6 +743,15 @@ mod tests {
 
     fn four(place: Option<Place>) -> Option<[f32; 4]> {
         place.map(|is| [is.left, is.top, is.width, is.height])
+    }
+
+    #[test]
+    fn a_picture_is_never_cropped_away() {
+        let was = [0.0, 0.0, 0.5, 0.0];
+        assert_eq!(cropped(was, [0.25, 0.1, 0.5, 0.2]), [0.25, 0.1, 0.5, 0.2]);
+        let [left, top, right, bottom] = cropped(was, [0.9, 1.5, 0.5, -1.0]);
+        assert_eq!([right, bottom], [0.5, 0.0]);
+        assert!((left - 0.49).abs() < 1e-6 && (top - 0.99).abs() < 1e-6);
     }
 
     fn film(name: &str) -> Element {

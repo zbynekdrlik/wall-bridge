@@ -456,7 +456,7 @@ impl Wall {
                 let Some(Frame { picture, size }) = frame else {
                     return Ok(None);
                 };
-                let (place, cut) = fit(element.fit, &all, size);
+                let (place, cut) = cropped(element, &all, size);
                 (picture, place, cut)
             }
             Source::Text(_) | Source::Words(_) => {
@@ -498,7 +498,7 @@ impl Wall {
                 let Some((picture, its)) = seen.picture(&self.layout, of) else {
                     return Ok(None);
                 };
-                let (place, cut) = fit(element.fit, &all, its.size);
+                let (place, cut) = cropped(element, &all, its.size);
                 (picture, place, its.part(cut))
             }
             // Which film that is stands in the scene that was made for the day.
@@ -517,7 +517,7 @@ impl Wall {
                     return Ok(None);
                 };
                 let Frame { picture, size } = live::frame(&texture)?;
-                let (place, cut) = fit(element.fit, &all, size);
+                let (place, cut) = cropped(element, &all, size);
                 (picture, place, cut)
             }
         };
@@ -642,10 +642,11 @@ fn blend(blend: wall_core::Blend) -> Blend {
     }
 }
 
-/// So many points the place of an element has on the panels.
+/// So many points all of the picture of an element would have on the panels.
 fn points(layout: &Layout, laid: &Laid) -> [f32; 2] {
     let grain = layout.grain(laid);
-    [laid.place.width, laid.place.height].map(|side| side * grain)
+    let [across, down] = rest(laid.element.crop);
+    [laid.place.width / across, laid.place.height / down].map(|side| side * grain)
 }
 
 /// The picture of all outputs.
@@ -833,6 +834,25 @@ fn share(part: f32) -> Share {
     Share::of((part.max(0.0) * ALL).round() as u64, ALL as u64)
 }
 
+/// What is left of each side when it is cropped.
+fn rest([left, top, right, bottom]: [f32; 4]) -> [f32; 2] {
+    [1.0 - left - right, 1.0 - top - bottom]
+}
+
+/// As [`fit`], of what is left of the picture of an element.
+fn cropped(element: &Element, place: &Place, [width, height]: [f32; 2]) -> (Place, Cut) {
+    let [left, top, ..] = element.crop;
+    let [across, down] = rest(element.crop);
+    let (place, cut) = fit(element.fit, place, [width * across, height * down]);
+    let cut = Cut {
+        left: left + cut.left * across,
+        top: top + cut.top * down,
+        right: left + cut.right * across,
+        bottom: top + cut.bottom * down,
+    };
+    (place, cut)
+}
+
 /// Where a picture of this size lies, and the part of it that is seen. It is never stretched.
 fn fit(fit: Fit, place: &Place, [width, height]: [f32; 2]) -> (Place, Cut) {
     let scales = [place.width / width, place.height / height];
@@ -974,8 +994,11 @@ mod tests {
     fn a_film_has_the_points_of_the_finest_panel_that_shows_it() {
         let mut layout = Layout::default();
         layout.panels[1].to[0].at = Place::from([0.0, 0.0, 2580.0, 1080.0]);
-        let laid = white([900.0, 0.0, 400.0, 100.0], false);
+        let mut laid = white([900.0, 0.0, 400.0, 100.0], false);
         assert_eq!(points(&layout, &laid), [1200.0, 300.0]);
+        // What is cut off of it is not seen, but it is in the film.
+        laid.element.crop = [0.25, 0.5, 0.25, 0.0];
+        assert_eq!(points(&layout, &laid), [2400.0, 600.0]);
     }
 
     /// Each window costs the card work of its own.
