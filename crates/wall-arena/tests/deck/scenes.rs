@@ -974,22 +974,27 @@ fn words_of_a_program_are_known_by_the_name_of_their_clip() {
         assert_eq!(found, wanted.map(Source::Words), "{name}");
         assert_eq!(read.notes, [""; 0], "{name}");
     }
+    // What another program wrote people write here. It has its letters and its place.
+    let told = "text písal iný program, tu sa píše ručne";
     for name in [
         "Okno #pab-1-a",
         "Okno #pab-2-a",
         "Okno #pab-3-a",
         "Okno #pab-4-a",
         "Okno #pab-1-b",
+        "Okno #pab-9",
     ] {
         let (scenes, read) = of(name);
-        assert_eq!((scenes.len(), read.notes.len()), (0, 1), "{name}");
+        let text = &scenes[0].elements[0];
+        assert_eq!(text.source, Source::Text("00:00".into()), "{name}");
+        assert_eq!(text.name, "Okno", "{name}");
+        assert_eq!(read.notes, [format!("{told}: „Okno“ v scéne „Okno“")]);
     }
-    let (scenes, read) = of("Okno #pab-9");
-    assert!(scenes.is_empty());
-    assert_eq!(
-        read.notes,
-        ["má text z iného programu, ktorý tu nie je napojený: „Okno“ v scéne „Okno“"]
-    );
+    // Nothing was in it when the composition was saved.
+    let nothing = draws("BlockTextGenerator", &[set("Text", "")]);
+    let (scenes, read) = self::scenes(&[Clip::new([0, 0], "Oznamy #pab", nothing)]);
+    assert_eq!(scenes[0].elements[0].source, Source::Text(String::new()));
+    assert_eq!(read.notes.len(), 1);
 }
 
 #[test]

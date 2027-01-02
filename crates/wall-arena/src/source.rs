@@ -326,19 +326,17 @@ pub fn text(
 ) -> Option<Shown> {
     let of = |name, usual: f32| number(node, name).unwrap_or(usual);
     let is_plain = node.attribute("type") == Some("TextGenerator");
+    let text = param(node, "Text").unwrap_or_default();
     let words = match writer(name) {
         Writer::Second => return None,
         Writer::Unknown => {
-            note("má text z iného programu, ktorý tu nie je napojený");
-            return None;
+            note("text písal iný program, tu sa píše ručne");
+            None
         }
+        Writer::People if text.trim().is_empty() => return None,
         Writer::People => None,
         Writer::Program(words, capitals) => Some((words, capitals)),
     };
-    let text = param(node, "Text").unwrap_or_default();
-    if words.is_none() && text.trim().is_empty() {
-        return None;
-    }
     let times = of("Size", 1.0) * of("Scale", 1.0);
     let (across, down) = match is_plain {
         // All of it is in the middle, and its lines are only aligned to each other.
