@@ -215,8 +215,8 @@ fn same(one: f32, other: f32) -> bool {
 }
 
 /// How long the whole way takes, in seconds. Arena writes it twice, and that one counts which is not as it
-/// was from the beginning. Some have a time that is so small that it can only be the real one in parts of
-/// their own range, and then the real one stands beside it.
+/// was from the beginning. Where both were changed and the first one is in parts of a range, it is the one
+/// beside it.
 fn long(one: Node, timeline: Node) -> Option<f32> {
     let time = setting(timeline, "Max Distance")?;
     let number = |one: Node, name| one.attribute(name)?.parse::<f32>().ok();
@@ -228,7 +228,9 @@ fn long(one: Node, timeline: Node) -> Option<f32> {
         return Some(said);
     };
     let scale = beside("scale").unwrap_or(1.0);
-    let is_part = scale != 1.0 && (0.99..=1.01).contains(&(own * scale / said));
+    let is_said_in_parts = (0.99..=1.01).contains(&(own * scale / said));
+    let is_set = said > 0.0 && usual.is_some_and(|usual| usual != own);
+    let is_part = scale != 1.0 && (is_said_in_parts || is_set);
     Some(match is_part || usual == Some(said) {
         true => own,
         false => said,
