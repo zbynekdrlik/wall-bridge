@@ -463,6 +463,10 @@ fn a_light_goes_round_the_middle_of_its_frame() {
     assert_eq!(element.paint.sweep, Some(other));
     let sweep = |effects: &[String]| painted(effects).sweep.unwrap();
     assert_eq!(sweep(&[radar(&[set("Angle", 0.25)])]).at, 90.0);
+    // It goes from where it stands.
+    let (element, _) = with(&[radar(&[moving("Angle", [0.25, 0.75], 5.0)])]);
+    assert_eq!(element.paint.sweep.unwrap().at, 90.0);
+    assert_eq!(element.moves, [way(Of::SweepTurn, 0.0, 180.0, 5.0)]);
     // What is cut after that is a part of it, and what is cut before is not of its frame either.
     let right_half = || effect("Crop", 1.0, &[set("Left", 100)]);
     let after = sweep(&[radar(&[]), right_half()]);
