@@ -971,6 +971,22 @@ mod tests {
     }
 
     #[test]
+    fn what_fills_its_place_loses_more_of_what_is_left_of_it() {
+        let mut element = white([0.0; 4], false).element;
+        element.crop = [0.1, 0.2, 0.3, 0.3];
+        // 60x50 points are left, and for a place of this shape 60x30 or 20x50 of them.
+        for (place, sides) in [
+            ([0.0, 0.0, 200.0, 100.0], [0.1, 0.3, 0.7, 0.6]),
+            ([0.0, 0.0, 40.0, 100.0], [0.3, 0.2, 0.5, 0.7]),
+        ] {
+            let place = Place::from(place);
+            let (lies, cut) = cropped(&element, &place, [100.0, 100.0]);
+            assert_eq!(lies, place);
+            near([cut.left, cut.top, cut.right, cut.bottom], sides);
+        }
+    }
+
+    #[test]
     fn a_photo_has_the_points_of_the_largest_output_that_people_look_at() {
         let mut layout = Layout::plain([2000.0, 500.0]);
         let output = |name: &str, size| wall_core::Output {

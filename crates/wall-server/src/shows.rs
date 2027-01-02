@@ -323,3 +323,35 @@ fn fitting(all: &All, key: &str, name: &str) -> Result<String, SaveError> {
         None => Ok(name.into()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_show_without_its_folder_is_none_unless_it_has_the_wall() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = |wall: &str| {
+            let show = |key| format!("[[show]]\nkey = \"{key}\"\nname = \"{key}\"\n");
+            let shows = ["tu", "prec", "stena"].map(show).concat();
+            format!("wall = \"{wall}\"\n{shows}")
+        };
+        for folder in ["tu", "rukou"] {
+            fs::create_dir_all(dir.path().join(FOLDER).join(folder)).unwrap();
+        }
+        fs::create_dir_all(dir.path().join(FOLDER).join("stena")).unwrap();
+        fs::write(dir.path().join(FILE), text("stena")).unwrap();
+        let shows = Shows::open(dir.path(), std::sync::mpsc::channel().0).unwrap();
+        let keys = |all: &All| {
+            all.shows
+                .iter()
+                .map(|one| one.key.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&shows.now()), [HALL, "tu", "stena", "rukou"]);
+        // While it is on the wall nobody loses it.
+        fs::remove_dir(dir.path().join(FOLDER).join("stena")).unwrap();
+        shows.look_again();
+        assert_eq!(keys(&shows.now()), [HALL, "tu", "stena", "rukou"]);
+    }
+}
