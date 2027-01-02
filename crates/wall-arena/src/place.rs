@@ -832,6 +832,16 @@ mod tests {
     }
 
     #[test]
+    fn a_way_of_a_point_is_one_too() {
+        let mut lay = lay();
+        lay.shift(&Shift {
+            by: [swaying(-0.5, 0.5), swaying(-0.5, 0.5)],
+            ..Shift::default()
+        });
+        assert_eq!(ways(&lay), [(Of::Right, -0.5, 0.5), (Of::Down, -0.5, 0.5)]);
+    }
+
+    #[test]
     fn what_gets_larger_beside_the_middle_moves_away_from_it() {
         let mut lay = lay();
         lay.shift(&by([100.0, 0.0]));
@@ -883,6 +893,24 @@ mod tests {
             (Of::Turn, 0.0, 360.0),
         ];
         is_at(&lay, [530.0, 160.0, 200.0, 100.0], 0.0);
+        assert_eq!(ways(&lay), wanted);
+        // And it can turn around another point of its own, and get larger.
+        let mut lay = self::lay();
+        lay.shift(&by([100.0, 0.0]));
+        lay.shift(&Shift {
+            turn: Value {
+                now: 0.0,
+                goes: Some(Goes::new(0.0, 360.0, 4.0, How::Again)),
+            },
+            anchor: [50.0, 0.0].map(Value::of),
+            ..sized(2.0)
+        });
+        let wanted = [
+            (Of::Right, -500.0, 0.0),
+            (Of::Down, -250.0, 250.0),
+            (Of::Turn, 0.0, 360.0),
+        ];
+        is_at(&lay, [550.0, 100.0, 400.0, 200.0], 0.0);
         assert_eq!(ways(&lay), wanted);
         // By a few degrees the way is as good as straight.
         let mut lay = self::lay();

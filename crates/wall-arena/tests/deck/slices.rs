@@ -159,6 +159,31 @@ map = [{left}, {top}, {width}, {height}]
 }
 
 #[test]
+fn a_panel_a_little_beside_the_slice_is_another_place() {
+    let on_one = |[left, top]: [i32; 2]| {
+        let stage = format!(
+            r#"
+size = [500, 100]
+output = [{{ name = "von", size = [500, 400] }}]
+[[panel]]
+name = "jediný"
+place = [0, 0, 50, 50]
+map = [{left}, {top}, 200, 100]
+"#
+        );
+        let mut clip = Clip::new([0, 0], "a", file("a.mov", [200, 100]));
+        clip.effects = vec![onto(&["3"], 2)];
+        let stage = toml::from_str(&stage).unwrap();
+        on_stage(clip, &slices([1000, 400]), Some(&stage)).0
+    };
+    assert_eq!(on_one([301, 99]), on(&["jediný"]));
+    for beside in [[290, 100], [310, 100], [300, 90], [300, 110]] {
+        let place = at([300.0, 100.0, 200.0, 100.0]);
+        assert_eq!(on_one(beside), place, "{beside:?}");
+    }
+}
+
+#[test]
 fn a_picture_in_several_slices_is_whole_on_each_of_their_panels() {
     let (both, notes) = film(&[onto(&["1", "2"], 2)]);
     assert!(notes.is_empty());

@@ -153,6 +153,7 @@ place = [0.0, 1.0, 2.0, 3.0]
         "swells = true",
         "crop = [0.0, 0.25, 0.5, 0.0]",
         "turn = 180.0",
+        "turn = -0.0059",
         "flip = \"across\"",
         "blend = \"soft-light\"",
     ] {

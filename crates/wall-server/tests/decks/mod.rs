@@ -79,22 +79,26 @@ fn what_arena_has_here_is_told() {
         );
     }
     server.end();
-    // Where there is no Arena it has nothing.
+    // Where there is no Arena it has nothing, and a folder that cannot be read is no empty one.
     let dir = folder();
-    let nowhere = wall_server::config::Arena {
-        folder: Some(dir.path().join("nikde")),
-        films: Vec::new(),
-    };
-    let server = Server::of(
-        dir.path(),
-        Config {
-            arena: nowhere,
+    fs::write(dir.path().join("súbor"), "").unwrap();
+    let at = |name: &str| {
+        let arena = wall_server::config::Arena {
+            folder: Some(dir.path().join(name)),
+            films: Vec::new(),
+        };
+        let config = Config {
+            arena,
             ..Config::default()
-        },
-    );
+        };
+        let server = Server::of(dir.path(), config);
+        let found = get(&server, "/arena");
+        server.end();
+        found
+    };
     let nothing = json!({"compositions": [], "presets": []});
-    assert_eq!(get(&server, "/arena"), (200, nothing));
-    server.end();
+    assert_eq!(at("nikde"), (200, nothing));
+    assert_eq!(at("súbor").0, 500);
 }
 
 #[test]

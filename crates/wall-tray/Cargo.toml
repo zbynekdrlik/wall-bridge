@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-toml = "0.8"
+toml = "1"
 wall-api = { path = "../wall-api" }
 
 # On Linux the part needs GTK to build, and the wall runs on Windows.

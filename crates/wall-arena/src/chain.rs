@@ -140,7 +140,7 @@ fn with_its_lengths<T>(seen: &mut Seen, change: impl FnOnce(&mut Lay) -> T) -> T
         flip.across() != before.2.across(),
         flip.down() != before.2.down(),
     ];
-    let [across, down] = is_mirrored.map(|is| if is { -1.0 } else { 1.0 });
+    let mirrored = |side: usize, by: f32| if is_mirrored[side] { -by } else { by };
     let turned = match is_mirrored[0] != is_mirrored[1] {
         true => seen.lay.place().turn + before.1,
         false => seen.lay.place().turn - before.1,
@@ -148,7 +148,7 @@ fn with_its_lengths<T>(seen: &mut Seen, change: impl FnOnce(&mut Lay) -> T) -> T
     let (sin, cos) = turned.to_radians().sin_cos();
     let paint = &mut seen.paint;
     for shadow in paint.shadow.iter_mut().chain(&mut paint.second_shadow) {
-        let [right, low] = [shadow.right * across, shadow.down * down];
+        let [right, low] = [mirrored(0, shadow.right), mirrored(1, shadow.down)];
         shadow.right = right * cos - low * sin;
         shadow.down = right * sin + low * cos;
     }
@@ -537,7 +537,7 @@ fn bright(paint: &mut Paint, times: f32, more: f32) {
     // As we say it: contrast around the middle, and then the brightness.
     let all = times + 2.0 * more;
     paint.brightness = all.clamp(0.0, MOST);
-    paint.contrast = match all > 1e-3 {
+    paint.contrast = match (1e-3..).contains(&all) {
         true => (times / all).clamp(0.0, MOST),
         false => 1.0,
     };

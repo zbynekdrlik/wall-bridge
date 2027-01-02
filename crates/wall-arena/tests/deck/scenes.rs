@@ -537,6 +537,10 @@ fn a_gradient_goes_from_top_to_bottom_and_loses_what_is_cut_off() {
     );
     let cut = of(&[black, white], &[crop]);
     assert_eq!(colours(&cut), [[51; 3], [153; 3]]);
+    let dark = set("Color 1", 0xff64_6464_u32);
+    let light = set("Color 2", 0xffc8_c8c8_u32);
+    let half = effect("Crop", 1.0, &[set("Top", 50)]);
+    assert_eq!(colours(&of(&[dark, light], &[half])), [[150; 3], [200; 3]]);
     assert_eq!(cut.place, Some(Place::from([400.0, 170.0, 200.0, 40.0])));
     assert_eq!((cut.crop, cut.paint.share), ([0.0; 4], 1.0));
     // White stays white when all colours go round.
@@ -712,6 +716,7 @@ fn letters_that_look_the_same_have_one_style() {
         Clip::new([0, at], "text", draws("TextGenerator", &settings))
     };
     let (found, read) = scenes(&[text(0, 1.0), text(1, 2.0), text(2, 1.0)]);
+    assert_eq!(found[0].elements[0].name, "text");
     let styles: Vec<_> = { found.iter() }
         .map(|one| one.elements[0].style.clone().unwrap())
         .collect();
