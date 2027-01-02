@@ -1,0 +1,13 @@
+[package]
+name = "wall-arena"
+description = "Reads what was made in Resolume Arena: the stages of its Advanced Output"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+roxmltree = "0.21"
+thiserror = "2"
+wall-core = { path = "../wall-core" }
+
+[dev-dependencies]
+toml = "1"

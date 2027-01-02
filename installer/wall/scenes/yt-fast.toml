@@ -1,32 +1,37 @@
 name = "Yt Fast"
 order = 10
-fade = 1.5
+fade = 3
 
 [[element]]
 name = "klip rozmazaný"
 live = "songplayer"
-place = [-630, -500, 3840, 2160]
+place = [0, 0, 2580, 360]
+crop = [0, 0.1908, 0, 0.5612]
 fade = 0.7
-paint = { blur = 40 }
+paint = { blur = 171.2774 }
 
 [[element]]
 name = "klip"
 live = "songplayer"
-place = [-630, -500, 3840, 2160]
-paint = { vignette = { from = 0.25, to = 1, share = 1 } }
+place = [0, 0, 2580, 360]
+crop = [0, 0.1908, 0, 0.5612]
+fade = 1.5
+paint = { vignette = { from = 0.9101, to = 1, share = 1, clears = true, corners = 2 } }
 
 [[element]]
 name = "holubica"
 file = "holubica_B.png"
 place = [2381, 83, 97, 97]
+blend = "add"
 fade = 3
 swells = true
-paint = { share = 0.35 }
+paint = { share = 0.3529 }
 
 [[element]]
 name = "logo"
 file = "NEW LEVEL grafika-01.png"
-place = [2180, 94.7, 255.2, 170.7]
+place = [2180, 94.7, 255.3, 170.7]
+blend = "add"
 fade = 3
 swells = true
 paint = { share = 0.35 }
@@ -34,24 +39,36 @@ paint = { share = 0.35 }
 [[element]]
 name = "názov piesne"
 words = "title"
-place = [1720, 300, 835, 45]
 style = "názov piesne"
+place = [-25, -16.4219, 2580, 360]
 fade = 3
+swells = true
+
+[[element]]
+name = "verš vopred"
+text = ""
+style = "verš vpravo"
+place = [297.9764, -332.9046, 2408.6, 1016.1]
+prepared = true
+turn = -0.5
+waits = true
+fade = 2.2969
 swells = true
 
 [[element]]
 name = "titulky"
 words = "line_sk"
-place = [120, 250, 2340, 100]
 style = "titulky"
-fade = 0.7
+place = [0, -11.2288, 2580, 360]
+fade = 3
+swells = true
 paint = { share = 0.6 }
 
 [[element]]
 name = "odpočet"
 words = "countdown"
-place = [41, 23, 780, 130]
 style = "odpočet vľavo"
+place = [41, 11.5813, 2580, 360]
 fade = 3
 swells = true
-paint = { share = 0.5 }
+paint = { share = 0.5032 }

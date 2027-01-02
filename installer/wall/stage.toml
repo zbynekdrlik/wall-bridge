@@ -1,0 +1,36 @@
+size = [2580.0, 360.0]
+
+[[output]]
+name = "bridge"
+size = [2580, 360]
+
+[output.tone]
+brightness = 0.85
+
+[[panel]]
+name = "Panel 1"
+place = [0.0, 0.0, 853.3, 360.0]
+
+[[panel.to]]
+output = "bridge"
+at = [0.0, 0.0, 860.0, 360.0]
+
+[[panel]]
+name = "Panel 2"
+place = [863.3, 0.0, 853.3, 360.0]
+
+[[panel.to]]
+output = "bridge"
+at = [860.0, 0.0, 860.0, 360.0]
+
+[[panel]]
+name = "Panel 3"
+place = [1726.7, 0.0, 853.3, 360.0]
+
+[[panel.to]]
+output = "bridge"
+at = [1720.0, 0.0, 860.0, 360.0]
+
+[[spot]]
+name = "fullsize"
+place = [0.0, 0.0, 2580.0, 360.0]

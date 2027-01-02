@@ -547,8 +547,8 @@ dependencies = [
  "convert_case 0.6.0",
  "pathdiff",
  "serde_core",
- "toml 1.2.2+spec-1.1.0",
- "winnow 1.0.5",
+ "toml",
+ "winnow",
 ]
 
 [[package]]
@@ -994,8 +994,8 @@ dependencies = [
 
 [[package]]
 name = "film-source"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.30.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.30.0#f96e7457584344877d0ba049ca87a32b8d0d0a85"
 dependencies = [
  "image",
  "tracing",
@@ -1419,8 +1419,8 @@ dependencies = [
 
 [[package]]
 name = "gpu-card"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.30.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.30.0#f96e7457584344877d0ba049ca87a32b8d0d0a85"
 dependencies = [
  "png",
  "pollster",
@@ -2039,8 +2039,8 @@ checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
 
 [[package]]
 name = "layers"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.30.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.30.0#f96e7457584344877d0ba049ca87a32b8d0d0a85"
 dependencies = [
  "bytemuck",
  "thiserror 2.0.21",
@@ -2184,8 +2184,8 @@ dependencies = [
 
 [[package]]
 name = "lettering"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.30.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.30.0#f96e7457584344877d0ba049ca87a32b8d0d0a85"
 dependencies = [
  "half",
  "harfrust",
@@ -2481,9 +2481,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ndi-in"
+version = "2.30.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.30.0#f96e7457584344877d0ba049ca87a32b8d0d0a85"
+dependencies = [
+ "gpu-card",
+ "ndi-stream",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "ndi-stream"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.30.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.30.0#f96e7457584344877d0ba049ca87a32b8d0d0a85"
 dependencies = [
  "grafton-ndi",
  "libloading 0.9.1",
@@ -2913,7 +2923,7 @@ version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f"
 dependencies = [
- "toml_edit 0.25.20+spec-1.1.0",
+ "toml_edit",
 ]
 
 [[package]]
@@ -3230,8 +3240,8 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rig-service"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.30.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.30.0#f96e7457584344877d0ba049ca87a32b8d0d0a85"
 dependencies = [
  "serde",
  "serde_json",
@@ -3298,6 +3308,15 @@ dependencies = [
  "quote",
  "serde_json",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -3690,15 +3709,6 @@ dependencies = [
 
 [[package]]
 name = "serde_spanned"
-version = "0.6.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf41e0cfaf7226dca15e8197172c295a782857fcb97fad1808a166870dee75a3"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "serde_spanned"
 version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
@@ -3910,8 +3920,8 @@ dependencies = [
 
 [[package]]
 name = "spout-in"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.30.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.30.0#f96e7457584344877d0ba049ca87a32b8d0d0a85"
 dependencies = [
  "spout-names",
  "thiserror 2.0.21",
@@ -3922,8 +3932,8 @@ dependencies = [
 
 [[package]]
 name = "spout-names"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.30.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.30.0#f96e7457584344877d0ba049ca87a32b8d0d0a85"
 dependencies = [
  "thiserror 2.0.21",
  "windows",
@@ -3931,8 +3941,8 @@ dependencies = [
 
 [[package]]
 name = "spout-out"
-version = "2.18.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.18.0#b4d7c4410466237882c4a94f87a368cad5128a0d"
+version = "2.30.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.30.0#f96e7457584344877d0ba049ca87a32b8d0d0a85"
 dependencies = [
  "cc",
  "spout-names",
@@ -4043,7 +4053,7 @@ dependencies = [
  "cfg-expr",
  "heck",
  "pkg-config",
- "toml 1.2.2+spec-1.1.0",
+ "toml",
  "version-compare",
 ]
 
@@ -4278,38 +4288,17 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "0.8.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "185d8ab0dfbb35cf1399a6344d8484209c088f75f8f68230da55d48d95d43e3d"
-dependencies = [
- "serde",
- "serde_spanned 0.6.9",
- "toml_datetime 0.6.3",
- "toml_edit 0.20.2",
-]
-
-[[package]]
-name = "toml"
 version = "1.2.2+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5426cb1b964690d913f6c5c1a1ae0b42f428ec506bb4d452876d7a209c9bca3b"
 dependencies = [
  "indexmap",
  "serde_core",
- "serde_spanned 1.1.3",
- "toml_datetime 1.1.3+spec-1.1.0",
+ "serde_spanned",
+ "toml_datetime",
  "toml_parser",
  "toml_writer",
- "winnow 1.0.5",
-]
-
-[[package]]
-name = "toml_datetime"
-version = "0.6.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7cda73e2f1397b1262d6dfdcef8aafae14d1de7748d66822d3bfeeb6d03e5e4b"
-dependencies = [
- "serde",
+ "winnow",
 ]
 
 [[package]]
@@ -4323,27 +4312,14 @@ dependencies = [
 
 [[package]]
 name = "toml_edit"
-version = "0.20.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "396e4d48bbb2b7554c944bde63101b5ae446cff6ec4a24227428f15eb72ef338"
-dependencies = [
- "indexmap",
- "serde",
- "serde_spanned 0.6.9",
- "toml_datetime 0.6.3",
- "winnow 0.5.40",
-]
-
-[[package]]
-name = "toml_edit"
 version = "0.25.20+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e76360e201d6dbd6583e17795ba71a88f47365a9139c8450a7979c32303b8e73"
 dependencies = [
  "indexmap",
- "toml_datetime 1.1.3+spec-1.1.0",
+ "toml_datetime",
  "toml_parser",
- "winnow 1.0.5",
+ "winnow",
 ]
 
 [[package]]
@@ -4352,7 +4328,7 @@ version = "1.1.6+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6769c452d71ba30696c6b37770c439a9cc9110f47f7d5cdbeda79840ef5ea31"
 dependencies = [
- "winnow 1.0.5",
+ "winnow",
 ]
 
 [[package]]
@@ -4685,7 +4661,7 @@ dependencies = [
 
 [[package]]
 name = "wall-api"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "schemars 0.9.0",
  "serde",
@@ -4695,18 +4671,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "wall-arena"
+version = "2.1.0"
+dependencies = [
+ "roxmltree",
+ "thiserror 2.0.21",
+ "toml",
+ "wall-core",
+]
+
+[[package]]
 name = "wall-core"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "schemars 0.9.0",
  "serde",
  "serde_json",
- "toml 0.8.2",
+ "toml",
 ]
 
 [[package]]
 name = "wall-draw"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "bytemuck",
  "film-source",
@@ -4714,13 +4700,14 @@ dependencies = [
  "layers",
  "lettering",
  "tempfile",
+ "toml",
  "wall-core",
  "wgpu",
 ]
 
 [[package]]
 name = "wall-server"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "aide",
  "anyhow",
@@ -4732,6 +4719,8 @@ dependencies = [
  "futures-util",
  "gpu-card",
  "jpeg-encoder",
+ "lettering",
+ "ndi-in",
  "ndi-stream",
  "rcgen",
  "rig-service",
@@ -4741,19 +4730,22 @@ dependencies = [
  "schemars 0.9.0",
  "serde",
  "serde_json",
+ "skrifa",
  "spout-in",
  "spout-out",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
- "toml 0.8.2",
+ "toml",
+ "tower",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
  "tungstenite",
  "ureq",
  "wall-api",
+ "wall-arena",
  "wall-core",
  "wall-draw",
  "wgpu",
@@ -4767,10 +4759,10 @@ dependencies = [
 
 [[package]]
 name = "wall-tray"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "serde",
- "toml 0.8.2",
+ "toml",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
@@ -4780,7 +4772,7 @@ dependencies = [
 
 [[package]]
 name = "wall-ui"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "console_error_panic_hook",
  "gloo-net",
@@ -5312,15 +5304,6 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "winnow"
-version = "0.5.40"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f593a95398737aeed53e489c785df13f3618e41dbcd6718c6addbf1395aa6876"
-dependencies = [
- "memchr",
-]
-
-[[package]]
-name = "winnow"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
@@ -5352,8 +5335,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-https"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
 dependencies = [
  "axum",
  "bytes",
@@ -5370,18 +5353,29 @@ dependencies = [
  "tower-service",
  "tracing",
  "windows",
+ "wstack-keep",
  "x509-parser",
 ]
 
 [[package]]
 name = "wstack-install"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
+
+[[package]]
+name = "wstack-keep"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "wstack-look"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
 dependencies = [
  "js-sys",
  "leptos",
@@ -5391,16 +5385,16 @@ dependencies = [
 
 [[package]]
 name = "wstack-page"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
 dependencies = [
  "axum",
 ]
 
 [[package]]
 name = "wstack-state"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
 dependencies = [
  "aide",
  "axum",
@@ -5421,8 +5415,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-tray"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
 dependencies = [
  "arboard",
  "gtk",

@@ -2,6 +2,7 @@
 //! What people prepare is in the folder itself.
 
 use anyhow::{Context, anyhow};
+use ndi_stream::ports::PORTS;
 use rig_service::Machine;
 use serde::Deserialize;
 use std::io::ErrorKind;
@@ -25,6 +26,18 @@ pub struct Config {
     pub machine: Option<Machine>,
     /// Without it there is only the page on its own port.
     pub tls: Option<Tls>,
+    pub arena: Arena,
+}
+
+/// Where Resolume Arena has its files, for who makes a show out of a deck.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Arena {
+    /// Without it the one that it has in the documents of who runs the program.
+    pub folder: Option<PathBuf>,
+    /// Films that are not where a composition says are looked for in these folders, each with its whole
+    /// path but the letter of its disk. Fonts too, in `Fonts` and `Windows/Fonts`.
+    pub films: Vec<PathBuf>,
 }
 
 /// The page over HTTPS under its public name.
@@ -61,6 +74,21 @@ fn own_port() -> u16 {
     6000
 }
 
+impl Ndi {
+    /// The name and the port of the source for an output. The first one has them as they are written; each
+    /// of the others has its own name behind that, and the next port. Beyond the ports that there are for
+    /// this it takes any.
+    pub fn source(&self, number: usize, output: &str) -> (String, Option<u16>) {
+        if number == 0 {
+            return (self.name.clone(), Some(self.port));
+        }
+        let port = u16::try_from(number).ok();
+        let port = port.and_then(|number| self.port.checked_add(number));
+        let port = port.filter(|port| PORTS.contains(port));
+        (format!("{} {output}", self.name), port)
+    }
+}
+
 impl Default for Config {
     fn default() -> Config {
         Config {
@@ -71,6 +99,7 @@ impl Default for Config {
             ndi: None,
             machine: None,
             tls: None,
+            arena: Arena::default(),
         }
     }
 }
@@ -159,6 +188,10 @@ addresses = ["10.77.9.26"]
 [tls]
 name = "wall.example.org"
 port = 8443
+
+[arena]
+folder = "D:/Arena"
+films = ["E:/Bridge SNV"]
 "#;
         std::fs::write(dir.path().join("config.toml"), text).unwrap();
         let wanted = Config {
@@ -180,8 +213,27 @@ port = 8443
                 name: "wall.example.org".into(),
                 port: 8443,
             }),
+            arena: Arena {
+                folder: Some("D:/Arena".into()),
+                films: vec!["E:/Bridge SNV".into()],
+            },
         };
         assert_eq!(Config::read(dir.path()).unwrap(), wanted);
+    }
+
+    #[test]
+    fn every_output_has_a_source_that_is_found_again() {
+        let ndi = Ndi {
+            name: "wall-bridge".into(),
+            library: "nstack.dll".into(),
+            port: 6059,
+            keep_off: None,
+        };
+        // Who shows the wall of the hall knows this one.
+        assert_eq!(ndi.source(0, "stena"), ("wall-bridge".into(), Some(6059)));
+        let wings = "wall-bridge krídla".to_string();
+        assert_eq!(ndi.source(1, "krídla"), (wings.clone(), Some(6060)));
+        assert_eq!(ndi.source(2, "krídla"), (wings, None));
     }
 
     /// The one that the installer puts there says in remarks how it is without it.

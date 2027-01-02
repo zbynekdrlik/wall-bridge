@@ -1,25 +1,28 @@
 name = "1 min"
 order = 30
-fade = 1.5
+fade = 3
 
 [[element]]
 name = "klip rozmazaný"
 live = "songplayer"
-place = [-630, -500, 3840, 2160]
+place = [0, 0, 2580, 360]
+crop = [0, 0.1908, 0, 0.5612]
 fade = 0.7
-paint = { blur = 40 }
+paint = { blur = 171.2774 }
 
 [[element]]
 name = "klip"
 live = "songplayer"
-place = [-630, -500, 3840, 2160]
-paint = { vignette = { from = 0.25, to = 1, share = 1 } }
+place = [0, 0, 2580, 360]
+crop = [0, 0.1908, 0, 0.5612]
+fade = 1.5
+paint = { vignette = { from = 0.9101, to = 1, share = 1, clears = true, corners = 2 } }
 
 [[element]]
 name = "odpočet"
 words = "countdown"
-place = [870, 0, 840, 360]
-style = "odpočet"
+style = "odpočet veľký"
+place = [0, 5.0188, 2580, 360]
 fade = 3
 swells = true
-paint = { share = 0.7 }
+paint = { share = 0.7022 }

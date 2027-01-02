@@ -50,22 +50,32 @@ impl Days {
         })
     }
 
-    /// The scene as it is on this day.
-    pub fn resolve(&self, day: Day, key: &str, scene: &Scene) -> Scene {
+    /// The scene with what was chosen for this day in the place of what it has by itself.
+    pub fn usual(&self, day: Day, key: &str, scene: &Scene) -> Scene {
         let mut scene = scene.clone();
         for element in scene.elements.iter_mut().filter(|e| e.prepared) {
             let (Source::File(is) | Source::Text(is)) = &mut element.source else {
                 continue;
             };
-            if let Some(chosen) = self.chosen(day, key, &element.name) {
+            if let Some(chosen) = self.chosen(day, key, &element.name)
+                && chosen.value != is
+            {
                 *is = chosen.value.into();
+                element.play = element.play.of_another();
             }
         }
+        scene
+    }
+
+    /// The scene as it is on this day.
+    pub fn resolve(&self, day: Day, key: &str, scene: &Scene) -> Scene {
+        let mut scene = self.usual(day, key, scene);
         for index in 0..scene.elements.len() {
             if let Source::FilmOf(name) = &scene.elements[index].source
                 && let Some(film) = scene.film(name)
             {
-                scene.elements[index].source = film.clone();
+                let (source, play) = (film.source.clone(), film.play);
+                (scene.elements[index].source, scene.elements[index].play) = (source, play);
             }
         }
         scene

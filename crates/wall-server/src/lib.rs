@@ -4,58 +4,68 @@
 //! ([`draw`]), one takes the pictures back from the card and sends them ([`send`]), and one draws the
 //! stills for the page on a card of its own ([`stills`]). The state has one owner ([`owner`]).
 
+mod arena;
 mod beat;
 pub mod config;
 mod count;
+mod doors;
 mod draw;
 pub mod films;
+mod folder;
 mod http;
 pub mod lines;
 mod mcp;
 mod memory;
 #[cfg(windows)]
 mod memory_windows;
+mod ndi;
 mod owner;
 mod patience;
 mod pictures;
 mod pulse;
 mod rig;
 mod send;
+mod shows;
 pub mod sources;
 #[cfg(windows)]
 mod spout;
 mod stills;
 pub mod store;
+mod typefaces;
 mod views;
 
 use anyhow::Context;
+use arena::Arena;
 use axum::Router;
 use axum::serve::ListenerExt;
 use config::{Config, Tls};
+use doors::{Behind, Doors};
 use draw::Tools;
 use films::Films;
 use gpu_card::{Card, Wanted};
 use lines::{Lines, Pace, Program};
+use ndi::Senders;
 use ndi_stream::Stream;
+use owner::Common;
 use pulse::Pulse;
 use rig::Rig;
+use shows::{HALL, Shows};
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::future::{Future, pending};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-use store::Store;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tracing::{error, info, warn};
 use views::Views;
-use wall_core::{Day, Said};
+use wall_core::{Day, Layout, Said};
 use wstack_https::{Https, Site, Store as Secrets};
-use wstack_state::Link;
 
 /// The folder is looked at so often for what was changed by hand.
 const LOOK: Duration = Duration::from_secs(2);
@@ -91,14 +101,18 @@ pub async fn run(
     listener: TcpListener,
     stop: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
-    let store = Store::open(&settings.data)
-        .with_context(|| format!("the folder {}", settings.data.display()))?;
-    let store = Arc::new(store);
+    let (orders, to_draw) = std::sync::mpsc::channel();
+    let shows = Shows::open(&settings.data, orders);
+    // What all shows have together can be read from any of them.
+    let read = shows.and_then(|shows| {
+        let store = shows.store(HALL)?;
+        Ok((shows, store))
+    });
+    let read = read.with_context(|| format!("the folder {}", settings.data.display()));
+    let (shows, store) = read?;
     let config = settings.config;
     info!(data = %settings.data.display(), ?config, "the wall starts");
 
-    let (orders, to_draw) = std::sync::mpsc::channel();
-    let (news, heard) = mpsc::unbounded_channel();
     let (pictures, asked) = mpsc::channel(8);
     let (broke, mut broken) = oneshot::channel();
     let (media, fonts) = (store.folder("media"), store.folder("fonts"));
@@ -109,31 +123,36 @@ pub async fn run(
     let wall = {
         let (media, fonts) = (media.clone(), fonts.clone());
         let (part, ndi, pictures) = (config.card.clone(), config.ndi.clone(), sources.pictures);
-        let open = move || {
-            let stream = ndi
-                .as_ref()
-                .map(|ndi| Stream::open(&ndi.name, Some(ndi.port), draw::RATE, Some(&ndi.library)));
+        let open = move |layout: &Layout| {
+            let mut streams = Vec::new();
+            for (ndi, (number, output)) in (ndi.iter())
+                .flat_map(|ndi| layout.outputs.iter().enumerate().map(move |it| (ndi, it)))
+            {
+                let (name, port) = ndi.source(number, &output.name);
+                info!(output = output.name, name, port, "goes out");
+                streams.push(Stream::open(&name, port, draw::RATE, Some(&ndi.library))?);
+            }
             Ok(Tools {
                 card: card(part.as_deref())?,
                 media: media.clone(),
                 fonts: fonts.clone(),
                 pictures: pictures.clone(),
-                stream: stream.transpose()?,
+                ndi: ndi.as_ref().map(|ndi| ndi.library.clone()),
+                streams,
             })
         };
-        let (said, beats) = (lines.said.subscribe(), pulse.clone());
+        let (lines, beats) = (lines.clone(), pulse.clone());
         // Both threads end with the last sender of orders.
         let work = move || {
-            let done = draw::run(open, &to_draw, &said, asked, &news, &turned, &beats);
+            let done = draw::run(open, &to_draw, &lines, asked, &turned, &beats);
             let _ = broke.send(done);
         };
         thread::Builder::new().name("wall".into()).spawn(work)?
     };
-    let stills = stills::start(config.card.clone(), media, fonts)?;
+    let (stills, drawn_stills) = stills::start(config.card.clone(), media, fonts)?;
 
-    let films = Films::new(store.clone(), config.ffmpeg.clone(), config.keep_free_gb)?;
+    let films = Films::new(&store, config.ffmpeg.clone(), config.keep_free_gb)?;
     let films = Arc::new(films);
-    let (link, requests) = Link::new();
     let programs = [
         (Program::Presenter, sources.presenter),
         (Program::SongPlayer, sources.songplayer),
@@ -141,24 +160,39 @@ pub async fn run(
     let programs = programs.map(|(program, address)| address.map(|address| (program, address)));
     let programs: Vec<_> = programs.into_iter().flatten().collect();
     let listening = tokio::spawn(listen(programs.clone(), lines.clone(), is_on.clone()));
-    let owner = owner::Owner::new(
-        store.clone(),
-        orders,
-        films.watch(),
-        lines.silent.subscribe(),
-        is_on.clone(),
-        settings.today,
-    );
-    let owner = tokio::spawn(owner.run(requests, heard));
+    let (end, ended) = oneshot::channel();
+    let senders = Senders::new(config.ndi.as_ref().map(|ndi| ndi.library.clone()));
+    let (told, https) = watch::channel(None);
+    let silent = lines.silent.subscribe();
+    let shows = Arc::new(shows);
+    let behind = Behind {
+        films: films.clone(),
+        arena: Arena::new(config.arena.clone(), shows.clone(), films.clone()),
+        views: Views::new(pictures, stills.clone(), senders),
+        rig: Rig::new(&config, programs, silent, is_on.clone(), pulse, https),
+        end: Arc::new(Mutex::new(Some(end))),
+        name: config.tls.as_ref().map(|tls| tls.name.clone()),
+    };
+    let common = Common {
+        shows,
+        films: films.watch(),
+        silent: lines.silent.subscribe(),
+        is_on,
+        today: settings.today,
+    };
+    let doors = Doors::new(common, behind);
+    let on_the_wall = doors.wall();
+    let opened = doors.open(&on_the_wall).await;
+    opened.with_context(|| format!("the show {on_the_wall:?}"))?;
     let looks = {
-        let (store, films) = (store.clone(), films.clone());
+        let (doors, films) = (doors.clone(), films.clone());
         tokio::spawn(async move {
             let mut rounds = tokio::time::interval(LOOK);
             loop {
                 rounds.tick().await;
-                let (store, films) = (store.clone(), films.clone());
+                let (doors, films) = (doors.clone(), films.clone());
                 let look = move || {
-                    store.look_again();
+                    doors.look_again();
                     films.give_up(SILENCE);
                 };
                 let looked = tokio::task::spawn_blocking(look).await;
@@ -169,13 +203,7 @@ pub async fn run(
         })
     };
     info!(address = %listener.local_addr()?, "listens");
-    let (end, ended) = oneshot::channel();
-    let views = Views::new(pictures, stills);
-    let (told, https) = watch::channel(None);
-    let silent = lines.silent.subscribe();
-    let rig = Rig::new(&config, programs, silent, is_on, pulse, https);
-    let name = config.tls.as_ref().map(|tls| tls.name.as_str());
-    let router = http::router(link, store, films.clone(), views, rig, end, name);
+    let router = http::router(doors.clone());
     let public = public(
         config.tls,
         Secrets::new(&settings.secrets),
@@ -200,11 +228,13 @@ pub async fn run(
     films.end();
     looks.abort();
     listening.abort();
-    owner.abort();
-    // With the owner goes the last sender of orders, and with it the wall ends: first the picture that
-    // is being sent, and then the source.
-    let _ = owner.await;
-    let joined = tokio::task::spawn_blocking(move || wall.join()).await;
+    // With this nobody gives orders any more, and so the wall ends: first the picture that is being sent, and
+    // then the source.
+    doors.end();
+    // Pages may still be connected and ask.
+    let _ = stills.send(None).await;
+    let join = move || wall.join().and(drawn_stills.join());
+    let joined = tokio::task::spawn_blocking(join).await;
     let joined = joined.ok().and_then(Result::ok);
     let done = done.and(joined.context("the wall did not end well"));
     info!(?done, "the wall ends");
@@ -247,26 +277,48 @@ async fn listen(
     mut is_on: watch::Receiver<bool>,
 ) {
     while is_on.wait_for(|is_on| *is_on).await.is_ok() {
+        // No line is open now. What was said is of another time, and the programs tell all that is so.
+        lines.said.send_replace(Said::default());
+        lines.is_old.store(false, Ordering::Release);
         // They end with this.
         let mut listening = JoinSet::new();
         for (program, address) in programs.clone() {
             let (lines, pace) = (lines.clone(), Pace::default());
             listening.spawn(lines::follow(program, address, lines, pace));
         }
-        if is_on.wait_for(|is_on| !is_on).await.is_err() {
+        // Any change is an end. The value may be as it was: it can be on again before this looks.
+        if is_on.changed().await.is_err() {
             return;
         }
         listening.shutdown().await;
-        // Nobody asks them, so nobody misses them. What they said is of another time when it is on again,
-        // and then they tell all that is so.
+        // Nobody asks them, so nobody misses them.
         lines.silent.send_replace(BTreeSet::new());
-        lines.said.send_replace(Said::default());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wall_core::Words;
+
+    /// Presenter tells only what is on, so nobody would ever take such a verse away again.
+    #[tokio::test]
+    async fn words_from_before_it_was_off_are_forgotten_however_short_that_was() {
+        let lines = Arc::new(Lines::default());
+        let (turned, is_on) = watch::channel(true);
+        let listening = tokio::spawn(listen(Vec::new(), lines.clone(), is_on));
+        tokio::task::yield_now().await;
+        let verse = |said: &mut Said| said.set(Words::Verse, "POKOJ");
+        lines.said.send_modify(verse);
+        // Who listens has not had a moment to see it.
+        turned.send_replace(false);
+        turned.send_replace(true);
+        let mut said = lines.said.subscribe();
+        let is_gone = said.wait_for(|said| said.get(Words::Verse).is_empty());
+        let is_gone = tokio::time::timeout(Duration::from_secs(5), is_gone).await;
+        assert!(is_gone.is_ok(), "{:?}", lines.said.borrow());
+        listening.abort();
+    }
 
     #[test]
     fn how_the_public_name_is_goes_on_only_when_it_is_new() {

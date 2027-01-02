@@ -16,7 +16,8 @@ ffmpeg = "ffmpeg/ffmpeg.exe"
 
 # The NDI source of the wall, the file of the library that sends it, the port where it is found again
 # (5961 to 6060, one that no other source here has), and the networks where it is not to appear. Without
-# it nothing is sent.
+# it nothing is sent. A stage with more outputs has a source for each: the first one is this, the others
+# have the name of their output behind it and the ports that follow.
 # [ndi]
 # name = "wall-bridge"
 # library = "nstack/nstack.dll"
@@ -29,10 +30,17 @@ ffmpeg = "ffmpeg/ffmpeg.exe"
 # name = "songs-snv"
 # addresses = ["10.77.9.26"]
 
+# Where Resolume Arena has its files, for who makes a show out of one of its decks. Without it the folder
+# is looked for in the documents of who runs the program. Films and fonts that are not where Arena had them
+# are looked for in the folders of "films", each with its whole path but the letter of the disk.
+# [arena]
+# folder = 'C:\Users\newlevel\Documents\Resolume Arena'
+# films = ['E:\Bridge SNV']
+
 # The page over HTTPS under its public name too. Without it there is only the page on its own port. The
 # certificate comes by itself, when there is a token of Cloudflare that may write the records of the zone.
 # The user who runs the program gives it, another one's cannot be opened:
 # Get-Content token.txt | & wall-bridge.exe --root FOLDER --cloudflare-token 2>&1 | Out-Host
 # [tls]
-# name = "wallsnv.newlevel.media"
+# name = "wbridgesnv.newlevel.media"
 # port = 443

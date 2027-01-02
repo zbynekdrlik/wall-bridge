@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-toml = "0.8"
+toml = "1"
 wall-api = { path = "../wall-api" }
 
 # On Linux the part needs GTK to build, and the wall runs on Windows.
@@ -18,4 +18,4 @@ wall-api = { path = "../wall-api" }
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = "0.3"
-wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.31.0" }
+wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.40.0" }

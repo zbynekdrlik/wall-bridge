@@ -1,20 +1,10 @@
 name = "Oznamy"
 order = 70
-fade = 1.5
-
-[[element]]
-name = "film"
-file = "Texture Journey Bright - Slow - 4K.mov"
-place = [-630, -900, 3840, 2160]
-prepared = true
 fade = 0.7
 
 [[element]]
-name = "oznamy"
-text = ""
-place = [40, 10, 2500, 340]
-style = "nadpis"
+name = "film"
+file = "Chromatic Grunge Hope - Slow - 4K.mov"
+place = [-15.6, -554.4, 2611.2, 1468.8]
 prepared = true
-fade = 2.3
-swells = true
-paint = { shadow = { right = 7, down = 7, blur = 12, colour = "#000000", share = 0.7 } }
+fade = 0.7

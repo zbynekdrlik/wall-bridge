@@ -1,0 +1,14 @@
+name = "Piesne"
+order = 200
+fade = 1.5
+layer = "songs"
+
+[[element]]
+name = "pozadie piesne"
+live = "piesne-pozadie"
+place = [3.6, -543.6, 2572.8, 1447.2]
+
+[[element]]
+name = "text piesne"
+live = "piesne-text"
+place = [167.7, 0, 2244.6, 360]

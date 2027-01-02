@@ -1,6 +1,6 @@
 name = "Zbierka"
 order = 80
-fade = 1.5
+fade = 0.7
 
 [[element]]
 name = "film"
@@ -8,20 +8,12 @@ file = "Chromatic Grunge Hope - Slow - 4K.mov"
 place = [-15.6, -554.4, 2611.2, 1468.8]
 prepared = true
 fade = 0.7
-paint = { share = 0.9 }
+paint = { share = 0.9004 }
 
 [[element]]
-name = "vers"
-words = "verse"
-place = [120, 12, 2340, 230]
-style = "vers"
-fade = 0.5
-paint = { shadow = { right = 3, down = 3, blur = 5, colour = "#000000", share = 0.8 } }
-
-[[element]]
-name = "miesto verša"
-words = "verse_place"
-place = [120, 250, 2340, 90]
-style = "miesto verša"
-fade = 0.5
-paint = { shadow = { right = 3, down = 3, blur = 5, colour = "#000000", share = 0.8 } }
+name = "verše"
+place = [0, 0, 2580, 360]
+fade = 3
+swells = true
+layer = { key = "verse", part = [0, 0, 2580, 360] }
+paint = { shadow = { right = 2, down = 0, blur = 59.1456, colour = "#000000", share = 1 } }

@@ -5,47 +5,57 @@ use gpu_card::Still;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::thread;
+use std::thread::{self, JoinHandle};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
-use wall_core::{Look, Scene};
-use wall_draw::Stills;
+use wall_core::{Layout, Look};
+use wall_draw::{Alone, Stills};
 
 pub struct Asked {
     /// For the log.
     pub what: String,
-    pub scene: Scene,
+    /// The stage that it is on.
+    pub layout: Arc<Layout>,
+    pub alone: Alone,
     pub look: Arc<Look>,
+    /// See [`wall_api::Draft::at`].
+    pub at: Option<f32>,
     /// Gets also whether all of it is there.
     pub who: oneshot::Sender<(Still, bool)>,
 }
 
-/// It ends when nobody can ask any more.
+/// Where stills are asked for. Nothing ends it.
+pub type Ask = mpsc::Sender<Option<Asked>>;
+
+/// It is to be waited for when the program ends: until then it has a card open.
 pub fn start(
     card: Option<String>,
     media: PathBuf,
     fonts: PathBuf,
-) -> io::Result<mpsc::Sender<Asked>> {
-    let (ask, mut asked) = mpsc::channel::<Asked>(64);
-    let open = move || {
+) -> io::Result<(Ask, JoinHandle<()>)> {
+    let (ask, mut asked) = mpsc::channel::<Option<Asked>>(64);
+    let open = move |view: &Arc<Layout>| {
         let card = crate::card(card.as_deref()).map_err(|why| why.to_string())?;
-        Stills::new(&card, &media, &fonts)
+        Stills::new(&card, view, &media, &fonts)
     };
     let work = move || {
         let mut stills: Option<Stills> = None;
-        while let Some(asked) = asked.blocking_recv() {
+        while let Some(Some(asked)) = asked.blocking_recv() {
             let Asked {
                 what,
-                scene,
+                layout,
+                alone,
                 look,
+                at,
                 who,
             } = asked;
             // The page that asked is somewhere else by now.
             if who.is_closed() {
                 continue;
             }
+            let view = Arc::new(layout.view());
             if stills.is_none() {
-                match open() {
+                match open(&view) {
                     Ok(opened) => stills = Some(opened),
                     Err(why) => {
                         warn!(why, "no card for stills");
@@ -54,19 +64,27 @@ pub fn start(
                 }
             }
             let Some(by) = &mut stills else { continue };
-            match by.take(&scene, &look) {
+            let stood = by.stand(&view);
+            let taken = stood.and_then(|()| {
+                let taken = by.take_with(&alone, &look, at);
+                taken.map_err(|why| why.to_string())
+            });
+            match taken {
                 Ok((still, troubles)) => {
-                    info!(what, ?troubles, "a still");
+                    // Who looks at a move asks for many of them every second.
+                    if at.is_none() {
+                        info!(what, ?troubles, "a still");
+                    }
                     let _ = who.send((still, troubles.is_empty()));
                 }
                 Err(why) => {
-                    warn!(%why, what, "no still");
+                    warn!(why, what, "no still");
                     // The next one gets a new card.
                     stills = None;
                 }
             }
         }
     };
-    thread::Builder::new().name("stills".into()).spawn(work)?;
-    Ok(ask)
+    let thread = thread::Builder::new().name("stills".into()).spawn(work)?;
+    Ok((ask, thread))
 }

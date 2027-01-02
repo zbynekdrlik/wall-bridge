@@ -8,6 +8,7 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{Instant, interval, sleep, timeout, timeout_at};
@@ -79,7 +80,20 @@ impl Default for Pace {
 #[derive(Debug, Default)]
 pub struct Lines {
     pub said: watch::Sender<Said>,
+    /// What is said may be from before the wall was off. Who draws says so when the wall is turned on, and
+    /// takes nothing until who listens has thrown that away.
+    pub is_old: AtomicBool,
     pub silent: watch::Sender<BTreeSet<Program>>,
+}
+
+impl Lines {
+    /// All that is said, when who has `said` does not know it yet. Nothing as long as it may be old.
+    pub fn news(&self, said: &mut watch::Receiver<Said>) -> Option<Said> {
+        let is_old = self.is_old.load(Ordering::Acquire);
+        let is_news = !is_old && said.has_changed().unwrap_or(false);
+        // Who says it waits only as long as this copy takes.
+        is_news.then(|| said.borrow_and_update().clone())
+    }
 }
 
 /// Listens to a program until it is dropped.
@@ -295,6 +309,23 @@ mod tests {
         let mut reasons = Reasons::default();
         let found = ["a", "a", "b", "a"].map(|why| reasons.is_new(why));
         assert_eq!(found, [true, false, true, true]);
+    }
+
+    #[test]
+    fn words_that_may_be_old_are_no_news() {
+        let lines = Lines::default();
+        let mut said = lines.said.subscribe();
+        // As who draws does it when the wall is turned on.
+        said.mark_changed();
+        lines.is_old.store(true, Ordering::Release);
+        assert_eq!(lines.news(&mut said), None);
+        lines.is_old.store(false, Ordering::Release);
+        assert_eq!(lines.news(&mut said), Some(Said::default()));
+        assert_eq!(lines.news(&mut said), None);
+        let verse = |said: &mut Said| said.set(Words::Verse, "POKOJ");
+        lines.said.send_modify(verse);
+        let news = lines.news(&mut said).unwrap();
+        assert_eq!(news.get(Words::Verse), "POKOJ");
     }
 
     #[test]

@@ -18,6 +18,15 @@ fn number<'de, D: Deserializer<'de>>(from: D) -> Result<f32, D::Error> {
     }
 }
 
+/// Of something that is there, or not.
+fn breadth<'de, D: Deserializer<'de>>(from: D) -> Result<f32, D::Error> {
+    let breadth = number(from)?;
+    if breadth < 0.0 {
+        return Err(D::Error::custom(format!("{breadth} je menej ako nič")));
+    }
+    Ok(breadth)
+}
+
 /// Of letters that can be seen.
 fn size<'de, D: Deserializer<'de>>(from: D) -> Result<f32, D::Error> {
     let size = number(from)?;
@@ -75,7 +84,8 @@ pub struct Look {
 pub struct Style {
     /// A file in the folder of the fonts.
     pub font: String,
-    /// As large as the letters may get. A text that does not fit into its box gets smaller ones.
+    /// As large as the letters may get. A text that does not fit into its box gets smaller ones, unless it
+    /// is `firm`.
     #[serde(deserialize_with = "size")]
     pub size: f32,
     #[serde(default = "white")]
@@ -91,12 +101,27 @@ pub struct Style {
     /// From one line to the next, in sizes of the letters.
     #[serde(default = "line", deserialize_with = "number")]
     pub line: f32,
+    /// So much more room between two letters than the font gives them, in sizes of the letters.
+    #[serde(
+        default,
+        deserialize_with = "number",
+        skip_serializing_if = "is_nothing"
+    )]
+    pub spacing: f32,
     #[serde(default)]
     pub capitals: bool,
+    /// The letters are as large as `size` says, and stand where their box says, with every space between two
+    /// words: also over the gaps between the panels, and beyond the box.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub firm: bool,
 }
 
 fn white() -> Colour {
     Colour([255; 3])
+}
+
+fn is_nothing(number: &f32) -> bool {
+    *number == 0.0
 }
 
 fn line() -> f32 {
@@ -107,7 +132,7 @@ fn line() -> f32 {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Outline {
-    #[serde(deserialize_with = "number")]
+    #[serde(deserialize_with = "breadth")]
     pub width: f32,
     pub colour: Colour,
 }
@@ -120,7 +145,7 @@ pub struct Shadow {
     pub right: f32,
     #[serde(deserialize_with = "number")]
     pub down: f32,
-    #[serde(deserialize_with = "number")]
+    #[serde(deserialize_with = "breadth")]
     pub blur: f32,
     pub colour: Colour,
     /// 0 is nothing, 1 is all of it.

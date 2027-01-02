@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 use wall_core::{
-    Colour, Element, Look, Paint, Place, Said, Scene, Shown, Source, Stage, Style, Words,
+    Blend, Colour, Element, Fit, Flip, How, Look, Mask, MaskBy, Move, Of, Place, Said, Scene,
+    Shown, Source, Stage, Style, Words, is_alike,
 };
 
 fn file(name: &str, file: &str) -> Element {
@@ -13,24 +14,8 @@ fn file(name: &str, file: &str) -> Element {
 }
 
 fn colour(name: &str) -> Element {
-    Element {
-        name: name.into(),
-        source: Source::Colour(Colour([1, 2, 3])),
-        place: Place {
-            left: 0.0,
-            top: 0.0,
-            width: 10.0,
-            height: 10.0,
-            turn: 0.0,
-        },
-        fit: Default::default(),
-        style: None,
-        paint: Paint::default(),
-        prepared: false,
-        gives_way: false,
-        fade: None,
-        swells: false,
-    }
+    let colour = Source::Colour(Colour([1, 2, 3]));
+    Element::new(name, colour, Place::from([0.0, 0.0, 10.0, 10.0]))
 }
 
 fn scene(fade: f32, elements: &[Element]) -> Scene {
@@ -38,6 +23,7 @@ fn scene(fade: f32, elements: &[Element]) -> Scene {
         name: "A".into(),
         fade,
         order: 0,
+        layer: String::new(),
         elements: elements.to_vec(),
     }
 }
@@ -62,10 +48,10 @@ fn words(name: &str, which: Words) -> Element {
 
 /// What is seen: the name, the film or the text when it has one, the share, and whether it is added.
 fn seen(stage: &Stage, at: f64) -> Vec<(String, f32, bool)> {
-    let name = |shown: &Shown| match &shown.element.source {
-        Source::File(file) => format!("{}:{file}", shown.element.name),
-        Source::Words(_) => format!("{}:{}", shown.element.name, shown.text),
-        _ => shown.element.name.clone(),
+    let name = |shown: &Shown| match &shown.laid.element.source {
+        Source::File(file) => format!("{}:{file}", shown.laid.element.name),
+        Source::Words(_) => format!("{}:{}", shown.laid.element.name, shown.text),
+        _ => shown.laid.element.name.clone(),
     };
     (stage.at(at).iter().filter(is_seen))
         .map(|shown| (name(shown), shown.share, shown.adds))
@@ -167,7 +153,7 @@ fn one_film_turns_into_another_without_a_dark_middle() {
 #[test]
 fn another_place_or_another_look_is_something_else() {
     let (mut moved, mut dark) = (file("film", "a"), file("film", "a"));
-    moved.place.left = 5.0;
+    moved.place.as_mut().unwrap().left = 5.0;
     dark.paint.brightness = 0.5;
     for other in [moved, dark] {
         let mut stage = Stage::default();
@@ -178,7 +164,7 @@ fn another_place_or_another_look_is_something_else() {
             5.25,
             &[("film:a", 0.75, false), ("film:a", 0.25, true)],
         );
-        assert_eq!(stage.at(5.25)[1].element, &other);
+        assert_eq!(stage.at(5.25)[1].laid.element, other);
     }
 }
 
@@ -244,14 +230,14 @@ fn each_element_takes_its_own_time() {
         1.0,
         &[("film:a", 0.25, false), ("logo", 1.0, false)],
     );
-    // What only goes takes the time of the scene that comes.
+    // What only goes takes the time of the scene that comes, when it has none of its own.
     go(&mut stage, scene(2.0, &[]), 10.0);
     is(
         &stage,
         11.0,
-        &[("film:a", 0.5, false), ("logo", 0.5, false)],
+        &[("film:a", 0.75, false), ("logo", 0.5, false)],
     );
-    is(&stage, 12.0, &[]);
+    is(&stage, 12.0, &[("film:a", 0.5, false)]);
     // What turns into something else takes the time of what comes.
     let mut stage = Stage::default();
     go(&mut stage, scene(0.0, &[file("film", "b")]), 0.0);
@@ -304,13 +290,15 @@ fn who_gives_way_goes_for_a_verse_and_comes_back() {
     // The same again changes nothing.
     hear(&mut stage, Words::Verse, "Pokoj", 11.0);
     is(&stage, 11.1, &[("film", 1.0, false)]);
+    // The verse needs half a second to go, and the title is not seen through it: so does Presenter.
     hear(&mut stage, Words::Verse, "", 20.0);
+    is(&stage, 20.5, &[("film", 1.0, false)]);
     is(
         &stage,
-        20.25,
+        20.75,
         &[("film", 1.0, false), ("title", 0.5, false)],
     );
-    is(&stage, 20.5, &[("film", 1.0, false), ("title", 1.0, false)]);
+    is(&stage, 21.0, &[("film", 1.0, false), ("title", 1.0, false)]);
     // Turned round in the middle.
     hear(&mut stage, Words::Verse, "Pokoj", 30.0);
     hear(&mut stage, Words::Verse, "", 30.25);
@@ -333,7 +321,7 @@ fn a_scene_that_comes_under_a_verse_has_given_way_already() {
         is(&stage, at, &[]);
     }
     hear(&mut stage, Words::Verse, "", 20.0);
-    is(&stage, 21.0, &[("title", 1.0, false)]);
+    is(&stage, 21.5, &[("title", 1.0, false)]);
 }
 
 #[test]
@@ -345,12 +333,12 @@ fn a_scene_lacks_what_is_not_there_just_like_it() {
         0.0,
     );
     let mut moved = colour("logo");
-    moved.place.top = 1.0;
+    moved.place.as_mut().unwrap().top = 1.0;
     let next = scene(1.0, &[file("film", "a"), file("other", "a"), moved]);
     let lacks: Vec<_> = stage
         .lacks(&next, &Look::default(), 0.5)
         .iter()
-        .map(|one| &*one.name)
+        .map(|one| one.element.name.clone())
         .collect();
     assert_eq!(lacks, ["other", "logo"]);
 }
@@ -366,7 +354,9 @@ fn a_changed_look_waits_for_the_next_scene_and_then_fades_in() {
         across: Default::default(),
         down: Default::default(),
         line: 1.2,
+        spacing: 0.0,
         capitals: false,
+        firm: false,
     };
     let look = |seam, size, other| {
         let styles = [
@@ -400,7 +390,7 @@ fn a_changed_look_waits_for_the_next_scene_and_then_fades_in() {
         (20.0, look(12.0, 80.0, 60.0)),
     ] {
         let names: Vec<_> = (stage.lacks(&both, &new, at).iter())
-            .map(|one| one.name.clone())
+            .map(|one| one.element.name.clone())
             .collect();
         assert_eq!(names, ["title"]);
         let before = stage.at(at)[1].look.clone();
@@ -416,7 +406,9 @@ fn a_changed_look_waits_for_the_next_scene_and_then_fades_in() {
 fn words_come_with_their_scene_and_turn_into_the_next_ones() {
     let mut stage = Stage::default();
     hear(&mut stage, Words::Line, " Prvý\n", 0.0);
-    go(&mut stage, scene(2.0, &[words("line", Words::Line)]), 10.0);
+    let mut line = words("line", Words::Line);
+    line.change = Some(2.0);
+    go(&mut stage, scene(2.0, &[line]), 10.0);
     is(&stage, 11.0, &[("line:Prvý", 0.5, false)]);
     // Also while the scene is still coming.
     hear(&mut stage, Words::Line, "Druhý", 11.0);
@@ -442,8 +434,10 @@ fn words_come_with_their_scene_and_turn_into_the_next_ones() {
 
 #[test]
 fn words_that_change_in_the_middle_of_a_change_begin_where_they_are() {
+    let mut line = words("line", Words::Line);
+    line.change = Some(1.0);
     let mut stage = Stage::default();
-    go(&mut stage, scene(1.0, &[words("line", Words::Line)]), 0.0);
+    go(&mut stage, scene(1.0, &[line]), 0.0);
     is(&stage, 5.0, &[]);
     hear(&mut stage, Words::Line, "a", 10.0);
     hear(&mut stage, Words::Line, "b", 10.5);
@@ -458,6 +452,40 @@ fn words_that_change_in_the_middle_of_a_change_begin_where_they_are() {
         &[("line:b", 0.25, false), ("line:c", 0.5, true)],
     );
     is(&stage, 12.5, &[("line:b", 1.0, false)]);
+}
+
+/// As a layer of Arena: it has its time for what comes into it and for what leaves it.
+#[test]
+fn what_has_a_time_of_its_own_goes_in_it_too() {
+    let mut quick = colour("quick");
+    quick.fade = Some(0.5);
+    let mut stage = Stage::default();
+    go(&mut stage, scene(1.0, &[quick, colour("slow")]), 0.0);
+    go(&mut stage, scene(4.0, &[]), 10.0);
+    let both = [("quick", 0.5, false), ("slow", 0.9375, false)];
+    is(&stage, 10.25, &both);
+    is(&stage, 10.5, &[("slow", 0.875, false)]);
+    is(&stage, 14.0, &[]);
+}
+
+/// As SongPlayer writes them in Arena: a line stands there at once, however slowly its scene came.
+#[test]
+fn a_line_of_a_song_changes_at_once_and_its_title_in_a_second() {
+    let mut stage = Stage::default();
+    let both = [words("line", Words::LineSk), words("title", Words::Title)];
+    go(&mut stage, scene(3.0, &both), 0.0);
+    hear(&mut stage, Words::LineSk, "Prvý", 10.0);
+    is(&stage, 10.0, &[("line:Prvý", 1.0, false)]);
+    hear(&mut stage, Words::LineSk, "Druhý", 11.0);
+    is(&stage, 11.0, &[("line:Druhý", 1.0, false)]);
+    hear(&mut stage, Words::LineSk, "", 12.0);
+    is(&stage, 12.0, &[]);
+    hear(&mut stage, Words::Title, "Pieseň", 20.0);
+    is(&stage, 20.5, &[("title:Pieseň", 0.5, false)]);
+    is(&stage, 21.0, &[("title:Pieseň", 1.0, false)]);
+    hear(&mut stage, Words::Title, "", 30.0);
+    is(&stage, 30.5, &[("title:Pieseň", 0.5, false)]);
+    is(&stage, 31.0, &[]);
 }
 
 #[test]
@@ -486,7 +514,7 @@ fn the_same_words_go_on_through_a_change_of_the_scene() {
     is(&stage, 10.5, &[("line:a", 1.0, false)]);
     // In another place they are something else, and both follow what is said.
     let mut moved = line.clone();
-    moved.place.top = 5.0;
+    moved.place.as_mut().unwrap().top = 5.0;
     go(&mut stage, scene(1.0, std::slice::from_ref(&moved)), 20.0);
     let names: Vec<_> = stage.listeners().map(|(one, _)| one.place.top).collect();
     assert_eq!(names, [5.0]);
@@ -631,6 +659,54 @@ fn one_that_swells_and_one_that_does_not_are_never_mixed() {
     assert_eq!(sizes(&stage, 20.75), [("text:plain".into(), 0.5, 1.0)]);
 }
 
+/// A layer of Arena whose opacity follows the phase of its change, with nothing in the middle of it.
+#[test]
+fn what_comes_by_turns_waits_until_the_one_before_it_has_gone() {
+    let by_turns = |name| {
+        let mut text = file("text", name);
+        (text.fade, text.by_turns) = (Some(1.0), true);
+        scene(3.0, &[text])
+    };
+    let mut stage = Stage::default();
+    go(&mut stage, by_turns("a"), 0.0);
+    is(&stage, 0.5, &[]);
+    is(&stage, 0.75, &[("text:a", 0.5, false)]);
+    go(&mut stage, by_turns("b"), 10.0);
+    assert_eq!(sizes(&stage, 10.25), [("text:a".into(), 0.5, 1.0)]);
+    is(&stage, 10.5, &[]);
+    assert_eq!(sizes(&stage, 10.75), [("text:b".into(), 0.5, 1.0)]);
+    is(&stage, 11.0, &[("text:b", 1.0, false)]);
+    // Nothing comes, and it goes as fast all the same.
+    go(&mut stage, scene(3.0, &[]), 20.0);
+    is(&stage, 20.25, &[("text:b", 0.5, false)]);
+    is(&stage, 20.5, &[]);
+}
+
+/// Measured in Arena (#77): two verses are never seen through each other.
+#[test]
+fn a_verse_goes_before_the_next_one_comes() {
+    let mut verse = words("verse", Words::Verse);
+    (verse.fade, verse.by_turns) = (Some(0.5), true);
+    let mut stage = Stage::default();
+    go(&mut stage, scene(0.5, &[verse]), 0.0);
+    hear(&mut stage, Words::Verse, "Prvý", 10.0);
+    is(&stage, 10.25, &[]);
+    is(&stage, 10.375, &[("verse:Prvý", 0.5, false)]);
+    hear(&mut stage, Words::Verse, "Druhý", 20.0);
+    is(&stage, 20.125, &[("verse:Prvý", 0.5, false)]);
+    is(&stage, 20.25, &[]);
+    is(&stage, 20.375, &[("verse:Druhý", 0.5, false)]);
+    is(&stage, 20.5, &[("verse:Druhý", 1.0, false)]);
+    // Who is still seen has nobody to wait for.
+    hear(&mut stage, Words::Verse, "Tretí", 30.0);
+    hear(&mut stage, Words::Verse, "Druhý", 30.125);
+    is(&stage, 30.25, &[("verse:Druhý", 0.75, false)]);
+    // Nobody comes after it, so it has the whole time.
+    hear(&mut stage, Words::Verse, "", 40.0);
+    is(&stage, 40.25, &[("verse:Druhý", 0.5, false)]);
+    is(&stage, 40.5, &[]);
+}
+
 /// Who draws has to keep its film and its letters, or they are not there when it comes.
 #[test]
 fn what_waits_is_there_with_no_share() {
@@ -638,7 +714,7 @@ fn what_waits_is_there_with_no_share() {
         let shown = stage.at(at);
         let shares = shown
             .iter()
-            .map(|one| (one.element.name.clone(), one.share));
+            .map(|one| (one.laid.element.name.clone(), one.share));
         shares.collect()
     };
     let mut title = swelling(colour("title"), 1.0);
@@ -663,4 +739,106 @@ fn a_scene_lacks_what_has_gone() {
     go(&mut stage, scene(1.0, &[]), 10.0);
     let lacks = |at| stage.lacks(&first, &Look::default(), at).len();
     assert_eq!((lacks(10.5), lacks(11.0)), (0, 1));
+}
+
+/// What lies otherwise on what is under it, is mirrored or has another mask is no longer the same.
+#[test]
+fn another_way_to_mix_comes_as_a_change_and_the_film_goes_on() {
+    let plain = file("film", "a.mov");
+    let mask = |file: &str| Mask {
+        file: file.into(),
+        fit: Fit::Cover,
+        by: MaskBy::Light,
+        inverted: false,
+    };
+    let of = |how: &dyn Fn(&mut Element)| {
+        let mut one = plain.clone();
+        how(&mut one);
+        one
+    };
+    for next in [
+        of(&|one| one.blend = Blend::Add),
+        of(&|one| one.flip = Flip::Down),
+        of(&|one| one.mask = Some(mask("m.png"))),
+    ] {
+        assert!(
+            !is_alike(&plain, &Look::default(), &next, &Look::default()),
+            "{next:?}"
+        );
+        assert!(is_alike(&next, &Look::default(), &next, &Look::default()));
+        let mut stage = Stage::default();
+        go(&mut stage, scene(1.0, std::slice::from_ref(&plain)), 5.0);
+        go(&mut stage, scene(1.0, &[next]), 10.0);
+        let seen = stage.at(10.5);
+        assert_eq!(seen.len(), 2);
+        assert!(seen.iter().all(|one| one.since == 5.0), "{seen:?}");
+    }
+}
+
+/// At another speed it would jump to another place of it.
+#[test]
+fn a_film_that_plays_in_another_way_begins_anew() {
+    let plain = file("film", "a.mov");
+    let mut slow = plain.clone();
+    slow.play.speed = 0.5;
+    let look = Look::default();
+    assert!(!is_alike(&plain, &look, &slow, &look));
+    let mut stage = Stage::default();
+    go(&mut stage, scene(1.0, &[plain]), 5.0);
+    go(&mut stage, scene(1.0, std::slice::from_ref(&slow)), 10.0);
+    let since = |stage: &Stage, at| -> Vec<f64> {
+        let all = stage.at(at);
+        all.iter().map(|one| one.since).collect()
+    };
+    assert_eq!(since(&stage, 10.5), [5.0, 10.0]);
+    // And goes on when it plays the same way, in another place.
+    slow.flip = Flip::Down;
+    go(&mut stage, scene(1.0, &[slow]), 20.0);
+    assert_eq!(since(&stage, 20.5), [10.0, 10.0]);
+}
+
+fn moving(of: Of, [from, to]: [f32; 2]) -> Move {
+    Move {
+        of,
+        from,
+        to,
+        time: 10.0,
+        how: How::Once,
+        smooth: false,
+        path: Vec::new(),
+    }
+}
+
+#[test]
+fn what_moves_does_it_since_it_came() {
+    let mut stage = Stage::default();
+    let mut logo = colour("logo");
+    logo.swells = true;
+    logo.moves = vec![
+        moving(Of::Share, [0.0, 1.0]),
+        moving(Of::Size, [1.0, 2.0]),
+        moving(Of::Right, [0.0, 100.0]),
+    ];
+    go(&mut stage, scene(0.0, &[logo.clone()]), 20.0);
+    let is = |stage: &Stage, at: f64, share: f32, size: f32, right: f32| {
+        let all = stage.at(at);
+        let place = Place::from([0.0, 0.0, 1.0, 1.0]);
+        let left = all[0].moved.place(&place).left;
+        assert_eq!(
+            (all.len(), all[0].share, all[0].size, left),
+            (1, share, size, right)
+        );
+    };
+    is(&stage, 20.0, 0.0, 1.0, 0.0);
+    is(&stage, 25.0, 0.5, 1.5, 50.0);
+    // The same one in the next scene goes on.
+    go(&mut stage, scene(0.0, &[logo.clone(), colour("b")]), 26.0);
+    assert_eq!(stage.at(27.0)[0].share, 0.7);
+    // Its own fader and its share in a change come to it.
+    stage.fade("logo", 0.5, 0.0, 28.0);
+    assert_eq!(stage.at(30.0)[0].share, 0.5);
+    // One that moves in another way is another one, and begins anew.
+    logo.moves.remove(0);
+    go(&mut stage, scene(0.0, &[logo]), 40.0);
+    is(&stage, 45.0, 1.0, 1.5, 50.0);
 }

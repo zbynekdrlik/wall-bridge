@@ -1,0 +1,12 @@
+# Piesne a verše: scény, ktoré majú klávesu, ich ukazujú u seba. Tie samy nie sú v žiadnej vrstve.
+[[layer]]
+key = "songs"
+name = "Piesne"
+aside = true
+begins = true
+
+[[layer]]
+key = "verse"
+name = "Verše"
+aside = true
+begins = true

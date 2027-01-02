@@ -2,6 +2,9 @@
 # are not waited for.
 [profile.mutants]
 fail-fast = { max-fail = 1, terminate = "immediate" }
+# The slowest of them takes twenty seconds. One that is not done in a minute never will be, and that says as
+# much as a wrong answer.
+slow-timeout = { period = "30s", terminate-after = 2 }
 
 # What needs no card and no film is told in the first second, and most mistakes are found there.
 [[profile.default.overrides]]
@@ -10,5 +13,5 @@ priority = 50
 
 # Then those of whole functions, which find in seconds what the films of the others need a minute for.
 [[profile.default.overrides]]
-filter = "binary(server) & test(/^tools::|off|says_why|is_told_to/)"
+filter = "(binary(server) & test(/^(tools|decks|shows)::|off|says_why|is_told_to|a_fader$|^every_output_|^after_a_restart_|^what_begins_|^a_layer_begins_|^a_scene_goes_to_its_new_layer/)) | (binary(films) & test(/of_this_computer/))"
 priority = 40

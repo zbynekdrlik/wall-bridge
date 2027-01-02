@@ -5,12 +5,13 @@ mod folder;
 use film_source::{Film, Kind, Picture};
 use folder::{ffmpeg, folder};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_api::{Arriving, Step};
+use wall_core::{Layout, Place};
 use wall_server::films::{Films, NoPart};
 use wall_server::store::Store;
 
@@ -28,7 +29,7 @@ fn kit_with(ffmpeg: &Path) -> Kit {
 fn kit_on(ffmpeg: &Path, keep_free: impl Fn(&Path) -> u32) -> Kit {
     let dir = folder();
     let store = Arc::new(Store::open(dir.path()).unwrap());
-    let films = Films::new(store.clone(), ffmpeg.into(), keep_free(dir.path())).unwrap();
+    let films = Films::new(&store, ffmpeg.into(), keep_free(dir.path())).unwrap();
     let films = Arc::new(films);
     Kit { dir, store, films }
 }
@@ -47,7 +48,7 @@ impl Kit {
     fn bring(&self, file: &str, bytes: &[u8]) {
         let of = bytes.len() as u64;
         assert!(self.films.take(file, 0, of, bytes).unwrap());
-        self.films.convert(file);
+        self.films.convert(file, &self.store);
     }
 
     fn trouble(&self, file: &str, bytes: &[u8]) -> String {
@@ -112,7 +113,7 @@ fn a_film_comes_in_parts_and_can_be_chosen() {
     assert_eq!((coming.step, coming.part), (Step::Converting, 0.0));
 
     let mut watch = kit.films.watch();
-    kit.films.convert("Nový.mp4");
+    kit.films.convert("Nový.mp4", &kit.store);
     assert!(watch.has_changed().unwrap() && watch.borrow_and_update().is_empty());
     assert_eq!(kit.store.now().media, ["Nový.mov", "green.mov", "red.mov"]);
     assert_eq!(kit.left(), [""; 0]);
@@ -132,6 +133,14 @@ fn a_large_film_gets_as_wide_as_is_needed() {
     let kit = kit();
     kit.bring("a.mkv", &film("color=blue:s=4096x2304:r=30:d=0.1", "a.mkv"));
     assert_eq!(kit.open("a.mov").facts().size, [3840, 2160]);
+    // For a stage whose map is wider it stays as it is.
+    let mut stage = Layout::default();
+    stage.panels[2].map = Some(Place::from([3500.0, 0.0, 869.0, 840.0]));
+    (kit.store)
+        .stand(stage, &Layout::default(), &Default::default())
+        .unwrap();
+    kit.bring("b.mkv", &film("color=blue:s=4368x840:r=30:d=0.1", "b.mkv"));
+    assert_eq!(kit.open("b.mov").facts().size, [4368, 840]);
 }
 
 #[test]
@@ -247,8 +256,8 @@ fn the_last_part_can_come_twice_and_makes_one_film() {
     assert!(last().unwrap() && whole().unwrap());
     // While it waits for ffmpeg, and when it is done.
     assert!(!last().unwrap() && !whole().unwrap());
-    kit.films.convert("a.mp4");
-    kit.films.convert("b.mp4");
+    kit.films.convert("a.mp4", &kit.store);
+    kit.films.convert("b.mp4", &kit.store);
     assert!(!last().unwrap() && !whole().unwrap());
     assert_eq!(kit.arriving(), []);
     let media = ["a.mov", "b.mov", "green.mov", "red.mov"];
@@ -317,8 +326,8 @@ fn a_film_that_stops_coming_is_given_up_and_can_come_again() {
 fn begin(kit: &Kit, file: &'static str, bytes: &[u8]) -> std::thread::JoinHandle<()> {
     let of = bytes.len() as u64;
     assert!(kit.films.take(file, 0, of, bytes).unwrap());
-    let films = kit.films.clone();
-    let work = std::thread::spawn(move || films.convert(file));
+    let (films, store) = (kit.films.clone(), kit.store.clone());
+    let work = std::thread::spawn(move || films.convert(file, &store));
     let end = Instant::now() + Duration::from_secs(30);
     loop {
         let part = kit.arriving()[0].part;
@@ -362,7 +371,122 @@ fn the_end_waits_for_no_film_and_a_new_start_has_nothing_of_it() {
     kit.films.take("c.mp4", 0, 10, b"12345").unwrap();
     assert_eq!(kit.store.now().media, ["green.mov", "red.mov"]);
 
-    let films = Films::new(kit.store.clone(), ffmpeg(), 0).unwrap();
+    let films = Films::new(&kit.store, ffmpeg(), 0).unwrap();
     assert!(films.watch().borrow().is_empty());
     assert_eq!(kit.left(), [""; 0]);
+}
+
+/// Films that lie elsewhere on the computer, with the names that they get here.
+fn adopt(kit: &Kit, wanted: &[&Path]) -> Vec<String> {
+    let mut all: Vec<(String, PathBuf)> = Vec::new();
+    for from in wanted {
+        let is_taken = |name: &str| all.iter().any(|(other, _)| other == name);
+        let name = kit.films.name_for(from, is_taken).unwrap();
+        all.push((name, from.into()));
+    }
+    kit.films.adopt(&all, &kit.store);
+    all.into_iter().map(|(name, _)| name).collect()
+}
+
+#[test]
+fn films_of_this_computer_are_taken_over_and_stay_where_they_are() {
+    let kit = kit();
+    let elsewhere = kit.dir.path().join("inde");
+    fs::create_dir_all(elsewhere.join("druhé")).unwrap();
+    let put = |name: &str, bytes: &[u8]| {
+        fs::write(elsewhere.join(name), bytes).unwrap();
+        elsewhere.join(name)
+    };
+    let green = fs::read(kit.dir.path().join("media/green.mov")).unwrap();
+    let ready = put("hotový.MOV", &green);
+    let phone = put(
+        "z mobilu.mp4",
+        &film("color=red:s=322x180:r=50:d=1", "a.mp4"),
+    );
+    let photo = put("Foto.PNG", &film("color=red:s=40x20:d=0.04", "a.png"));
+    // Another film that is called like one that is here, and another one of the same deck.
+    let red = put("red.mov", &[&green[..], &[0; 8]].concat());
+    let other = put("druhé/hotový.mov", &[&green[..], &[0; 16]].concat());
+    let all = [&*ready, &phone, &photo, &red, &other];
+    let names = adopt(&kit, &all);
+    let wanted = [
+        "hotový.mov",
+        "z mobilu.mov",
+        "Foto.png",
+        "red (2).mov",
+        "hotový (2).mov",
+    ];
+    assert_eq!(names, wanted);
+    assert_eq!(kit.arriving(), []);
+    for name in wanted {
+        assert!(kit.store.now().media.contains(&name.into()), "{name}");
+    }
+    assert!(all.iter().all(|one| one.exists()));
+    assert_eq!(kit.left(), [""; 0]);
+    let media = |name: &str| kit.dir.path().join("media").join(name);
+    assert_eq!(fs::read(media("hotový.mov")).unwrap(), green);
+    let made = kit.open("z mobilu.mov").facts();
+    assert_eq!(made.size, [320, 180]);
+    // The next show that wants them finds them, also the one that was converted, and brings nothing.
+    let was = fs::metadata(media("z mobilu.mov"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(adopt(&kit, &all), wanted);
+    let is = fs::metadata(media("z mobilu.mov"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(was, is);
+    assert_eq!(kit.films.name_for(Path::new("nie je.mov"), |_| false), None);
+}
+
+#[test]
+fn a_film_of_this_computer_that_is_none_says_so() {
+    let kit = kit_on(&ffmpeg(), |_| u32::MAX);
+    let put = |name: &str, bytes: &[u8]| {
+        let path = kit.dir.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    };
+    let (film, photo) = (put("nič.mov", b"nothing"), put("nič.png", b"nothing"));
+    let good = put(
+        "dobrý.png",
+        &self::film("color=red:s=40x20:d=0.04", "a.png"),
+    );
+    let names = adopt(&kit, &[&film, &photo, &good]);
+    assert_eq!(names, ["nič.mov", "nič.png", "dobrý.png"]);
+    // The good one is there, and what the others say stays.
+    let troubles: Vec<(String, String)> = { kit.arriving().into_iter() }
+        .map(|one| (one.file, one.trouble.unwrap()))
+        .collect();
+    assert_eq!(troubles.len(), 2, "{troubles:?}");
+    assert_eq!(
+        troubles[1],
+        ("nič.png".into(), "Obrázok sa nedá otvoriť".into())
+    );
+    assert!(!kit.store.now().media.contains(&"nič.mov".into()));
+    // Another try takes the place of the first one, and the other film still says what it said.
+    adopt(&kit, &[&film]);
+    let names: Vec<_> = kit.arriving().into_iter().map(|one| one.file).collect();
+    assert_eq!(names, ["nič.png", "nič.mov"]);
+}
+
+/// On the same disk a film takes no more room. From another one it is copied, when there is room for it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_film_of_another_disk_is_copied() {
+    let other = tempfile::tempdir_in("/dev/shm").unwrap();
+    let film = other.path().join("film.mov");
+    for (keep_free, is_there) in [(0, true), (u32::MAX, false)] {
+        let kit = kit_on(&ffmpeg(), |_| keep_free);
+        fs::copy(kit.dir.path().join("media/green.mov"), &film).unwrap();
+        adopt(&kit, &[&film]);
+        let media = &kit.store.now().media;
+        assert_eq!(media.contains(&"film.mov".into()), is_there);
+        let troubles = kit.arriving().into_iter().filter_map(|one| one.trouble);
+        let is_full = troubles.into_iter().any(|one| one.contains("dosť miesta"));
+        assert_eq!(is_full, !is_there);
+        assert_eq!(kit.left(), [""; 0]);
+    }
 }

@@ -1,23 +1,30 @@
 //! Films that somebody sends to the page. They come in parts, because what lies between the page and
 //! the program takes no large ones, and ffmpeg makes them into DXV, which the card reads by itself.
 
-use crate::draw::SIZE;
 use crate::store::Store;
 use film_source::{Film, Picture, is_photo};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tracing::{info, warn};
 use wall_api::{Arriving, Step};
+use wall_core::LARGEST;
 
-/// A rate above 30 is halved as often as it takes, and nothing is wider than what the wall can show
-/// of a 4K film. The codec needs sides that can be divided by 4.
-const PICTURES: &str = "fps=source_fps/ceil(source_fps/30.01),\
-    scale=trunc(min(3840\\,iw)/4)*4:trunc(ih*min(1\\,3840/iw)/4)*4";
+/// What the wall can show of a 4K film.
+const WIDE: u32 = 3840;
+
+/// A rate above 30 is halved as often as it takes, and nothing is wider than this many points. The codec
+/// needs sides that can be divided by 4.
+fn pictures(wide: u32) -> String {
+    format!(
+        "fps=source_fps/ceil(source_fps/30.01),\
+         scale=trunc(min({wide}\\,iw)/4)*4:trunc(ih*min(1\\,{wide}/iw)/4)*4"
+    )
+}
 
 /// A film may last so many seconds.
 const LONGEST: f64 = 600.0;
@@ -30,6 +37,9 @@ fn own_names() -> [String; 2] {
     let id = std::process::id();
     [format!(".made-{id}.mov"), format!(".said-{id}.txt")]
 }
+
+const FULL: &str = "Na disku počítača so stenou nie je na toto video dosť miesta";
+const NOT_SAVED: &str = "Nedá sa to uložiť na disk počítača so stenou";
 
 /// The last part of a finished film can still come again for so long: only the answer was lost.
 const REPEAT: Duration = Duration::from_secs(60);
@@ -65,12 +75,12 @@ struct Work {
 }
 
 pub struct Films {
-    store: Arc<Store>,
     ffmpeg: PathBuf,
     /// In bytes: what other programs need of the disk.
     keep_free: u64,
     /// What is not finished lies here.
     new: PathBuf,
+    media: PathBuf,
     all: watch::Sender<Vec<One>>,
     /// Files that are films now: the name, the size, and since when.
     finished: Mutex<Vec<(String, u64, Instant)>>,
@@ -87,8 +97,8 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Films {
     /// What an earlier start has not finished is gone.
-    pub fn new(store: Arc<Store>, ffmpeg: PathBuf, keep_free_gb: u32) -> io::Result<Films> {
-        let new = store.folder("new");
+    pub fn new(store: &Store, ffmpeg: PathBuf, keep_free_gb: u32) -> io::Result<Films> {
+        let (new, media) = (store.folder("new"), store.folder("media"));
         for left in fs::read_dir(&new)? {
             let left = left?.path();
             if let Err(why) = fs::remove_file(&left) {
@@ -96,10 +106,10 @@ impl Films {
             }
         }
         Ok(Films {
-            store,
             ffmpeg,
             keep_free: u64::from(keep_free_gb) << 30,
             new,
+            media,
             all: watch::Sender::default(),
             finished: Mutex::default(),
             writing: Mutex::default(),
@@ -220,10 +230,11 @@ impl Films {
         }
     }
 
-    /// Makes a film that is here into one that can be chosen. This takes its time.
-    pub fn convert(&self, file: &str) {
+    /// Makes a film that is here into one that can be chosen, for the stage of this show first of all. This
+    /// takes its time.
+    pub fn convert(&self, file: &str, by: &Store) {
         let _converting = lock(&self.converting);
-        let made = self.finish(file);
+        let made = self.finish(file, width_for(by));
         for left in own_names() {
             let _ = fs::remove_file(self.new.join(left));
         }
@@ -232,7 +243,7 @@ impl Films {
                 info!(file, name, "a new film");
                 let _ = fs::remove_file(self.new.join(file));
                 // First it is in the menu, and then it is not on its way any more.
-                self.store.look_again();
+                by.look_again();
                 let _writing = lock(&self.writing);
                 self.all.send_modify(|all| {
                     for one in all.extract_if(.., |one| one.told.file == file) {
@@ -242,6 +253,111 @@ impl Films {
             }
             Err(why) => self.fail(file, why),
         }
+    }
+
+    /// The name for a film that lies elsewhere on this computer: that of the same one, when it is here
+    /// already, and otherwise one that nobody has.
+    pub fn name_for(&self, from: &Path, is_taken: impl Fn(&str) -> bool) -> Option<String> {
+        let file = from.file_name()?.to_str()?;
+        let (title, end) = file.rsplit_once('.').unwrap_or((file, ""));
+        let end = if is_photo(from) {
+            &end.to_lowercase()
+        } else {
+            "mov"
+        };
+        let about = |path: &Path| fs::metadata(path).ok();
+        let own = about(from)?;
+        // One that was converted has the time of the one that it was made from.
+        let is_same = |other: &fs::Metadata| {
+            other.len() == own.len() || other.modified().ok() == own.modified().ok()
+        };
+        let mut names = names(title, end);
+        let name = names.find(|name| {
+            let other = about(&self.media.join(name));
+            !is_taken(name) && other.is_none_or(|other| is_same(&other))
+        });
+        name.filter(|name| is_name(name))
+    }
+
+    /// Takes over films that lie elsewhere on this computer, each under a name of [`Films::name_for`]. This
+    /// takes its time, and how it goes on is told as of those that somebody sends.
+    pub fn adopt(&self, wanted: &[(String, PathBuf)], by: &Store) {
+        let is_here = |name: &str| self.media.join(name).exists();
+        let wanted: Vec<_> = wanted.iter().filter(|(name, _)| !is_here(name)).collect();
+        self.all.send_modify(|all| {
+            all.retain(|one| !wanted.iter().any(|(name, _)| one.told.file == *name));
+            all.extend(wanted.iter().map(|(name, _)| One {
+                told: Arriving {
+                    file: name.clone(),
+                    step: Step::Converting,
+                    part: 0.0,
+                    trouble: None,
+                },
+                have: 0,
+                of: 0,
+                last: Instant::now(),
+            }));
+        });
+        let wide = width_for(by);
+        for (name, from) in wanted {
+            let _converting = lock(&self.converting);
+            let taken = self.take_over(name, from, wide);
+            for left in own_names() {
+                let _ = fs::remove_file(self.new.join(left));
+            }
+            match taken {
+                Ok(()) => {
+                    info!(name, from = %from.display(), "a film of this computer");
+                    by.look_again();
+                    let is_it = |one: &One| one.told.file == *name;
+                    self.all.send_modify(|all| all.retain(|one| !is_it(one)));
+                }
+                Err(why) => {
+                    warn!(name, from = %from.display(), why, "no new film");
+                    self.tell(name, |told| told.trouble = Some(why.into()));
+                }
+            }
+        }
+    }
+
+    fn take_over(&self, name: &str, from: &Path, wide: u32) -> Result<(), &'static str> {
+        let target = self.media.join(name);
+        let [made, said] = own_names().map(|name| self.new.join(name));
+        let not_saved = |why: io::Error| {
+            warn!(name, %why, "not saved");
+            NOT_SAVED
+        };
+        match read(from) {
+            Ok(()) => {
+                // On the same disk it takes no room, and it stays here when somebody throws that one away.
+                if fs::hard_link(from, &target).is_ok() {
+                    return Ok(());
+                }
+                let size = fs::metadata(from).map_err(not_saved)?.len();
+                if !self.has_room(size) {
+                    return Err(FULL);
+                }
+                fs::copy(from, &made).map_err(not_saved)?;
+            }
+            Err(why) if is_photo(from) => {
+                warn!(name, why, "no photo");
+                return Err("Obrázok sa nedá otvoriť");
+            }
+            Err(why) => {
+                info!(name, why, "it has to be converted");
+                self.make(name, from, wide, &made, &said)?;
+                // So the next show that wants the same one finds it, see `name_for`.
+                let marked = fs::metadata(from).and_then(|one| one.modified());
+                let marked = marked.and_then(|at| {
+                    let made = File::options().write(true).open(&made)?;
+                    made.set_modified(at)
+                });
+                if let Err(why) = marked {
+                    warn!(name, %why, "it will be converted again for another show");
+                }
+            }
+        }
+        fs::rename(made, target).map_err(not_saved)
     }
 
     /// Ends ffmpeg, and lets nothing begin any more.
@@ -268,7 +384,7 @@ impl Films {
     }
 
     /// Gives the name that it has in the menu. What went wrong is for people.
-    fn finish(&self, file: &str) -> Result<String, &'static str> {
+    fn finish(&self, file: &str, wide: u32) -> Result<String, &'static str> {
         let from = self.new.join(file);
         let [made, said] = own_names().map(|name| self.new.join(name));
         let (title, end) = file.rsplit_once('.').unwrap_or((file, ""));
@@ -281,20 +397,16 @@ impl Films {
             }
             Err(why) => {
                 info!(file, why, "it has to be converted");
-                self.make(file, &made, &said)?;
+                self.make(file, &from, wide, &made, &said)?;
                 (made, "mov")
             }
         };
-        let media = self.store.folder("media");
-        let mut names = (1..=u16::MAX).map(|number| match number {
-            1 => format!("{title}.{end}"),
-            _ => format!("{title} ({number}).{end}"),
-        });
-        let name = names.find(|name| !media.join(name).exists());
+        let media = &self.media;
+        let name = names(title, end).find(|name| !media.join(name).exists());
         let name = name.expect("there is always another number");
         fs::rename(ready, media.join(&name)).map_err(|why| {
             warn!(name, %why, "not saved");
-            "Nedá sa to uložiť na disk počítača so stenou"
+            NOT_SAVED
         })?;
         Ok(name)
     }
@@ -312,12 +424,18 @@ impl Films {
         command
     }
 
-    fn make(&self, file: &str, to: &Path, said: &Path) -> Result<(), &'static str> {
+    /// Makes the film in `from` into one for the card. People know it as `file`.
+    fn make(
+        &self,
+        file: &str,
+        from: &Path,
+        wide: u32,
+        to: &Path,
+        said: &Path,
+    ) -> Result<(), &'static str> {
         const MISSING: &str = "Na počítači so stenou chýba ffmpeg, bez neho sa video nedá prerobiť";
         const FAILED: &str = "Video sa nepodarilo prerobiť";
-        const FULL: &str = "Na disku počítača so stenou nie je na toto video dosť miesta";
-        let from = self.new.join(file);
-        let told = self.ffmpeg().arg("-i").arg(&from).output();
+        let told = self.ffmpeg().arg("-i").arg(from).output();
         let told = told.map_err(|why| {
             warn!(ffmpeg = %self.ffmpeg.display(), %why, "it does not start");
             MISSING
@@ -342,11 +460,12 @@ impl Films {
             let errors = File::create(said).map_err(|_| FAILED)?;
             let mut command = self.ffmpeg();
             command.args(["-v", "error", "-nostats", "-progress", "pipe:1", "-i"]);
-            command.arg(&from);
+            command.arg(from);
             command.args(["-map", "0:v:0", "-an", "-map_metadata", "-1"]);
             // For one that does not tell how long it is.
             command.args(["-t", &LONGEST.to_string()]);
-            command.args(["-vf", PICTURES, "-c:v", "dxv"]).arg(to);
+            command.args(["-vf", &pictures(wide), "-c:v", "dxv"]);
+            command.arg(to);
             command.stdout(Stdio::piped()).stderr(errors);
             let child = work.child.insert(command.spawn().map_err(|_| MISSING)?);
             child.stdout.take()
@@ -374,13 +493,29 @@ impl Films {
     }
 }
 
+/// The name of a film, and what it is called when others have that already.
+fn names(title: &str, end: &str) -> impl Iterator<Item = String> {
+    (1..=u16::MAX).map(move |number| match number {
+        1 => format!("{title}.{end}"),
+        _ => format!("{title} ({number}).{end}"),
+    })
+}
+
+/// So many points a film can have at most. One for the map of the stage keeps every point of it.
+fn width_for(by: &Store) -> u32 {
+    by.now().stage.map_width().clamp(WIDE, LARGEST)
+}
+
+/// A still is read for a place of this size when it is tried.
+const TRIED: [u32; 2] = [1920, 1080];
+
 /// Whether the card gets pictures out of it. ffmpeg before version 8 wrote some that nobody can read.
 fn read(path: &Path) -> Result<(), String> {
-    Film::open(path, SIZE)?.read(0, &mut Picture::default())
+    Film::open(path, TRIED)?.read(0, &mut Picture::default())
 }
 
 /// Whether Windows takes it as the name of a file, and nothing else than a file.
-fn is_name(file: &str) -> bool {
+pub fn is_name(file: &str) -> bool {
     let is_bad = |one: char| one.is_control() || r#"<>:"/\|?*"#.contains(one);
     !file.starts_with(['.', ' '])
         && !file.ends_with(['.', ' '])

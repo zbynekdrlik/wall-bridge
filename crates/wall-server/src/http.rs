@@ -1,11 +1,14 @@
-//! What can be asked over the network: the door of `wstack_state` with the state and the commands, and
-//! the pictures.
+//! What can be asked over the network: for every show the door of `wstack_state` with the state and the
+//! commands, and the pictures.
 
-use crate::films::{Films, NoPart};
-use crate::mcp;
+use crate::arena::Arena;
+use crate::doors::{Behind, Doors};
+use crate::films::NoPart;
+use crate::mcp::{self, Tools};
+use crate::owner::failed;
 use crate::rig::{Rig, Status};
-use crate::store::Store;
-use crate::views::{View, Views};
+use crate::store::{SaveError, Store};
+use crate::views::View;
 use aide::axum::ApiRouter;
 use aide::axum::routing::{get_with, post_with, put_with};
 use aide::openapi::Info;
@@ -15,7 +18,7 @@ use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST};
 use axum::http::uri::Authority;
 use axum::middleware::{Next, from_fn};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{any_service, get, put};
 use axum::{Json, Router};
 use rig_service::{PowerState, state_from_json};
@@ -23,12 +26,12 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
-use tokio::sync::oneshot;
 use tokio::time::timeout;
-use tracing::info;
-use wall_api::{Code, Command, Wall};
+use tower::ServiceExt;
+use tracing::{error, info};
+use wall_api::{ArenaDeck, ArenaHas, Code, Command, Draft, FromArena, Preset, Wall};
 use wall_core::Day;
 use wstack_state::{Body, Door, Failed, Link, Outcome, Place, Refused, Who};
 
@@ -46,9 +49,7 @@ fn picture(packed: Bytes, kept: &'static str) -> Response {
 struct Own {
     door: Door<Wall>,
     store: Arc<Store>,
-    films: Arc<Films>,
-    views: Views,
-    end: Arc<Mutex<Option<oneshot::Sender<()>>>>,
+    behind: Behind,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -59,7 +60,20 @@ struct Which {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct Composition {
+    composition: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct Name {
+    file: String,
+}
+
+/// A place that a film fills.
+#[derive(Deserialize, JsonSchema)]
+struct Room {
+    width: u32,
+    height: u32,
     file: String,
 }
 
@@ -96,20 +110,45 @@ async fn command(
 }
 
 async fn wall(Shared(own): Shared<Own>) -> Answer {
-    Ok(picture(own.views.wall().await?, "no-store"))
+    Ok(picture(own.behind.views.wall().await?, "no-store"))
 }
 
 /// How a scene will be.
 async fn scene(Shared(own): Shared<Own>, Place(which): Place<Which>) -> Answer {
     let book = own.store.now();
-    let view = own.views.scene(&book, &which.scene, which.day).await;
+    let view = own
+        .behind
+        .views
+        .scene(&book, &which.scene, which.day, None)
+        .await;
     Ok(shown(view?))
 }
 
-/// A film or a still alone on the wall, for who chooses one.
+/// How a scene is while somebody changes it.
+async fn draft(Shared(own): Shared<Own>, Body(draft): Body<Draft>) -> Answer {
+    let view = own.behind.views.draft(&own.store.now(), draft).await?;
+    Ok(picture(view.packed, "no-store"))
+}
+
+/// A film or a still alone, for who chooses one.
 async fn medium(Shared(own): Shared<Own>, Place(Name { file }): Place<Name>) -> Answer {
     let book = own.store.now();
-    Ok(shown(own.views.medium(&book, file).await?))
+    Ok(shown(own.behind.views.medium(&book, file, None).await?))
+}
+
+/// The same as it fills a place of another shape.
+async fn fitted(Shared(own): Shared<Own>, Place(room): Place<Room>) -> Answer {
+    let Room {
+        width,
+        height,
+        file,
+    } = room;
+    if width == 0 || height == 0 {
+        return Err(Failed::new(Code::BadRequest, "a place has a size"));
+    }
+    let size = Some([width as f32, height as f32]);
+    let book = own.store.now();
+    Ok(shown(own.behind.views.medium(&book, file, size).await?))
 }
 
 /// A film comes, one part after the other. How it goes on is in the state.
@@ -118,7 +157,7 @@ async fn bring(
     Place(Part { file, from, of }): Place<Part>,
     part: Bytes,
 ) -> Result<(), Failed<Code>> {
-    let (films, name) = (own.films.clone(), file.clone());
+    let (films, name) = (own.behind.films.clone(), file.clone());
     let taken = tokio::task::spawn_blocking(move || films.take(&name, from, of, &part)).await;
     let taken = taken.map_err(|_| unavailable("the part was not written"))?;
     let is_all = taken.map_err(|why| {
@@ -130,7 +169,7 @@ async fn bring(
         Failed::new(code, why.to_string())
     })?;
     if is_all {
-        tokio::task::spawn_blocking(move || own.films.convert(&file));
+        tokio::task::spawn_blocking(move || own.behind.films.convert(&file, &own.store));
     }
     Ok(())
 }
@@ -139,6 +178,60 @@ async fn bring(
 fn shown(View { packed, is_whole }: View) -> Response {
     let keep = "private, max-age=86400, immutable";
     picture(packed, if is_whole { keep } else { "no-store" })
+}
+
+/// Who sends over NDI in the network now.
+async fn senders(Shared(own): Shared<Own>) -> Result<Json<Vec<String>>, Failed<Code>> {
+    let names = own.behind.views.senders.names().await;
+    names.map(Json).map_err(|why| unavailable(&why))
+}
+
+/// What an output preset of Arena says of a stage. Nothing is changed by it.
+async fn preset(text: String) -> Result<Json<Preset>, Failed<Code>> {
+    let read = wall_arena::stage(&text);
+    let read = read.map_err(|why| Failed::new(Code::Unfit, why.to_string()))?;
+    let wrong = read.layout.check().into_iter().map(|one| one.to_string());
+    let notes = read.notes.into_iter().chain(wrong).collect();
+    info!(stage = ?read.layout, ?notes, "a preset of Arena");
+    Ok(Json(Preset {
+        stage: read.layout,
+        notes,
+    }))
+}
+
+/// Reads files of Arena, or makes something out of them. It takes a while.
+async fn arena<T: Send + 'static>(
+    own: &Own,
+    what: impl FnOnce(&Arena, &Store) -> Result<T, SaveError> + Send + 'static,
+) -> Result<T, Failed<Code>> {
+    let (arena, store) = (own.behind.arena.clone(), own.store.clone());
+    let done = tokio::task::spawn_blocking(move || what(&arena, &store)).await;
+    done.map_err(|_| unavailable("the files of Arena were not read"))?
+        .map_err(failed)
+}
+
+async fn arena_has(Shared(own): Shared<Own>) -> Result<Json<ArenaHas>, Failed<Code>> {
+    arena(&own, |arena, _| arena.has()).await.map(Json)
+}
+
+async fn arena_decks(
+    Shared(own): Shared<Own>,
+    Place(Composition { composition }): Place<Composition>,
+) -> Result<Json<Vec<ArenaDeck>>, Failed<Code>> {
+    let decks = arena(&own, move |arena, _| arena.decks(&composition)).await;
+    decks.map(Json)
+}
+
+/// The show is there with the answer, and its films come after that.
+async fn arena_make(
+    Shared(own): Shared<Own>,
+    Body(from): Body<FromArena>,
+) -> Result<(), Failed<Code>> {
+    let key = from.key.clone();
+    let films = arena(&own, move |arena, store| arena.make(&from, store)).await?;
+    let arena = own.behind.arena.clone();
+    tokio::task::spawn_blocking(move || arena.bring(&key, &films));
+    Ok(())
 }
 
 /// How the program is, for the icon beside the clock and for who watches over the rig.
@@ -221,6 +314,7 @@ async fn stop(
     }
     info!("asked to end");
     let end = own
+        .behind
         .end
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -229,25 +323,60 @@ async fn stop(
     Ok(())
 }
 
-/// `name` is the public one, when the page is served under it here.
-pub fn router(
-    link: Link<Wall>,
-    store: Arc<Store>,
-    films: Arc<Films>,
-    views: Views,
-    rig: Rig,
-    end: oneshot::Sender<()>,
-    name: Option<&str>,
-) -> Router {
+/// The show that an address is of, and what is asked of it.
+fn show_of(path: &str) -> Option<(&str, &str)> {
+    let rest = path.strip_prefix("/show/")?;
+    Some(rest.find('/').map_or((rest, ""), |at| rest.split_at(at)))
+}
+
+/// Leads to the door of the show that is asked for.
+async fn lead(Shared(doors): Shared<Arc<Doors>>, mut request: Request) -> Response {
+    let to = |key: &str| Redirect::temporary(&format!("/show/{key}/")).into_response();
+    let path = request.uri().path().to_owned();
+    let key = match show_of(&path) {
+        // The page keeps the show that it was opened with.
+        None if path == "/" => return to(&doors.wall()),
+        None => doors.wall(),
+        Some((key, "")) => return to(key),
+        Some((key, rest)) => {
+            let query = request.uri().query().map(|query| format!("?{query}"));
+            let rest = format!("{rest}{}", query.unwrap_or_default());
+            let Ok(rest) = rest.parse() else {
+                return StatusCode::BAD_REQUEST.into_response();
+            };
+            *request.uri_mut() = rest;
+            key.to_owned()
+        }
+    };
+    match doors.open(&key).await {
+        Ok(Some(show)) => match show.router.clone().oneshot(request).await {
+            Ok(answer) => answer,
+            Err(never) => match never {},
+        },
+        // Who has the address of its page gets to one that is there.
+        Ok(None) if request.uri().path() == "/" => to(&doors.wall()),
+        Ok(None) => Refused::not_found("there is no such show").into_response(),
+        Err(why) => {
+            error!(show = key, %why, "it cannot be opened");
+            unavailable("the show cannot be read").into_response()
+        }
+    }
+}
+
+/// All that the program answers.
+pub fn router(doors: Arc<Doors>) -> Router {
+    Router::new().fallback(lead).with_state(doors)
+}
+
+/// The door of one show.
+pub fn show(link: Link<Wall>, store: Arc<Store>, behind: Behind, tools: Tools) -> Router {
     let door = Door::new(link.clone()).domains(&["newlevel.media"]);
-    let door = door.domains(name.as_slice());
-    let tools = mcp::service(link.clone(), store.clone(), views.clone());
+    let door = door.domains(behind.name.as_deref().as_slice());
+    let rig = behind.rig.clone();
     let own = Own {
         door: door.clone(),
         store,
-        films,
-        views,
-        end: Arc::new(Mutex::new(Some(end))),
+        behind,
     };
     let own = ApiRouter::new()
         .api_route(
@@ -265,15 +394,56 @@ pub fn router(
             }),
         )
         .api_route(
+            "/draft",
+            post_with(draft, |op| {
+                op.summary("A picture of a scene that may not be saved. Nothing is changed by it")
+            }),
+        )
+        .api_route(
             "/media/{file}",
             get_with(medium, |op| {
-                op.summary("A film alone, as the wall shows it")
+                op.summary("A film alone, as it fills all of the stage")
+            }),
+        )
+        .api_route(
+            "/fitted/{width}/{height}/{file}",
+            get_with(fitted, |op| {
+                op.summary("A film alone, as it fills a place of this shape")
             }),
         )
         .api_route(
             "/media/{file}/{from}/{of}",
             put_with(bring, |op| op.summary("A part of a new film"))
                 .layer(DefaultBodyLimit::max(PART)),
+        )
+        .api_route(
+            "/senders",
+            get_with(senders, |op| {
+                op.summary("The names of all sources of NDI that are in the network now")
+            }),
+        )
+        .api_route(
+            "/preset",
+            post_with(preset, |op| {
+                op.summary("An output preset of Resolume Arena as a stage, which is not saved")
+            }),
+        )
+        .api_route(
+            "/arena",
+            get_with(arena_has, |op| {
+                op.summary("The compositions and the presets that Resolume Arena has here")
+            })
+            .post_with(arena_make, |op| {
+                op.summary(
+                    "Makes another show out of a deck of Arena, with its films and its fonts",
+                )
+            }),
+        )
+        .api_route(
+            "/arena/{composition}",
+            get_with(arena_decks, |op| {
+                op.summary("The decks of a composition of Arena")
+            }),
         )
         .route("/stop", axum::routing::post(stop).layer(from_fn(near)))
         .with_state(own);
@@ -294,7 +464,10 @@ pub fn router(
         .with_state(turning)
         .route("/api/status", get(status))
         .with_state((rig, link))
-        .route("/mcp", any_service(tools).layer(from_fn(near)))
+        .route(
+            "/mcp",
+            any_service(mcp::service(tools)).layer(from_fn(near)),
+        )
         .fallback(page);
     door.router(about, own, beside)
 }

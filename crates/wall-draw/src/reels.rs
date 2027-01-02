@@ -1,19 +1,20 @@
 //! The films and stills that are on the wall, or will be there next. Each is read on a thread of its
 //! own, so whoever draws never waits for the disk.
 
-use film_source::{Facts, Kind, Player};
+use film_source::{Facts, Kind, Order, Part, Player, is_photo};
 use gpu_card::Card;
 use layers::{Form, Picture};
 use std::path::{Path, PathBuf};
-use wall_core::Place;
+use wall_core::{Play, Way};
 
 /// A still that is shown larger than this many points is not read finer.
 const FINEST: f32 = 4096.0;
 
-/// Which film, and when it began. Before it is on the wall it has no beginning.
+/// Which film, how it plays, and when it began. Before it is on the wall it has no beginning.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Which<'a> {
     pub file: &'a str,
+    pub play: Play,
     pub since: Option<f64>,
 }
 
@@ -34,6 +35,7 @@ pub struct Frame {
 
 struct Reel {
     file: String,
+    play: Play,
     since: Option<f64>,
     /// As large as this a still was read.
     size: [u32; 2],
@@ -58,12 +60,15 @@ impl Reels {
     }
 
     /// The picture that belongs to this moment. A film that nobody asked for is opened, for a place of
-    /// this size. One that is shown twice and began at the same time is read once.
-    pub fn at(&mut self, which: Which, place: &Place, now: f64) -> Now {
-        let size = [place.width, place.height].map(|side| side.clamp(1.0, FINEST) as u32);
+    /// so many points. One that is shown twice and began at the same time is read once. A photo that has to
+    /// be read again for a larger place is seen as it is there until then.
+    pub fn at(&mut self, which: Which, size: [f32; 2], now: f64) -> Now {
+        let size = size.map(|side| side.clamp(1.0, FINEST) as u32);
+        // A film is the same for every place.
+        let is_film = !is_photo(Path::new(which.file));
         let is_it = |reel: &Reel, since: Option<f64>| {
-            let is_fine = reel.size[0] >= size[0] && reel.size[1] >= size[1];
-            reel.file == which.file && reel.since == since && is_fine
+            let is_fine = is_film || (reel.size[0] >= size[0] && reel.size[1] >= size[1]);
+            (&*reel.file, reel.play, reel.since) == (which.file, which.play, since) && is_fine
         };
         let here = |since| self.reels.iter().position(|reel| is_it(reel, since));
         // The one that waits for this beginning is there as well.
@@ -72,9 +77,10 @@ impl Reels {
             let path = inside(&self.folder, which.file);
             self.reels.push(Reel {
                 file: which.file.into(),
+                play: which.play,
                 since: which.since,
                 size,
-                film: path.and_then(|path| Film::open(&path, size)),
+                film: path.and_then(|path| Film::open(&path, size, which.play)),
                 is_used: true,
             });
             self.reels.len() - 1
@@ -82,13 +88,28 @@ impl Reels {
         let reel = &mut self.reels[index];
         reel.since = which.since;
         reel.is_used = true;
-        match &mut reel.film {
+        let mut it = match &mut reel.film {
             Ok(film) => film.at(&self.card, which.since.map_or(0.0, |since| now - since)),
             Err(why) => Now {
                 frame: None,
                 trouble: Some(why.clone()),
             },
+        };
+        if it.frame.is_none() && which.since.is_some() && !is_film {
+            it.frame = self.coarse(&which);
         }
+        it
+    }
+
+    /// The same photo, read for a smaller place.
+    fn coarse(&mut self, which: &Which) -> Option<Frame> {
+        self.reels.iter_mut().find_map(|reel| {
+            let is_it = reel.file == which.file && reel.since == which.since;
+            let (.., frame) = reel.film.as_ref().ok()?.shown.as_ref().filter(|_| is_it)?;
+            let frame = frame.clone();
+            reel.is_used = true;
+            Some(frame)
+        })
     }
 
     /// Gives up the films of which nothing was ever seen: their files may be there now.
@@ -117,19 +138,38 @@ pub fn inside(folder: &Path, name: &str) -> Result<PathBuf, String> {
 
 struct Film {
     player: Player,
+    play: Play,
     shown: Option<(wgpu::Texture, Facts, Frame)>,
 }
 
 impl Film {
-    fn open(path: &Path, canvas: [u32; 2]) -> Result<Film, String> {
+    fn open(path: &Path, canvas: [u32; 2], play: Play) -> Result<Film, String> {
+        let part = Part {
+            from: play.from.into(),
+            to: play.to.map(f64::from),
+            order: match play.way {
+                Way::Forward => Order::Forward,
+                Way::Backward => Order::Backward,
+                Way::ThereAndBack => Order::ThereAndBack,
+            },
+        };
         Ok(Film {
-            player: Player::open(path, canvas)?,
+            player: Player::open_part(path, canvas, part)?,
+            play,
             shown: None,
         })
     }
 
-    fn at(&mut self, card: &Card, seconds: f64) -> Now {
-        let is_new = self.player.go(seconds);
+    /// So many seconds after it began.
+    fn at(&mut self, card: &Card, passed: f64) -> Now {
+        let facts = self.player.facts();
+        let time = facts.map_or(Some(0.0), |facts| {
+            self.play.time(passed, facts.last(), facts.seconds)
+        });
+        let Some(time) = time else {
+            return Now::default();
+        };
+        let is_new = self.player.go(time);
         let trouble = self.player.trouble().map(String::from);
         match self.frame(card, is_new) {
             Ok(frame) => Now { frame, trouble },
@@ -207,16 +247,9 @@ mod tests {
     fn a_film_that_is_shown_twice_is_read_once() {
         let card = Card::with(wgpu::Features::empty()).expect("a card");
         let mut reels = Reels::new(&card, Path::new("nowhere"));
-        let mut ask = |since, [width, height]: [f32; 2]| {
-            let place = Place {
-                left: 0.0,
-                top: 0.0,
-                width,
-                height,
-                turn: 0.0,
-            };
-            let file = "a.mov";
-            reels.at(Which { file, since }, &place, 2.0);
+        let mut ask = |since, size: [f32; 2]| {
+            let (file, play) = ("a.mov", Play::default());
+            reels.at(Which { file, play, since }, size, 2.0);
             reels.reels.len()
         };
         assert_eq!(ask(None, [100.0, 50.0]), 1);
@@ -225,29 +258,99 @@ mod tests {
         assert_eq!(ask(Some(1.0), [100.0, 50.0]), 1);
         assert_eq!(ask(Some(1.0), [90.0, 50.0]), 1);
         assert_eq!(ask(Some(2.0), [90.0, 50.0]), 2);
-        // A still that was read for a small place is not fine enough for a large one.
-        assert_eq!(ask(Some(1.0), [101.0, 50.0]), 3);
-        assert_eq!(ask(Some(1.0), [100.0, 51.0]), 4);
+        // It is as fine for a large place as for a small one.
+        assert_eq!(ask(Some(1.0), [101.0, 51.0]), 2);
+    }
+
+    #[test]
+    fn a_photo_is_read_as_fine_as_it_is_seen() {
+        let card = Card::with(wgpu::Features::empty()).expect("a card");
+        let folder = tempfile::tempdir().unwrap();
+        let photo = "photo.png";
+        let still = gpu_card::Still {
+            width: 8,
+            height: 4,
+            rgba: vec![255; 8 * 4 * 4],
+        };
+        let file = std::fs::File::create(folder.path().join(photo)).unwrap();
+        still.write_png(file).unwrap();
+        let mut reels = Reels::new(&card, folder.path());
+        let which = Which {
+            file: photo,
+            play: Play::default(),
+            since: Some(1.0),
+        };
+        let mut ask = |size: [f32; 2]| {
+            let now = reels.at(which.clone(), size, 2.0);
+            (reels.reels.len(), now.frame.is_some())
+        };
+        while !ask([100.0, 50.0]).1 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(ask([90.0, 50.0]), (1, true));
+        // One that was read for a small place is not fine enough for a large one, and is seen until the
+        // other one is there.
+        assert_eq!(ask([101.0, 50.0]), (2, true));
+        assert_eq!(ask([101.0, 51.0]), (3, true));
+    }
+
+    #[test]
+    fn a_photo_is_seen_coarse_only_until_it_is_read() {
+        let card = Card::with(wgpu::Features::empty()).expect("a card");
+        let folder = tempfile::tempdir().unwrap();
+        for (name, side) in [("a.png", 64), ("b.png", 32)] {
+            let still = gpu_card::Still {
+                width: side,
+                height: side,
+                rgba: vec![255; side as usize * side as usize * 4],
+            };
+            let file = std::fs::File::create(folder.path().join(name)).unwrap();
+            still.write_png(file).unwrap();
+        }
+        let mut reels = Reels::new(&card, folder.path());
+        let mut ask = |file: &str, side: f32| {
+            let (play, since) = (Play::default(), Some(1.0));
+            let now = reels.at(Which { file, play, since }, [side; 2], 2.0);
+            now.frame.map(|frame| frame.size[0])
+        };
+        let mut until = |file: &str, side: f32| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let mut seen = Vec::new();
+            while !seen.contains(&Some(side)) {
+                assert!(std::time::Instant::now() < end, "{file}: {seen:?}");
+                seen.push(ask(file, side));
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            seen.dedup();
+            seen
+        };
+        assert!(until("a.png", 16.0).ends_with(&[Some(16.0)]));
+        // It is there coarse, or fine already, and never gone.
+        let seen = until("a.png", 64.0);
+        assert!(
+            [&[Some(16.0), Some(64.0)][..], &[Some(64.0)]].contains(&&*seen),
+            "{seen:?}"
+        );
+        // Another one is not seen as this one, which began then too.
+        let seen = until("b.png", 32.0);
+        assert!(
+            [&[None, Some(32.0)][..], &[Some(32.0)]].contains(&&*seen),
+            "{seen:?}"
+        );
     }
 
     #[test]
     fn films_that_nobody_asks_for_are_given_up() {
         let card = Card::with(wgpu::Features::empty()).expect("a card");
         let mut reels = Reels::new(&card, Path::new("nowhere"));
-        let place = Place {
-            left: 0.0,
-            top: 0.0,
-            width: 100.0,
-            height: 100.0,
-            turn: 0.0,
-        };
         let ask = |reels: &mut Reels, file: &str| {
             let which = Which {
                 file,
+                play: Play::default(),
                 since: Some(1.0),
             };
             // It is not there, which is told when it was looked for.
-            reels.at(which, &place, 2.0);
+            reels.at(which, [100.0; 2], 2.0);
             reels.reels.len()
         };
         assert_eq!(ask(&mut reels, "a.mov"), 1);

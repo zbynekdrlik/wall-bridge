@@ -27,6 +27,10 @@ impl<T> Waiting<T> {
         self.0.as_ref().map(|(what, _)| what)
     }
 
+    pub fn what_mut(&mut self) -> Option<&mut T> {
+        self.0.as_mut().map(|(what, _)| what)
+    }
+
     /// Gives it when it is ready or when it waited long enough, and says whether it is ready.
     pub fn take(&mut self, now: f64, is_ready: impl FnOnce(&T) -> bool) -> Option<(T, bool)> {
         let (what, until) = self.0.as_ref()?;
@@ -66,7 +70,9 @@ mod tests {
         waiting.beside("b", 5.5);
         assert_eq!(waiting.take(6.0, |_| false), Some(("a", false)));
         waiting.beside("b", 7.0);
-        waiting.instead("c", 7.5);
+        waiting.instead("x", 7.5);
+        // What is changed waits no longer for that.
+        *waiting.what_mut().unwrap() = "c";
         assert_eq!(waiting.take(8.0, |what| *what == "b"), None);
         assert_eq!(waiting.take(8.5, |_| false), Some(("c", false)));
         // And when nothing waits.
