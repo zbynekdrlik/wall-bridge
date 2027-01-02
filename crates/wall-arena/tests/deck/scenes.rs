@@ -156,7 +156,10 @@ fn a_layer_says_how_its_clips_come() {
             ..at("a", "a.mov", MIDDLE)
         }
     );
-    assert!(!of("bledne").swells);
+    // Without growing it goes before the next one comes all the same.
+    let pale = of("bledne");
+    assert!(!pale.swells && pale.by_turns);
+    assert!(!of("stoji").by_turns);
     // A group begins when one of its layers does.
     for which in [0, 1] {
         let layers = [0, 1].map(|at| Layer {

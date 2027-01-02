@@ -101,6 +101,9 @@ pub struct Element {
     /// It does not mix with the one before it on its spot: that one goes first. Each of them is larger
     /// the less it is seen.
     pub swells: bool,
+    /// As [`Element::swells`], without growing, and its words do the same: a verse goes before the next one
+    /// comes.
+    pub by_turns: bool,
 }
 
 impl Element {
@@ -129,6 +132,7 @@ impl Element {
             fade: None,
             change: None,
             swells: false,
+            by_turns: false,
         }
     }
 
@@ -352,6 +356,8 @@ struct Written {
     change: Option<f32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     swells: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    by_turns: bool,
     #[serde(default, skip_serializing_if = "is_usual")]
     paint: Paint,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -433,6 +439,7 @@ impl TryFrom<Written> for Element {
             fade: is.fade,
             change: is.change,
             swells: is.swells,
+            by_turns: is.by_turns,
         })
     }
 }
@@ -468,6 +475,7 @@ impl From<Element> for Written {
             fade: is.fade,
             change: is.change,
             swells: is.swells,
+            by_turns: is.by_turns,
             paint: is.paint,
             mask: is.mask,
             play: is.play,

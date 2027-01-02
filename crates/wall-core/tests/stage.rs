@@ -290,13 +290,15 @@ fn who_gives_way_goes_for_a_verse_and_comes_back() {
     // The same again changes nothing.
     hear(&mut stage, Words::Verse, "Pokoj", 11.0);
     is(&stage, 11.1, &[("film", 1.0, false)]);
+    // The verse needs half a second to go, and the title is not seen through it: so does Presenter.
     hear(&mut stage, Words::Verse, "", 20.0);
+    is(&stage, 20.5, &[("film", 1.0, false)]);
     is(
         &stage,
-        20.25,
+        20.75,
         &[("film", 1.0, false), ("title", 0.5, false)],
     );
-    is(&stage, 20.5, &[("film", 1.0, false), ("title", 1.0, false)]);
+    is(&stage, 21.0, &[("film", 1.0, false), ("title", 1.0, false)]);
     // Turned round in the middle.
     hear(&mut stage, Words::Verse, "Pokoj", 30.0);
     hear(&mut stage, Words::Verse, "", 30.25);
@@ -319,7 +321,7 @@ fn a_scene_that_comes_under_a_verse_has_given_way_already() {
         is(&stage, at, &[]);
     }
     hear(&mut stage, Words::Verse, "", 20.0);
-    is(&stage, 21.0, &[("title", 1.0, false)]);
+    is(&stage, 21.5, &[("title", 1.0, false)]);
 }
 
 #[test]
@@ -655,6 +657,54 @@ fn one_that_swells_and_one_that_does_not_are_never_mixed() {
     assert_eq!(sizes(&stage, 20.2), [("text:swells".into(), 0.5, 1.05)]);
     assert_eq!(sizes(&stage, 20.45), []);
     assert_eq!(sizes(&stage, 20.75), [("text:plain".into(), 0.5, 1.0)]);
+}
+
+/// A layer of Arena whose opacity follows the phase of its change, with nothing in the middle of it.
+#[test]
+fn what_comes_by_turns_waits_until_the_one_before_it_has_gone() {
+    let by_turns = |name| {
+        let mut text = file("text", name);
+        (text.fade, text.by_turns) = (Some(1.0), true);
+        scene(3.0, &[text])
+    };
+    let mut stage = Stage::default();
+    go(&mut stage, by_turns("a"), 0.0);
+    is(&stage, 0.5, &[]);
+    is(&stage, 0.75, &[("text:a", 0.5, false)]);
+    go(&mut stage, by_turns("b"), 10.0);
+    assert_eq!(sizes(&stage, 10.25), [("text:a".into(), 0.5, 1.0)]);
+    is(&stage, 10.5, &[]);
+    assert_eq!(sizes(&stage, 10.75), [("text:b".into(), 0.5, 1.0)]);
+    is(&stage, 11.0, &[("text:b", 1.0, false)]);
+    // Nothing comes, and it goes as fast all the same.
+    go(&mut stage, scene(3.0, &[]), 20.0);
+    is(&stage, 20.25, &[("text:b", 0.5, false)]);
+    is(&stage, 20.5, &[]);
+}
+
+/// Measured in Arena (#77): two verses are never seen through each other.
+#[test]
+fn a_verse_goes_before_the_next_one_comes() {
+    let mut verse = words("verse", Words::Verse);
+    (verse.fade, verse.by_turns) = (Some(0.5), true);
+    let mut stage = Stage::default();
+    go(&mut stage, scene(0.5, &[verse]), 0.0);
+    hear(&mut stage, Words::Verse, "Prvý", 10.0);
+    is(&stage, 10.25, &[]);
+    is(&stage, 10.375, &[("verse:Prvý", 0.5, false)]);
+    hear(&mut stage, Words::Verse, "Druhý", 20.0);
+    is(&stage, 20.125, &[("verse:Prvý", 0.5, false)]);
+    is(&stage, 20.25, &[]);
+    is(&stage, 20.375, &[("verse:Druhý", 0.5, false)]);
+    is(&stage, 20.5, &[("verse:Druhý", 1.0, false)]);
+    // Who is still seen has nobody to wait for.
+    hear(&mut stage, Words::Verse, "Tretí", 30.0);
+    hear(&mut stage, Words::Verse, "Druhý", 30.125);
+    is(&stage, 30.25, &[("verse:Druhý", 0.75, false)]);
+    // Nobody comes after it, so it has the whole time.
+    hear(&mut stage, Words::Verse, "", 40.0);
+    is(&stage, 40.25, &[("verse:Druhý", 0.5, false)]);
+    is(&stage, 40.5, &[]);
 }
 
 /// Who draws has to keep its film and its letters, or they are not there when it comes.

@@ -152,6 +152,7 @@ place = [0.0, 1.0, 2.0, 3.0]
     assert_eq!(toml::to_string(&scene).unwrap(), plain);
     for more in [
         "swells = true",
+        "by_turns = true",
         "crop = [0.0, 0.25, 0.5, 0.0]",
         "turn = 180.0",
         "turn = -0.0059",
