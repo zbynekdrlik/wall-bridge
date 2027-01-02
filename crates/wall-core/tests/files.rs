@@ -176,6 +176,7 @@ place = [0.0, 1.0, 2.0, 3.0]
         "soft = [0.0, 1.0, 0.0, 0.0]",
         "tint = \"#102030\"",
         "vivid = 2.0",
+        "vibrance = -0.5",
         "palette = [\"#000000\", \"#102030\", \"#ffffff\"]",
     ] {
         let more = format!("{plain}\n[element.paint]\n{paint}\n");

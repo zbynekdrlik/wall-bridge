@@ -300,6 +300,9 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
                 .extend(turn.moves(Of::Hue, |to| to - turn.rest()));
             paint.vivid = (paint.vivid * 2.0 * of("Sat. Scale", 0.5)).min(MOST);
         }
+        "Vibrance" => {
+            paint.vibrance = (paint.vibrance + of("Vibrance", 0.0)).clamp(-1.0, 1.0);
+        }
         "Saturation" => {
             paint.saturation = (paint.saturation * saturation(of("Saturation", 0.5))).min(MOST);
         }
@@ -413,7 +416,6 @@ fn unknown(kind: &str) -> &'static str {
         "WaveWarp" => "má efekt Wave Warp, je bez neho",
         "MetaShape" => "má efekt Shaper, je bez neho",
         "WireEffect" => "má efekt Wire, je bez neho",
-        "Vibrance" => "má efekt Vibrance, je bez neho",
         "ShiftRGB" | "ShiftGlitch" => "má efekt Shift, je bez neho",
         _ => "má zriedkavý efekt, je bez neho",
     }

@@ -93,6 +93,7 @@ fn Colours(one: One) -> impl IntoView {
         {one.part("Kontrast", 200.0, |one| &mut one.paint.contrast)}
         {one.part("Farebnosť", 200.0, |one| &mut one.paint.saturation)}
         {one.part("Živosť (jas ostáva)", 200.0, |one| &mut one.paint.vivid)}
+        {one.part("Oživiť bledé farby", 100.0, |one| &mut one.paint.vibrance)}
         <Slide
             name="Odtieň"
             value=hue

@@ -879,6 +879,7 @@ fn painted(paint: &Paint, seed: u32) -> layers::Look {
     layers::Look {
         hue: paint.hue,
         vivid: paint.vivid,
+        vibrance: paint.vibrance,
         invert: paint.invert,
         brightness: paint.brightness,
         contrast: paint.contrast,

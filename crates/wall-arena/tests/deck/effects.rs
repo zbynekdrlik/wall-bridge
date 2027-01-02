@@ -116,6 +116,12 @@ fn light_and_colour_become_as_much_as_arena_makes_them() {
             much,
         );
     }
+    // The same number in both, and two after each other are not more than the most.
+    for (at, much) in [(-0.4, -0.4), (0.0, 0.0), (0.7, 0.7)] {
+        is_near(paint("Vibrance", &[set("Vibrance", at)]).vibrance, much);
+    }
+    let most = effect("Vibrance", 1.0, &[set("Vibrance", 0.7)]);
+    is_near(painted(&[most.clone(), most]).vibrance, 1.0);
     // A point `c` becomes `steep * (c + more - 0.5) + 0.5`, and we say `((c - 0.5) * contrast + 0.5) * bright`.
     for (contrast, more) in [(0.0, 0.0), (0.2, 0.0), (-0.5, 0.0), (0.0, 0.3), (0.1, -0.1)] {
         let paint = paint(
@@ -707,7 +713,6 @@ fn each_effect_that_is_not_taken_over_has_its_name() {
         ("WaveWarp", "má efekt Wave Warp, je bez neho"),
         ("MetaShape", "má efekt Shaper, je bez neho"),
         ("WireEffect", "má efekt Wire, je bez neho"),
-        ("Vibrance", "má efekt Vibrance, je bez neho"),
         ("ShiftGlitch", "má efekt Shift, je bez neho"),
         ("Snow", "má zriedkavý efekt, je bez neho"),
     ] {

@@ -1,11 +1,11 @@
 //! The films and stills that are on the wall, or will be there next. Each is read on a thread of its
 //! own, so whoever draws never waits for the disk.
 
-use film_source::{Facts, Kind, Player, is_photo};
+use film_source::{Facts, Kind, Order, Part, Player, is_photo};
 use gpu_card::Card;
 use layers::{Form, Picture};
 use std::path::{Path, PathBuf};
-use wall_core::Play;
+use wall_core::{Play, Way};
 
 /// A still that is shown larger than this many points is not read finer.
 const FINEST: f32 = 4096.0;
@@ -144,8 +144,17 @@ struct Film {
 
 impl Film {
     fn open(path: &Path, canvas: [u32; 2], play: Play) -> Result<Film, String> {
+        let part = Part {
+            from: play.from.into(),
+            to: play.to.map(f64::from),
+            order: match play.way {
+                Way::Forward => Order::Forward,
+                Way::Backward => Order::Backward,
+                Way::ThereAndBack => Order::ThereAndBack,
+            },
+        };
         Ok(Film {
-            player: Player::open(path, canvas)?,
+            player: Player::open_part(path, canvas, part)?,
             play,
             shown: None,
         })

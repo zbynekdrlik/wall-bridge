@@ -11,7 +11,7 @@ use wall_core::{
     Backdrop, Blend, Bloom, Clear, Coarse, Colour, Element, End, Fit, Flip, Form, Gradient, Grain,
     How, Layer, Layout, Look, Mask, MaskBy, Mix, Move, Of, OfLayer, Outline, Output, Paint, Panel,
     Place, Play, Said, Scene, Shadow, Shape, Source, Stage, Step, Style, Sweep, To, Tone, Turn,
-    Vignette, Words, steps,
+    Vignette, Way, Words, steps,
 };
 use wall_draw::{Alone, FORMAT, Newest, Stills, Wall};
 
@@ -44,16 +44,19 @@ fn media() -> TempDir {
     let folder = tempfile::tempdir().unwrap();
     let (red, green, blue) = (0b11111 << 11, 0b111111 << 5, 0b11111);
     for (name, colours) in [
-        ("red.mov", [red, red]),
-        ("green.mov", [green, green]),
-        ("turns.mov", [red, blue]),
+        ("red.mov", vec![red, red]),
+        ("green.mov", vec![green, green]),
+        ("turns.mov", vec![red, blue]),
+        ("three.mov", vec![red, green, blue]),
     ] {
         let size = [64, 32];
-        let pictures = colours.map(|colour| plain(Kind::Bc1, &alike(size, colour)));
+        let pictures = colours.iter();
         let film = Loop {
             size,
             rate: 1,
-            pictures: pictures.to_vec(),
+            pictures: pictures
+                .map(|colour| plain(Kind::Bc1, &alike(size, *colour)))
+                .collect(),
         };
         film.save(&folder.path().join(name)).unwrap();
     }
@@ -664,6 +667,43 @@ fn a_film_runs_since_it_came_and_goes_on_in_the_next_scene() {
     near(colour(&mut live, 13.1), RED, 0);
 }
 
+/// Its pictures are read ahead of the time; in a test the time jumps.
+fn becomes(live: &mut Live, at: f64, wanted: [u8; 4]) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while live.draw(at).pixel(2000, 300) != wanted {
+        let is = live.draw(at).pixel(2000, 300);
+        assert!(Instant::now() < end, "at {at}: {is:?}, not {wanted:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A second of red, one of green and one of blue.
+#[test]
+fn a_film_goes_the_way_and_only_the_part_that_somebody_says() {
+    let (_one, card) = card();
+    let media = media();
+    let plain = Play::default();
+    let way = |way| Play { way, ..plain };
+    let part = |from, to| Play { from, to, ..plain };
+    for (play, seen) in [
+        (plain, [RED, GREEN, BLUE, RED]),
+        (way(Way::Backward), [BLUE, GREEN, RED, BLUE]),
+        // What is at an end is not there twice.
+        (way(Way::ThereAndBack), [RED, GREEN, BLUE, GREEN]),
+        (part(1.0, None), [GREEN, BLUE, GREEN, BLUE]),
+        (part(0.0, Some(2.0)), [RED, GREEN, RED, GREEN]),
+        (part(1.0, Some(2.0)), [GREEN; 4]),
+    ] {
+        let mut live = Live::new(&card, media.path());
+        let mut one = film("film", "three.mov", ALL);
+        (one.play, one.fade) = (play, Some(0.0));
+        live.go(scene(&[one]), 9.0);
+        for (at, wanted) in [9.5, 10.5, 11.5, 12.5].into_iter().zip(seen) {
+            becomes(&mut live, at, wanted);
+        }
+    }
+}
+
 /// The film is red for a second and blue for the next one.
 #[test]
 fn a_film_plays_as_fast_as_it_is_told_and_ends_as_it_is_told() {
@@ -683,14 +723,8 @@ fn a_film_plays_as_fast_as_it_is_told_and_ends_as_it_is_told() {
         let mut one = film("film", "turns.mov", ALL);
         (one.play, one.fade) = (play, Some(0.0));
         live.go(scene(&[one]), 9.0);
-        for (at, wanted) in [9.5, 10.5, 11.5, 12.5].iter().zip(&seen) {
-            // Its pictures are read ahead of the time; here the time jumps.
-            let end = Instant::now() + Duration::from_secs(20);
-            while live.draw(*at).pixel(2000, 300) != *wanted {
-                let is = live.draw(*at).pixel(2000, 300);
-                assert!(Instant::now() < end, "{play:?} at {at}: {is:?}");
-                std::thread::sleep(Duration::from_millis(5));
-            }
+        for (at, wanted) in [9.5, 10.5, 11.5, 12.5].into_iter().zip(seen) {
+            becomes(&mut live, at, wanted);
         }
     }
 }
@@ -1682,6 +1716,22 @@ fn a_picture_has_the_light_and_the_contrast_that_somebody_gives_it() {
     near(of(|paint| paint.contrast = 1.5), [236, 86, 11, 255], 1);
     near(of(|paint| paint.saturation = 0.0), [125, 125, 125, 255], 1);
     near(of(|paint| paint.saturation = 0.5), [162, 112, 87, 255], 1);
+}
+
+#[test]
+fn a_pale_colour_gets_more_life_than_a_full_one() {
+    /// How far its strongest and its weakest part are from each other.
+    fn life(colour: [u8; 4], vibrance: f32) -> i32 {
+        let [red, green, blue, _] = mixed(BLACK, colour, |one| one.paint.vibrance = vibrance);
+        let all = [red, green, blue].map(i32::from);
+        all.iter().max().unwrap() - all.iter().min().unwrap()
+    }
+    let (pale, full) = ([150, 125, 100, 255], [230, 120, 10, 255]);
+    assert!((life(pale, 0.0) - 50).abs() <= 1 && (life(full, 0.0) - 220).abs() <= 1);
+    let more = [pale, full].map(|one| life(one, 1.0) - life(one, 0.0));
+    assert!(more[0] > 10 && more[1] < more[0], "{more:?}");
+    let less = [pale, full].map(|one| life(one, 0.0) - life(one, -1.0));
+    assert!(less[1] > 30 && less[1] > less[0], "{less:?}");
 }
 
 #[test]

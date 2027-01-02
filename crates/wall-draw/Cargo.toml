@@ -7,10 +7,10 @@ edition.workspace = true
 # Shared parts come from their stacks, each stack by one release.
 [dependencies]
 bytemuck = "1"
-film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.28.0" }
-gpu-card = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.28.0" }
-layers = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.28.0" }
-lettering = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.28.0" }
+film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.29.0" }
+gpu-card = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.29.0" }
+layers = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.29.0" }
+lettering = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.29.0" }
 wall-core = { path = "../wall-core" }
 
 [target.'cfg(windows)'.dependencies]
@@ -20,6 +20,6 @@ wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "d
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan"] }
 
 [dev-dependencies]
-film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.28.0", features = ["write"] }
+film-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.29.0", features = ["write"] }
 tempfile = "3"
 toml = "1"

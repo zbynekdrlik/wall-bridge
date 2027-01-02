@@ -27,6 +27,10 @@ pub struct Paint {
     /// How vivid every colour is, so many times: it becomes neither lighter nor darker by that, and 0 is grey.
     #[serde(skip_serializing_if = "is_one")]
     pub vivid: f32,
+    /// How much more colour what is pale gets, and the more the paler it is: 1 is the most, 0 nothing. With less
+    /// than 0 it loses colour, and what is full of it the most.
+    #[serde(skip_serializing_if = "is_usual")]
+    pub vibrance: f32,
     /// How much of red, green and blue is turned into its opposite, each from 0 to 1.
     #[serde(skip_serializing_if = "is_usual")]
     pub invert: [f32; 3],
@@ -76,6 +80,7 @@ impl Default for Paint {
             share: 1.0,
             hue: 0.0,
             vivid: 1.0,
+            vibrance: 0.0,
             invert: [0.0; 3],
             brightness: 1.0,
             contrast: 1.0,
@@ -228,6 +233,7 @@ impl Paint {
             share: _,
             hue,
             vivid,
+            vibrance,
             invert,
             brightness,
             contrast,
@@ -255,6 +261,7 @@ impl Paint {
         let times = |numbers: &[f32]| all(numbers, 0.0, MOST);
         hue.is_finite()
             && all(invert, 0.0, 1.0)
+            && all(&[*vibrance], -1.0, 1.0)
             && times(&[*vivid, *brightness, *contrast, *saturation])
             && long(&[*blur])
             && long(soft)

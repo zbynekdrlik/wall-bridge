@@ -345,8 +345,9 @@ fn an_effect_has_numbers_that_can_be_drawn() {
     };
     type To = fn(&mut Paint, f32);
     // How each is set, the least and the most of it.
-    let all: [(To, f32, f32); 15] = [
+    let all: [(To, f32, f32); 16] = [
         (|paint, to| paint.vivid = to, 0.0, 10.0),
+        (|paint, to| paint.vibrance = to, -1.0, 1.0),
         (
             |paint, from| paint.clear = Some(Clear { from, to: 1.0 }),
             -1_000.0,
