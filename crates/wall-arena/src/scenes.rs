@@ -612,8 +612,15 @@ impl Reading<'_> {
         let most = opacity.ends()[0].max(opacity.ends()[1]);
         let layer = of.layer.share;
         let share = shown.share * if layer > 0.0 { layer } else { 1.0 };
-        if share <= 0.0 {
+        // The switches of its colours. Without the one for what is clear a film covers all of its place, and those
+        // that have it off have nothing clear.
+        let colours = ["RScale", "GScale", "BScale"].map(|one| number(of.clip.track, one));
+        let off = colours.iter().filter(|one| **one == Some(0.0)).count();
+        if share <= 0.0 || off == 3 {
             return None;
+        }
+        if off > 0 {
+            note("má vypnutú farbu, prevzatý je so všetkými");
         }
         let name = name_of(of.clip).unwrap_or_else(|| {
             match &shown.what {
