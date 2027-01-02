@@ -183,6 +183,11 @@ fn OneStyle(name: String) -> impl IntoView {
                 value=one.of(|style| style.capitals)
                 set=move |on| one.change(|style| style.capitals = on)
             />
+            <Tick
+                name="Presne: veľkosť sa nemení a písmo ostane, aj keď vyjde z panelu"
+                value=one.of(|style| style.firm)
+                set=move |on| one.change(|style| style.firm = on)
+            />
             <Choose
                 name="Zarovnanie do strán"
                 all=ACROSS

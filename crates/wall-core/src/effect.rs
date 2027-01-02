@@ -83,7 +83,19 @@ impl Flip {
     }
 }
 
-/// Another picture over an element: the element is seen where this one is bright and covers something.
+/// What of a mask lets an element be seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum MaskBy {
+    /// How bright it is, where it covers something.
+    #[default]
+    Light,
+    /// How much it covers, whatever its colour is.
+    Cover,
+}
+
+/// Another picture over an element: the element is seen where this one is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -93,6 +105,8 @@ pub struct Mask {
     /// How it lies in the place of the element.
     #[serde(default, skip_serializing_if = "is_usual")]
     pub fit: Fit,
+    #[serde(default, skip_serializing_if = "is_usual")]
+    pub by: MaskBy,
     /// The element is seen where it would not be, and not seen where it would.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inverted: bool,

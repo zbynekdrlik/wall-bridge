@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 use wall_core::{
-    Blend, Colour, Element, Fit, Flip, How, Look, Mask, Move, Of, Place, Said, Scene, Shown,
-    Source, Stage, Style, Words, is_alike,
+    Blend, Colour, Element, Fit, Flip, How, Look, Mask, MaskBy, Move, Of, Place, Said, Scene,
+    Shown, Source, Stage, Style, Words, is_alike,
 };
 
 fn file(name: &str, file: &str) -> Element {
@@ -353,6 +353,7 @@ fn a_changed_look_waits_for_the_next_scene_and_then_fades_in() {
         down: Default::default(),
         line: 1.2,
         capitals: false,
+        firm: false,
     };
     let look = |seam, size, other| {
         let styles = [
@@ -658,6 +659,7 @@ fn another_way_to_mix_comes_as_a_change_and_the_film_goes_on() {
     let mask = |file: &str| Mask {
         file: file.into(),
         fit: Fit::Cover,
+        by: MaskBy::Light,
         inverted: false,
     };
     let of = |how: &dyn Fn(&mut Element)| {

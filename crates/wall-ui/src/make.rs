@@ -8,6 +8,7 @@ mod layers;
 mod letters;
 mod live;
 mod moves;
+mod paint;
 
 use crate::board::{self, Board, Hands, Part, Under, Wide};
 use crate::edit::Edit;

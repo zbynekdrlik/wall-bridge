@@ -1,6 +1,6 @@
 //! What of an element changes by itself as long as it is there.
 
-use crate::{Colour, Gradient, Paint, Place, Shadow};
+use crate::{Bloom, Colour, Gradient, Paint, Place, Shadow};
 use serde::{Deserialize, Serialize};
 
 /// A move that is faster than this can only flicker, in seconds.
@@ -63,6 +63,8 @@ pub enum Of {
     Saturation,
     /// By so many points.
     Blur,
+    /// The light of what is bright in it: so many times.
+    Bloom,
     /// Of the colour that it is painted with, by so many degrees.
     TintHue,
     /// The way that its gradient goes, by so many degrees.
@@ -93,7 +95,7 @@ fn is_usual(how: &How) -> bool {
 
 impl Of {
     /// As the page offers them.
-    pub const ALL: [Of; 15] = [
+    pub const ALL: [Of; 16] = [
         Of::Share,
         Of::Size,
         Of::Right,
@@ -105,6 +107,7 @@ impl Of {
         Of::Contrast,
         Of::Saturation,
         Of::Blur,
+        Of::Bloom,
         Of::TintHue,
         Of::GradientTurn,
         Of::ShadowTurn,
@@ -113,8 +116,9 @@ impl Of {
 
     /// The number says how many times, and not how much more.
     pub fn is_times(self) -> bool {
-        use Of::{Brightness, Contrast, Saturation, Share, Size};
-        matches!(self, Share | Size | Brightness | Contrast | Saturation)
+        use Of::{Bloom, Brightness, Contrast, Saturation, Share, Size};
+        let is_light = matches!(self, Share | Brightness | Contrast | Saturation | Bloom);
+        is_light || self == Size
     }
 }
 
@@ -221,7 +225,11 @@ impl Moved {
             saturation: paint.saturation * self.get(Of::Saturation),
             blur: (paint.blur + self.get(Of::Blur)).max(0.0),
             tint: paint.tint.map(|tint| tint.turned(self.get(Of::TintHue))),
-            ..*paint
+            bloom: paint.bloom.map(|bloom| Bloom {
+                share: bloom.share * self.get(Of::Bloom),
+                ..bloom
+            }),
+            ..paint.clone()
         }
     }
 
@@ -380,6 +388,11 @@ mod tests {
             saturation: 0.5,
             blur: 3.0,
             tint: Some(Colour([255, 0, 0])),
+            bloom: Some(Bloom {
+                from: 0.25,
+                blur: 8.0,
+                share: 2.0,
+            }),
             ..Paint::default()
         };
         let place = Place {
@@ -411,6 +424,7 @@ mod tests {
                 paint,
             ) = (moved.place(&place), moved.paint(&paint));
             let Colour(tint) = paint.tint.unwrap();
+            let bloom = paint.bloom.unwrap();
             let shadow = moved.shadow(&shadow);
             let Colour(colour) = shadow.colour;
             let round = |number: f32| (number * 1000.0).round() / 1000.0;
@@ -426,6 +440,7 @@ mod tests {
                 paint.contrast,
                 paint.saturation,
                 paint.blur,
+                bloom.share,
                 f32::from(tint[1]),
                 moved.gradient(&gradient).turn,
                 round(shadow.down),
@@ -435,13 +450,15 @@ mod tests {
                 height,
                 shadow.blur,
                 shadow.share,
+                bloom.from,
+                bloom.blur,
             ]
         };
         let usual = all(Moved::default());
         let first = [
-            1.0, 1.0, 1.0, 2.0, 5.0, 10.0, 0.1, 0.5, 0.5, 0.5, 3.0, 0.0, 90.0, 0.0, 0.0,
+            1.0, 1.0, 1.0, 2.0, 5.0, 10.0, 0.1, 0.5, 0.5, 0.5, 3.0, 2.0, 0.0, 90.0, 0.0, 0.0,
         ];
-        assert_eq!(usual[..15], first);
+        assert_eq!(usual[..16], first);
         for (at, of) in Of::ALL.into_iter().enumerate() {
             let by = match of {
                 Of::Invert => 0.25,

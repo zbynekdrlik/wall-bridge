@@ -66,7 +66,7 @@ test("a colour mixes with the film under it, and is seen only where its mask is 
   await look.getByRole("group", { name: "Maska" }).getByRole("button", { name: "maska", exact: true }).click();
   await expectColour(page, under(page), RED, LEFT);
   await expectColour(page, under(page), GREEN, RIGHT);
-  await look.getByLabel("Naopak: vidno ho tam, kde je maska tmavá").check();
+  await look.getByLabel("Naopak: vidno ho tam, kde by ho inak nebolo").check();
   await expectColour(page, under(page), GREEN, LEFT);
   await expectColour(page, under(page), RED, RIGHT);
   // What is mirrored is so with its mask.

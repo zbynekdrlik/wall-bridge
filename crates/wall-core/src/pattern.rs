@@ -31,6 +31,7 @@ impl Layout {
             down: Down::Middle,
             line: 1.1,
             capitals: false,
+            firm: false,
         };
         let look = Look {
             seam: 0.0,

@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_core::{
-    Backdrop, Blend, Colour, Element, Fit, Flip, Gradient, How, Layer, Layout, Look, Mask, Mix,
-    Move, Of, OfLayer, Output, Paint, Panel, Place, Said, Scene, Shadow, Source, Stage, Step,
-    Style, To, Tone, Turn, Words, steps,
+    Backdrop, Blend, Bloom, Clear, Coarse, Colour, Element, Fit, Flip, Gradient, Grain, How, Layer,
+    Layout, Look, Mask, MaskBy, Mix, Move, Of, OfLayer, Output, Paint, Panel, Place, Said, Scene,
+    Shadow, Source, Stage, Step, Style, To, Tone, Turn, Words, steps,
 };
-use wall_draw::{FORMAT, Newest, Stills, Wall};
+use wall_draw::{Alone, FORMAT, Newest, Stills, Wall};
 
 const ALL: [f32; 4] = [0.0, 0.0, 2580.0, 360.0];
 const BLACK: [u8; 4] = [0, 0, 0, 255];
@@ -91,6 +91,7 @@ fn look() -> Look {
         down: Default::default(),
         line: 1.2,
         capitals: false,
+        firm: false,
     };
     let shadow = Shadow {
         right: 0.0,
@@ -1431,6 +1432,170 @@ fn colours_go_round_their_circle_and_into_their_opposite() {
     );
 }
 
+/// The first screen with a picture on green, painted so: white on the left and another colour on the right.
+fn painted(file: &str, change: impl Fn(&mut Paint)) -> Still {
+    let mut picture = film("obraz", file, FIRST);
+    change(&mut picture.paint);
+    let (still, troubles) = still(&[colour("dole", GREEN, ALL), picture]);
+    assert!(troubles.is_empty(), "{troubles:?}");
+    still
+}
+
+#[test]
+fn a_palette_gives_each_light_its_colour() {
+    let of = |colours: &[[u8; 3]]| {
+        let palette: Vec<_> = colours.iter().copied().map(Colour).collect();
+        quarters(&painted("half.png", |paint| {
+            paint.palette = palette.clone()
+        }))
+    };
+    let (red, blue) = ([255, 0, 0], [0, 0, 255]);
+    assert_eq!(of(&[red, blue]), [BLUE, RED]);
+    assert_eq!(of(&[red, [1, 2, 3], blue]), [BLUE, RED]);
+}
+
+#[test]
+fn a_colour_without_life_is_grey_and_as_light_as_before() {
+    let of = |vivid| {
+        let vivid = |one: &mut Element| one.paint.vivid = vivid;
+        mixed(BLACK, [200, 100, 50, 255], vivid)
+    };
+    near(of(1.0), [200, 100, 50, 255], 1);
+    let [red, green, blue, _] = of(0.0);
+    assert!(
+        red.abs_diff(green) <= 1 && green.abs_diff(blue) <= 1,
+        "{red} {green} {blue}"
+    );
+    assert!((50..200).contains(&red), "{red}");
+    let [red, green, blue, _] = of(1.5);
+    assert!(red > 205 && blue < 45, "{red} {green} {blue}");
+}
+
+#[test]
+fn what_is_dark_in_a_picture_can_be_clear() {
+    let of = |from, to| {
+        quarters(&painted("half.png", |paint| {
+            paint.clear = Some(Clear { from, to })
+        }))
+    };
+    assert_eq!(of(0.0, 1.0), [WHITE, GREEN]);
+    assert_eq!(of(1.0, 0.0), [GREEN, BLACK]);
+    // Half of what is black is seen when it lies in the middle of both.
+    let [white, black] = of(-1.0, 1.0);
+    assert_eq!(white, WHITE);
+    near(black, [0, 128, 0, 255], 2);
+}
+
+#[test]
+fn what_is_bright_shines_over_what_is_beside_it() {
+    let bloom = |from, share| {
+        move |paint: &mut Paint| {
+            let blur = 60.0;
+            paint.bloom = Some(Bloom { from, blur, share });
+        }
+    };
+    let dark = |still: &Still| [445, 840].map(|x| still.pixel(x, 180)[0]);
+    let plain = dark(&painted("half.png", |_| {}));
+    assert_eq!(plain, [0, 0]);
+    let [near, far] = dark(&painted("half.png", bloom(0.5, 1.0)));
+    assert!(near > 20 && far < 5, "{near} {far}");
+    let [twice, _] = dark(&painted("half.png", bloom(0.5, 2.0)));
+    assert!(
+        twice.abs_diff(2 * near) <= 4,
+        "{twice} and not twice {near}"
+    );
+    // Nothing is brighter than white.
+    assert_eq!(dark(&painted("half.png", bloom(1.0, 1.0))), plain);
+}
+
+#[test]
+fn a_coarse_blur_goes_as_far_as_it_says_to_each_side() {
+    let coarse = |across, down| {
+        move |paint: &mut Paint| {
+            let (step, width) = (2.0, 0.5);
+            paint.coarse = Some(Coarse {
+                across,
+                down,
+                step,
+                width,
+            });
+        }
+    };
+    // Between the two halves it is soft anyway over the width of one point of the still, 27 here.
+    let beside = |still: &Still| [460, 500].map(|x| still.pixel(x, 180)[0]);
+    assert_eq!(beside(&painted("half.png", |_| {})), [0, 0]);
+    let [near, far] = beside(&painted("half.png", coarse(50.0, 0.0)));
+    assert!(near > 20 && far == 0, "{near} {far}");
+    assert_eq!(beside(&painted("half.png", coarse(0.0, 50.0))), [0, 0]);
+    // The other way round for what lies above something else.
+    let below = |coarse: &dyn Fn(&mut Paint)| painted("upper.png", coarse).pixel(430, 220)[0];
+    assert_eq!(below(&|_| {}), 0);
+    assert_eq!(below(&coarse(50.0, 0.0)), 0);
+    assert!(below(&coarse(0.0, 50.0)) > 20);
+}
+
+#[test]
+fn grain_throws_the_points_about_and_every_time_anew() {
+    let of = |grain: Grain, at| {
+        let mut picture = film("obraz", "half.png", FIRST);
+        picture.paint.grain = Some(grain);
+        let (_one, card) = card();
+        let media = media();
+        let mut live = Live::new(&card, media.path());
+        live.go(scene(&[picture]), 0.0);
+        live.draw(at)
+    };
+    let plain = Grain {
+        across: 40.0,
+        down: 0.0,
+        grey: 0.0,
+        light: 0.0,
+    };
+    let still = of(plain, 2.0);
+    let whites = |still: &Still, left| count(still, [left, 100, 20, 100], WHITE);
+    // Near the middle some are white and some are black, and farther away none are others.
+    let [left, right] = [400, 440].map(|left| whites(&still, left));
+    assert!((1_000..1_990).contains(&left), "{left}");
+    assert!((10..1_000).contains(&right), "{right}");
+    assert_eq!([340, 500].map(|left| whites(&still, left)), [2_000, 0]);
+    assert_eq!(of(plain, 2.0).rgba, still.rgba);
+    assert_ne!(of(plain, 2.01).rgba, still.rgba);
+}
+
+#[test]
+fn grain_can_take_colour_away_and_make_lighter() {
+    let of = |grey, light| {
+        let mut plain = colour("farba", [90, 30, 30, 255], FIRST);
+        plain.paint.grain = Some(Grain {
+            across: 0.0,
+            down: 0.0,
+            grey,
+            light,
+        });
+        let still = still(&[plain]).0;
+        let points = (0..100).flat_map(|y| (0..100).map(move |x| [300 + x, 100 + y]));
+        let points: Vec<_> = points.map(|[x, y]| still.pixel(x, y)).collect();
+        let least = |side: usize| points.iter().map(|point| point[side]).min().unwrap();
+        let most = |side: usize| points.iter().map(|point| point[side]).max().unwrap();
+        [[least(0), most(0)], [least(1), most(1)]]
+    };
+    assert_eq!(of(0.0, 0.0), [[90, 90], [30, 30]]);
+    let near = |found: [[u8; 2]; 2], wanted: [[u8; 2]; 2]| {
+        let all = found.iter().flatten().zip(wanted.iter().flatten());
+        let is_near = all.clone().all(|(one, other)| one.abs_diff(*other) <= 2);
+        assert!(is_near, "{found:?} and not {wanted:?}");
+    };
+    // From twice to three times as light.
+    near(of(0.0, 1.0), [[180, 255], [60, 90]]);
+    // With a quarter it loses from a quarter to a half of its colour.
+    let [red, green] = of(0.25, 0.0);
+    assert!(red[0] > 55 && red[1] < 88 && red[1] - red[0] > 5, "{red:?}");
+    assert!(
+        green[0] > 32 && green[1] < 55 && green[1] - green[0] > 2,
+        "{green:?}"
+    );
+}
+
 /// What is at a quarter and at three quarters of the first screen, and the same lower down.
 fn quarters(still: &Still) -> [[u8; 4]; 2] {
     let at = |x| still.pixel(x, 90);
@@ -1525,6 +1690,7 @@ fn a_mask_says_where_an_element_is_seen() {
         red.mask = Some(Mask {
             file: "half.png".into(),
             fit: Fit::Cover,
+            by: MaskBy::Light,
             inverted: false,
         });
         how(&mut red);
@@ -1548,6 +1714,41 @@ fn a_mask_says_where_an_element_is_seen() {
     assert_eq!(row, [GREEN, RED, RED, GREEN, GREEN]);
 }
 
+/// A picture on glass says more than how bright it is: also what is black in it covers.
+#[test]
+fn a_mask_can_count_by_what_it_covers() {
+    let media = media();
+    let rgba = (0..32 * 16).flat_map(|at| {
+        if at % 32 < 16 {
+            BLACK
+        } else {
+            [255, 255, 255, 0]
+        }
+    });
+    let glass = Still {
+        width: 32,
+        height: 16,
+        rgba: rgba.collect(),
+    };
+    let file = std::fs::File::create(media.path().join("glass.png")).unwrap();
+    glass.write_png(file).unwrap();
+    let (_one, card) = card();
+    let mut stills = Stills::new(&card, &hall(), media.path(), &fonts()).unwrap();
+    let mut seen = |by| {
+        let mut red = colour("červená", RED, FIRST);
+        red.mask = Some(Mask {
+            file: "glass.png".into(),
+            fit: Fit::Cover,
+            by,
+            inverted: false,
+        });
+        let scene = scene(&[colour("dole", GREEN, ALL), red]);
+        quarters(&stills.take(&scene, &look()).unwrap().0)
+    };
+    assert_eq!(seen(MaskBy::Cover), [RED, GREEN]);
+    assert_eq!(seen(MaskBy::Light), [GREEN, GREEN]);
+}
+
 /// It lies over the place of the letters, and not over what they cover of it.
 #[test]
 fn a_mask_of_another_shape_is_cut_like_a_film() {
@@ -1556,6 +1757,7 @@ fn a_mask_of_another_shape_is_cut_like_a_film() {
         one.mask = Some(Mask {
             file: file.into(),
             fit: Fit::Cover,
+            by: MaskBy::Light,
             inverted: false,
         });
         one
@@ -1587,6 +1789,7 @@ fn a_mask_over_letters_lies_over_all_of_their_place() {
         words.mask = mask.then(|| Mask {
             file: "half.png".into(),
             fit: Fit::Cover,
+            by: MaskBy::Light,
             inverted: false,
         });
         around(&still(&[words]).0)
@@ -1610,6 +1813,7 @@ fn without_its_mask_an_element_is_not_seen_and_that_is_told() {
     red.mask = Some(Mask {
         file: "nie je.png".into(),
         fit: Fit::Cover,
+        by: MaskBy::Light,
         inverted: false,
     });
     let (still, troubles) = still(&[colour("dole", GREEN, ALL), red]);
@@ -1718,12 +1922,14 @@ const SECOND: [f32; 4] = [860.0, 0.0, 860.0, 360.0];
 const THIRD: [f32; 4] = [1720.0, 0.0, 860.0, 360.0];
 
 impl Layered {
-    /// The layers by their keys from back to front. No panel shows one that begins with a `-`.
+    /// The layers by their keys from back to front. No panel shows one that begins with a `-`, and one with
+    /// a `=` mixes only with itself.
     fn new(card: &Card, layout: &Arc<Layout>, media: &Path, layers: &[&str]) -> Layered {
         let layers = layers.iter().map(|key| Layer {
-            key: key.trim_start_matches('-').into(),
+            key: key.trim_start_matches(['-', '=']).into(),
             name: (*key).into(),
             aside: key.starts_with('-'),
+            apart: key.starts_with('='),
             ..wall_core::Layer::default()
         });
         let mut mix = Mix::default();
@@ -1876,6 +2082,36 @@ fn two_that_turn_into_each_other_mix_with_what_is_under_them_in_a_picture_of_the
     near(seen[5], [128, 128, 255, 255], 2);
 }
 
+/// What is in it is put together before it comes over the others.
+#[test]
+fn a_layer_can_mix_only_with_itself() {
+    let (_one, card) = card();
+    let media = media();
+    let seen = |layer: &str, share| {
+        let mut wall = Layered::new(&card, &hall(), media.path(), &["dole", layer]);
+        wall.go("dole", &[colour("dole", GREEN, ALL)], 0.0);
+        let more = |name, place| {
+            let mut one = colour(name, RED, place);
+            (one.blend, one.paint.share) = (Blend::Add, share);
+            one
+        };
+        // On the second screen there is something of its own under it.
+        let own = colour("vlastné", BLUE, SECOND);
+        let ones = [own, more("a", FIRST), more("b", SECOND)];
+        wall.go("hore", &ones, 0.0);
+        let seen = screens(&wall.draw(9.0));
+        [seen[0], seen[2], seen[4]]
+    };
+    assert_eq!(
+        seen("hore", 1.0),
+        [[255, 255, 0, 255], [255, 0, 255, 255], GREEN]
+    );
+    assert_eq!(seen("=hore", 1.0), [RED, [255, 0, 255, 255], GREEN]);
+    let half = seen("=hore", 0.5);
+    near(half[0], [128, 128, 0, 255], 2);
+    near(half[1], [128, 0, 255, 255], 2);
+}
+
 #[test]
 fn a_layer_can_show_one_that_shows_another_one() {
     let (_one, card) = card();
@@ -2002,7 +2238,12 @@ fn a_still_has_what_is_in_the_layers_behind_it() {
         layer: "hore".into(),
         ..scene(&[of("kópia", "zdroj", Some(FIRST), SECOND)])
     };
-    let (still, troubles) = stills.take_with(&shows, &look(), &[source], None).unwrap();
+    let alone = Alone {
+        scene: shows.clone(),
+        behind: vec![source],
+        ..Alone::default()
+    };
+    let (still, troubles) = stills.take_with(&alone, &look(), None).unwrap();
     assert_eq!(troubles, []);
     let seen = screens(&still);
     assert_eq!(seen, [BLACK, BLACK, WHITE, BLUE, BLACK, BLACK]);
@@ -2015,7 +2256,11 @@ fn moment(elements: &[Element], at: Option<f32>) -> Still {
     let (_one, card) = card();
     let media = media();
     let mut stills = Stills::new(&card, &hall(), media.path(), &fonts()).unwrap();
-    let taken = stills.take_with(&scene(elements), &look(), &[], at);
+    let alone = Alone {
+        scene: scene(elements),
+        ..Alone::default()
+    };
+    let taken = stills.take_with(&alone, &look(), at);
     let (still, troubles) = taken.unwrap();
     assert!(troubles.is_empty(), "{troubles:?}");
     still
@@ -2049,6 +2294,7 @@ fn all_kinds_of_elements_go_where_their_moves_bring_them() {
         mask: Some(Mask {
             file: "still.png".into(),
             fit: Fit::Cover,
+            by: MaskBy::Light,
             inverted: false,
         }),
         ..element("maska", blue(), place)

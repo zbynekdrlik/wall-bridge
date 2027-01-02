@@ -1,7 +1,9 @@
 //! Scenes in layers: each comes and goes alone, and faders go over them.
 
 use std::sync::Arc;
-use wall_core::{Colour, Element, Layer, Layout, Look, Mix, Place, Said, Scene, Source, Words};
+use wall_core::{
+    Colour, Element, Layer, Layout, Lies, Look, Mix, Place, Said, Scene, Source, Words,
+};
 
 fn element(name: &str) -> Element {
     let colour = Source::Colour(Colour([1, 2, 3]));
@@ -306,7 +308,10 @@ fn what_is_in_a_layer_that_no_panel_shows_says_so() {
     let mut mix = layers(&["zdroj", "hore"]);
     let aside = |mix: &Mix, at| -> Vec<bool> {
         let shown = mix.at(at);
-        shown.iter().map(|one| one.laid.is_aside).collect()
+        shown
+            .iter()
+            .map(|one| one.laid.lies == Lies::Aside)
+            .collect()
     };
     go(&mut mix, "zdroj", "film", 0.0);
     go(&mut mix, "hore", "logo", 0.0);
@@ -325,10 +330,24 @@ fn what_is_in_a_layer_that_no_panel_shows_says_so() {
     mix.stand(&Arc::new(Layout::plain([50.0, 20.0])), 2.0);
     assert_eq!(aside(&mix, 3.0), [true, false]);
     let next = scene(0.0, &[element("ďalší")]);
-    let lacks = |layer| mix.lacks(layer, &next, &Look::default(), 3.0)[0].is_aside;
+    let lacks = |layer| mix.lacks(layer, &next, &Look::default(), 3.0)[0].lies == Lies::Aside;
     assert_eq!([lacks("zdroj"), lacks("hore")], [true, false]);
     mix.arrange(&put(false));
     assert_eq!(aside(&mix, 3.0), [false, false]);
+    let apart = put(false).map(|layer| Layer {
+        apart: true,
+        ..layer
+    });
+    mix.arrange(&apart);
+    let lies = mix.at(3.0).into_iter().map(|one| one.laid.lies);
+    assert_eq!(lies.collect::<Vec<_>>(), [Lies::Apart; 2]);
+    let apart = put(false).map(|layer| Layer {
+        apart: true,
+        ..layer
+    });
+    mix.arrange(&apart);
+    let lies = mix.at(3.0).into_iter().map(|one| one.laid.lies);
+    assert_eq!(lies.collect::<Vec<_>>(), [Lies::Apart; 2]);
 }
 
 #[test]

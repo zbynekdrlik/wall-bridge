@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 use wall_core::{
-    Change, Colour, Days, Element, Gradient, Layer, Layout, Look, OfLayer, Paint, Prepared, Scene,
-    Shadow, Show, Source, Style, Swap, Vignette, Words, Wrong, behind, in_order, is_key, key_for,
+    Bloom, Change, Clear, Coarse, Colour, Days, Element, Gradient, Grain, Layer, Layout, Look,
+    OfLayer, Paint, Prepared, Scene, Shadow, Show, Source, Style, Swap, Vignette, Words, Wrong,
+    behind, in_order, is_key, key_for,
 };
 
 const LOOK: &str = "[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
@@ -171,55 +172,55 @@ fn a_number_that_nobody_can_draw_with_is_wrong() {
         [
             Paint {
                 brightness: number,
-                ..plain
+                ..plain.clone()
             },
             Paint {
                 contrast: number,
-                ..plain
+                ..plain.clone()
             },
             Paint {
                 saturation: number,
-                ..plain
+                ..plain.clone()
             },
             Paint {
                 blur: number,
-                ..plain
+                ..plain.clone()
             },
             Paint {
                 soft: [0.0, 0.0, number, 0.0],
-                ..plain
+                ..plain.clone()
             },
             Paint {
                 shadow: Some(Shadow {
                     blur: number,
                     ..shadow
                 }),
-                ..plain
+                ..plain.clone()
             },
             Paint {
                 shadow: Some(Shadow {
                     share: number,
                     ..shadow
                 }),
-                ..plain
+                ..plain.clone()
             },
             Paint {
                 vignette: Some(Vignette {
                     from: number,
                     ..dark
                 }),
-                ..plain
+                ..plain.clone()
             },
             Paint {
                 vignette: Some(Vignette { to: number, ..dark }),
-                ..plain
+                ..plain.clone()
             },
             Paint {
                 vignette: Some(Vignette {
                     share: number,
                     ..dark
                 }),
-                ..plain
+                ..plain.clone()
             },
         ]
     };
@@ -234,17 +235,23 @@ fn a_number_that_nobody_can_draw_with_is_wrong() {
                 down,
                 ..shadow
             });
-            assert!(is_wrong(Paint { shadow, ..plain }), "{bad}");
+            assert!(
+                is_wrong(Paint {
+                    shadow,
+                    ..plain.clone()
+                }),
+                "{bad}"
+            );
         }
     }
     assert!(!is_wrong(Paint {
         shadow: Some(shadow),
-        ..plain
+        ..plain.clone()
     }));
     let of = |hue, invert| Paint {
         hue,
         invert,
-        ..plain
+        ..plain.clone()
     };
     assert!(!is_wrong(of(-720.0, [0.0, 1.0, 0.5])));
     for paint in [
@@ -252,7 +259,124 @@ fn a_number_that_nobody_can_draw_with_is_wrong() {
         of(0.0, [0.0, 1.1, 0.0]),
         of(0.0, [0.0, 0.0, -0.1]),
     ] {
-        assert!(is_wrong(paint), "{paint:?}");
+        assert!(is_wrong(paint.clone()), "{paint:?}");
+    }
+}
+
+#[test]
+fn an_effect_has_numbers_that_can_be_drawn() {
+    let is_right = |change: &dyn Fn(&mut Paint)| {
+        let mut element = text("nazov");
+        change(&mut element.paint);
+        let look: Look = toml::from_str(LOOK).unwrap();
+        let wrong = scene("x", vec![element]).check(&look, &Layout::default());
+        assert!(wrong.is_empty() || wrong == [Wrong::Paint("nazov".into())]);
+        wrong.is_empty()
+    };
+    let bloom = Bloom {
+        from: 0.5,
+        blur: 20.0,
+        share: 500.0,
+    };
+    let coarse = Coarse {
+        across: 20.0,
+        down: 300.0,
+        step: 2.0,
+        width: 0.2,
+    };
+    let grain = Grain {
+        across: 20.0,
+        down: 300.0,
+        grey: 1.0,
+        light: 3.0,
+    };
+    type To = fn(&mut Paint, f32);
+    // How each is set, the least and the most of it.
+    let all: [(To, f32, f32); 15] = [
+        (|paint, to| paint.vivid = to, 0.0, 10.0),
+        (
+            |paint, from| paint.clear = Some(Clear { from, to: 1.0 }),
+            -1_000.0,
+            1_000.0,
+        ),
+        (
+            |paint, to| paint.clear = Some(Clear { from: 0.0, to }),
+            -1_000.0,
+            1_000.0,
+        ),
+        (
+            |paint, to| paint.bloom.as_mut().unwrap().from = to,
+            0.0,
+            1.0,
+        ),
+        (
+            |paint, to| paint.bloom.as_mut().unwrap().blur = to,
+            0.0,
+            10_000.0,
+        ),
+        (
+            |paint, to| paint.bloom.as_mut().unwrap().share = to,
+            0.0,
+            1_000.0,
+        ),
+        (
+            |paint, to| paint.coarse.as_mut().unwrap().across = to,
+            0.0,
+            10_000.0,
+        ),
+        (
+            |paint, to| paint.coarse.as_mut().unwrap().down = to,
+            0.0,
+            10_000.0,
+        ),
+        (
+            |paint, to| paint.coarse.as_mut().unwrap().step = to,
+            0.0,
+            10_000.0,
+        ),
+        (
+            |paint, to| paint.coarse.as_mut().unwrap().width = to,
+            0.0,
+            1.0,
+        ),
+        (
+            |paint, to| paint.grain.as_mut().unwrap().across = to,
+            0.0,
+            10_000.0,
+        ),
+        (
+            |paint, to| paint.grain.as_mut().unwrap().down = to,
+            0.0,
+            10_000.0,
+        ),
+        (
+            |paint, to| paint.grain.as_mut().unwrap().grey = to,
+            0.0,
+            1.0,
+        ),
+        (
+            |paint, to| paint.grain.as_mut().unwrap().light = to,
+            0.0,
+            10.0,
+        ),
+        (|paint, to| paint.brightness = to, 0.0, 10.0),
+    ];
+    for (at, (set, least, most)) in all.into_iter().enumerate() {
+        let with = |to: f32| {
+            is_right(&|paint| {
+                (paint.bloom, paint.coarse) = (Some(bloom), Some(coarse));
+                paint.grain = Some(grain);
+                set(paint, to);
+            })
+        };
+        assert!(with(least) && with(most), "{at}");
+        for bad in [least - 0.1, most + 0.1, f32::NAN] {
+            assert!(!with(bad), "{at}: {bad}");
+        }
+    }
+    for (count, is) in [(0, true), (1, false), (2, true), (9, true), (10, false)] {
+        let palette = vec![Colour([1, 2, 3]); count];
+        assert_eq!(is_right(&|paint| paint.palette = palette.clone()), is);
     }
 }
 

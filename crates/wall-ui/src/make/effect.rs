@@ -4,7 +4,7 @@ use super::element::One;
 use crate::field::{Choose, Number, Pick, Select, Tick};
 use crate::prepare::AllFilms;
 use leptos::prelude::*;
-use wall_core::{Blend, Colour, Fit, Flip, Gradient, Mask, Source};
+use wall_core::{Blend, Colour, Fit, Flip, Gradient, Mask, MaskBy, Source};
 
 /// Who knows Resolume looks for its words.
 fn blend(blend: Blend) -> &'static str {
@@ -69,10 +69,15 @@ pub fn MaskOf(one: One) -> impl IntoView {
         (Fit::Whole, "Celá maska"),
         (Fit::Stretch, "Roztiahnuť"),
     ];
+    const BY: &[(MaskBy, &str)] = &[
+        (MaskBy::Light, "Vidno ho, kde je maska svetlá"),
+        (MaskBy::Cover, "Vidno ho, kde maska nie je priehľadná"),
+    ];
     let mask = one.of(|one| one.mask.clone());
     let has_mask = Memo::new(move |_| mask.with(Option::is_some));
     let file = Memo::new(move |_| mask.get().map(|mask| mask.file).unwrap_or_default());
     let fit = Memo::new(move |_| mask.get().map(|mask| mask.fit).unwrap_or_default());
+    let by = Memo::new(move |_| mask.get().map(|mask| mask.by).unwrap_or_default());
     let is_inverted = Memo::new(move |_| mask.get().is_some_and(|mask| mask.inverted));
     let media = one.media();
     let set = move |on: bool| {
@@ -88,6 +93,7 @@ pub fn MaskOf(one: One) -> impl IntoView {
             one.mask = on.then(|| Mask {
                 file: first.unwrap_or_default(),
                 fit: Fit::default(),
+                by: MaskBy::default(),
                 inverted: false,
             });
         });
@@ -97,7 +103,12 @@ pub fn MaskOf(one: One) -> impl IntoView {
         <Tick name="Vidno len tvar iného obrázka (maska)" value=has_mask set />
         <Show when=move || has_mask.get()>
             <div class="field" role="group" aria-label="Maska">
-                <p class="hint">"Vidno ho tam, kde je maska svetlá. Kde je čierna alebo priehľadná, ho nevidno."</p>
+                <Choose
+                    name="Čo z masky platí"
+                    all=BY
+                    value=by
+                    set=move |by| change(&|mask| mask.by = by)
+                />
                 <AllFilms
                     now=file.into()
                     set=move |file: String| change(&|mask| mask.file.clone_from(&file))
@@ -109,7 +120,7 @@ pub fn MaskOf(one: One) -> impl IntoView {
                     set=move |fit| change(&|mask| mask.fit = fit)
                 />
                 <Tick
-                    name="Naopak: vidno ho tam, kde je maska tmavá"
+                    name="Naopak: vidno ho tam, kde by ho inak nebolo"
                     value=is_inverted
                     set=move |on| change(&|mask| mask.inverted = on)
                 />

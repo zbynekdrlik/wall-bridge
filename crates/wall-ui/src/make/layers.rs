@@ -64,6 +64,8 @@ pub fn Layers() -> impl IntoView {
                 view! { <Tick name value=is_aside set=put_aside /> }
             })
         };
+        let is_apart = is(|one| one.apart);
+        let put_apart = move |apart| set(&|one| one.apart = apart);
         let begins = is(|one| one.begins);
         let begin = move |begins| set(&|one| one.begins = begins);
         let every = edit.of(move |now| {
@@ -84,6 +86,7 @@ pub fn Layers() -> impl IntoView {
                     {text(name, set_name)}
                 </label>
                 {aside}
+                <Tick name="Mieša sa len sama v sebe, nie s vrstvami pod ňou" value=is_apart set=put_apart />
                 <Tick name="Jej prvá scéna príde sama, keď sa stena zapne" value=begins set=begin />
                 <Number name="Ďalšia scéna príde sama po sekundách, 0 je nikdy" value=every set=go_on />
                 <div class="keys" role="group" aria-label=move || format!("Vrstva {}", name.get())>

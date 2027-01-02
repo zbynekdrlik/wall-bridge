@@ -7,7 +7,7 @@ use lettering::{EM, Face, Field, Fonts, MARGIN, Shaped, field};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use wall_core::{Colour, LARGEST, Laid, Layout, Place, Style};
+use wall_core::{Colour, LARGEST, Laid, Layout, Lies, Place, Style};
 
 /// A text that is to be painted.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,15 +32,18 @@ pub struct Room {
 
 impl Room {
     /// None when no panel shows it.
-    pub fn of(layout: &Layout, laid: &Laid, seam: f32) -> Option<Room> {
-        let (bounds, gaps) = match laid.is_aside {
+    pub fn of(layout: &Layout, laid: &Laid, style: &Style, seam: f32) -> Option<Room> {
+        let (mut bounds, mut gaps) = match laid.lies == Lies::Aside {
             true => {
                 let [width, height] = layout.size;
-                let stage = Place::from([0.0, 0.0, width, height]);
-                (stage.around(&laid.place), Vec::new())
+                (Place::from([0.0, 0.0, width, height]), Vec::new())
             }
             false => (layout.bounds(laid)?, layout.gaps(laid)),
         };
+        if laid.lies == Lies::Aside || style.firm {
+            bounds = bounds.around(&laid.place);
+            gaps.clear();
+        }
         // A picture of the card cannot be larger.
         let most = LARGEST as f32 / bounds.width.max(bounds.height);
         Some(Room {
@@ -337,6 +340,7 @@ fn frame(job: &Job) -> Option<Frame> {
         outline: style.outline.map_or(0.0, |outline| outline.width * grain),
         across: style.across,
         down: style.down,
+        firm: style.firm,
     })
 }
 
@@ -398,9 +402,12 @@ impl Font {
         let lines = text.trim_end().lines();
         let lines: Vec<Vec<Shape>> = lines
             .map(|line| {
-                line.split_whitespace()
-                    .map(|word| self.shape(word))
-                    .collect()
+                // Between two spaces there is a word without letters.
+                let firm = frame.firm.then(|| line.trim_end().split(' '));
+                let words = firm.into_iter().flatten();
+                let loose = (!frame.firm).then(|| line.split_whitespace());
+                let words = words.chain(loose.into_iter().flatten());
+                words.map(|word| self.shape(word)).collect()
             })
             .collect();
         let widths = |line: &Vec<Shape>| line.iter().map(|shape| shape.word).collect();
@@ -428,7 +435,10 @@ impl Font {
                     to.min(edge[side]) as usize
                 });
                 let corner = [0, 1].map(|side| middle[side] - size[side] / 2.0 * unit);
-                glyphs.push((field, from, to, corner));
+                // Nothing of it is seen when it is all beyond an edge.
+                if from[0] < to[0] && from[1] < to[1] {
+                    glyphs.push((field, from, to, corner));
+                }
             }
         }
         let first = |side: usize| glyphs.iter().map(|(_, from, ..)| from[side]).min();
@@ -511,20 +521,25 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fonts")
     }
 
+    fn style() -> Style {
+        Style {
+            font: ANTON.into(),
+            size: 90.0,
+            colour: Colour([255, 200, 0]),
+            outline: None,
+            shadow: None,
+            across: Across::Middle,
+            down: Down::Middle,
+            line: 1.2,
+            capitals: false,
+            firm: false,
+        }
+    }
+
     fn job(text: &str, place: [f32; 4]) -> Job {
         Job {
             text: text.into(),
-            style: Style {
-                font: ANTON.into(),
-                size: 90.0,
-                colour: Colour([255, 200, 0]),
-                outline: None,
-                shadow: None,
-                across: Across::Middle,
-                down: Down::Middle,
-                line: 1.2,
-                capitals: false,
-            },
+            style: style(),
             room: room(&Layout::default(), place),
         }
     }
@@ -541,9 +556,9 @@ mod tests {
             place,
             is_mapped: false,
             on: Vec::new(),
-            is_aside: false,
+            lies: Lies::Open,
         };
-        Room::of(layout, &laid, 12.0).unwrap()
+        Room::of(layout, &laid, &style(), 12.0).unwrap()
     }
 
     #[test]
@@ -581,6 +596,7 @@ mod tests {
             outline: 6.0,
             across: Across::Middle,
             down: Down::Middle,
+            firm: false,
         };
         assert_eq!(frame(&job), Some(wanted));
     }
@@ -686,6 +702,64 @@ mod tests {
         let mut small = job("h", [0.0, 0.0, 800.0, 300.0]);
         small.style.capitals = true;
         assert_eq!(painter.paint(&small), plain);
+    }
+
+    #[test]
+    fn firm_letters_stand_as_they_are_written_whatever_is_around_them() {
+        let mut painter = Painter::new(&fonts());
+        let layout = Layout::default();
+        let mut of = |text: &str, place: [f32; 4], firm| {
+            let style = Style { firm, ..style() };
+            let (place, colour) = (
+                Place::from(place),
+                wall_core::Source::Colour(Colour([0; 3])),
+            );
+            let laid = Laid {
+                element: wall_core::Element::new("text", colour, place),
+                of: "text".into(),
+                place,
+                is_mapped: false,
+                on: Vec::new(),
+                lies: Lies::Open,
+            };
+            let room = Room::of(&layout, &laid, &style, 12.0).unwrap();
+            let painted = painter.paint(&Job {
+                text: text.into(),
+                style,
+                room: room.clone(),
+            });
+            (ends(&painted), room)
+        };
+        let wide = |[left, _, right, _]: [f32; 4]| right - left;
+        let box_ = [100.0, 50.0, 600.0, 200.0];
+        // Every space counts.
+        let [near, far] = ["H H", "H    H"].map(|text| wide(of(text, box_, true).0));
+        let [loose, same] = ["H H", "H    H"].map(|text| wide(of(text, box_, false).0));
+        assert_eq!(loose, same);
+        assert!(
+            (near - loose).abs() <= 1.0 && far > near + 30.0,
+            "{near} {far}"
+        );
+        // Also those before the first word, but not those behind the last one.
+        let middle = |[left, _, right, _]: [f32; 4]| (left + right) / 2.0;
+        let plain = middle(of("H", box_, true).0);
+        assert!(middle(of("   H", box_, true).0) > plain + 10.0);
+        assert_eq!(middle(of("H   ", box_, true).0), plain);
+        // They go over the edge between two screens, where the others go beside it.
+        let over = [760.0, 50.0, 200.0, 200.0];
+        let (its, room) = of("HH", over, true);
+        assert!(its[0] < 850.0 && its[2] > 870.0, "{its:?}");
+        assert!(room.gaps.is_empty());
+        let (its, _) = of("HH", over, false);
+        assert!(its[0] > 860.0 || its[2] < 860.0, "{its:?}");
+        // And beyond the panels: what is there is painted for a place that goes on.
+        let (its, room) = of("H", [-400.0, -300.0, 420.0, 400.0], true);
+        assert_eq!(room.bounds, Place::from([-400.0, -300.0, 2980.0, 660.0]));
+        let middle = [its[0] + its[2], its[1] + its[3]].map(|both| both / 2.0);
+        assert!((middle[0] - 210.0).abs() <= 1.0 && (middle[1] - 200.0).abs() <= 1.0);
+        // A letter above the upper edge is not painted, and the one below it is.
+        let lines = of("H\nH\nH", [0.0, 0.0, 400.0, 30.0], true).0;
+        assert!(lines[1] < 1.0 && lines[3] > 100.0, "{lines:?}");
     }
 
     #[test]

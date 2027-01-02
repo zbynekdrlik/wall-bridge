@@ -84,7 +84,8 @@ pub struct Look {
 pub struct Style {
     /// A file in the folder of the fonts.
     pub font: String,
-    /// As large as the letters may get. A text that does not fit into its box gets smaller ones.
+    /// As large as the letters may get. A text that does not fit into its box gets smaller ones, unless it
+    /// is `firm`.
     #[serde(deserialize_with = "size")]
     pub size: f32,
     #[serde(default = "white")]
@@ -102,6 +103,10 @@ pub struct Style {
     pub line: f32,
     #[serde(default)]
     pub capitals: bool,
+    /// The letters are as large as `size` says, and stand where their box says, with every space between two
+    /// words: also over the gaps between the panels, and beyond the box.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub firm: bool,
 }
 
 fn white() -> Colour {

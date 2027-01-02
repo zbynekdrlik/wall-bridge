@@ -1,25 +1,25 @@
 //! One element of a scene: what it is, where it lies, how it looks and when it is there.
 
-use super::change::{self, Lies, arrange, centre, cropped, fill, grow, lie, lies, seen, show_on};
-use super::effect::{BlendOf, ColourOf, FlipOf, MaskOf};
-use super::letters::ShadowOf;
+use super::change::{self, Lies, arrange, centre, fill, grow, lie, lies, seen, show_on};
+use super::effect::ColourOf;
 use super::live::Live;
 use super::moves::Moves;
+use super::paint::Paint;
 use super::{Here, kind};
 use crate::draft::Spot;
-use crate::field::{Choose, Four, Number, Pick, Select, Slide, TextField, Tick, text, within};
+use crate::field::{Choose, Four, Number, Select, Slide, TextField, Tick, text};
 use crate::named;
 use crate::prepare::{AllFilms, FilmFor};
 use crate::words::{self, prepared};
 use leptos::prelude::*;
-use wall_core::{Colour, Element, Fit, Layout, OfLayer, Place, Source, Vignette, Words};
+use wall_core::{Element, Layout, OfLayer, Place, Source, Words};
 use web_sys::HtmlTextAreaElement;
 
 const SIDES: [&str; 4] = ["Zľava", "Zhora", "Šírka", "Výška"];
 /// "Menšie" and "Väčšie" change it by so much.
 const GROW: f32 = 1.1;
 /// A percent of something.
-const PART: f32 = 100.0;
+pub const PART: f32 = 100.0;
 
 /// An element at its place in its scene. It may be gone already.
 #[derive(Clone, Copy)]
@@ -85,7 +85,7 @@ impl One {
     }
 
     /// A part of something, in percent.
-    fn part(
+    pub fn part(
         self,
         name: &'static str,
         most: f32,
@@ -565,140 +565,6 @@ fn On(one: One) -> impl IntoView {
             <p class="hint">"Leží v mape filmov, preto ho v obraze hore nevidno ako rámik."</p>
         </Show>
     }
-}
-
-#[component]
-fn Paint(one: One) -> impl IntoView {
-    const FITS: &[(Fit, &str)] = &[
-        (Fit::Cover, "Vyplniť a orezať"),
-        (Fit::Whole, "Celý obraz"),
-        (Fit::Stretch, "Roztiahnuť"),
-    ];
-    let is_picture = one.of(|one| {
-        matches!(
-            one.source,
-            Source::File(_)
-                | Source::FilmOf(_)
-                | Source::Live(_)
-                | Source::Ndi(_)
-                | Source::Layer(_)
-        )
-    });
-    let fit = one.of(|one| one.fit);
-    let crop = one.of(|one| one.crop.map(|side| (side * PART * 100.0).round() / 100.0));
-    let flip = one.of(|one| one.flip);
-    let hue = one.of(|one| one.paint.hue.rem_euclid(360.0).round());
-    // A file can turn each of the three by its own.
-    let invert = one.of(|one| (one.paint.invert.into_iter().fold(0.0, f32::max) * PART).round());
-    let blur = one.of(|one| one.paint.blur);
-    let soft = one.of(|one| one.paint.soft);
-    let tint = one.of(|one| one.paint.tint);
-    let has_tint = Memo::new(move |_| tint.get().is_some());
-    let has_vignette = one.of(|one| one.paint.vignette.is_some());
-    let set_vignette = move |on: bool| {
-        let usual = Vignette {
-            from: 0.6,
-            to: 1.4,
-            share: 0.7,
-        };
-        one.change(|one| one.paint.vignette = on.then_some(usual));
-    };
-    let shadow = one.of(|one| one.paint.shadow);
-    view! {
-        <Show when=move || is_picture.get()>
-            <Choose name="Tvar obrazu" all=FITS value=fit set=move |fit| one.change(|one| one.fit = fit) />
-            <h3>"Odrezať zo strany obrazu (v percentách)"</h3>
-            <Four
-                names=["Z ľavej", "Z hornej", "Z pravej", "Z dolnej"]
-                value=crop
-                least=0.0
-                set=move |to| one.change(|one| one.crop = cropped(one.crop, to.map(|side| side / PART)))
-            />
-        </Show>
-        {one.part("Vidno", 100.0, |one| &mut one.paint.share)}
-        <BlendOf one />
-        <FlipOf value=flip set=move |flip| one.change(|one| one.flip = flip) />
-        <MaskOf one />
-        <h3>"Farby"</h3>
-        {one.part("Jas", 200.0, |one| &mut one.paint.brightness)}
-        {one.part("Kontrast", 200.0, |one| &mut one.paint.contrast)}
-        {one.part("Farebnosť", 200.0, |one| &mut one.paint.saturation)}
-        <Slide
-            name="Odtieň"
-            value=hue
-            most=360.0
-            unit="°"
-            set=move |to| one.touch(|one| one.paint.hue = to)
-            end=move || one.end()
-        />
-        <Slide
-            name="Opačné farby"
-            value=invert
-            most=100.0
-            unit="%"
-            set=move |to| one.touch(|one| one.paint.invert = [to / PART; 3])
-            end=move || one.end()
-        />
-        <div class="numbers">
-            <Number
-                name="Rozmazanie"
-                value=blur
-                set=move |to| one.change(|one| one.paint.blur = within(to, 0.0))
-            />
-        </div>
-        <h3>"Mäkké okraje (v bodoch)"</h3>
-        <Four
-            names=["Vľavo", "Hore", "Vpravo", "Dole"]
-            value=soft
-            least=0.0
-            set=move |to| one.change(|one| one.paint.soft = to.map(|side| within(side, 0.0)))
-        />
-        <Tick
-            name="Zafarbiť"
-            value=has_tint
-            set=move |on| one.change(|one| one.paint.tint = on.then_some(Colour([255, 200, 120])))
-        />
-        <Show when=move || has_tint.get()>
-            <Pick
-                name="Farba"
-                value=Signal::derive(move || tint.get().unwrap_or(Colour([255; 3])))
-                set=move |to| one.touch(|one| one.paint.tint = Some(to))
-                end=move || one.end()
-            />
-        </Show>
-        <Tick name="Stmaviť okraje" value=has_vignette set=set_vignette />
-        <Show when=move || has_vignette.get()>
-            {vignette(one, "Začína", 200.0, |one| &mut one.from)}
-            {vignette(one, "Končí", 300.0, |one| &mut one.to)}
-            {vignette(one, "Ako veľmi", 100.0, |one| &mut one.share)}
-        </Show>
-        <ShadowOf
-            value=shadow
-            set=move |to| one.touch(|one| one.paint.shadow = to)
-            end=move || one.end()
-        />
-    }
-}
-
-fn vignette(
-    one: One,
-    name: &'static str,
-    most: f32,
-    of: fn(&mut Vignette) -> &mut f32,
-) -> impl IntoView {
-    let value = one.of(move |one| {
-        let value = one.paint.vignette.map(|mut vignette| *of(&mut vignette));
-        (value.unwrap_or_default() * PART).round()
-    });
-    let set = move |to: f32| {
-        one.touch(|one| {
-            one.paint
-                .vignette
-                .iter_mut()
-                .for_each(|one| *of(one) = to / PART)
-        });
-    };
-    view! { <Slide name value most unit="%" set end=move || one.end() /> }
 }
 
 #[component]

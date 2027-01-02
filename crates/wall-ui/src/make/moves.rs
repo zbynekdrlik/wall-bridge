@@ -33,6 +33,7 @@ fn name(of: Of) -> &'static str {
         Of::GradientTurn => "Smer prechodu farieb",
         Of::ShadowTurn => "Smer tieňa",
         Of::ShadowHue => "Odtieň tieňa",
+        Of::Bloom => "Žiara",
     }
 }
 
@@ -55,7 +56,7 @@ fn usual(of: Of) -> Move {
         Of::Size => (1.0, 1.1, How::Back),
         Of::Right => (-100.0, 100.0, How::Back),
         Of::Down => (-20.0, 20.0, How::Back),
-        Of::Brightness | Of::Contrast | Of::Saturation => (0.5, 1.0, How::Back),
+        Of::Brightness | Of::Contrast | Of::Saturation | Of::Bloom => (0.5, 1.0, How::Back),
         Of::Blur => (0.0, 20.0, How::Back),
         Of::Invert => (0.0, 1.0, How::Back),
         Of::Turn | Of::Hue | Of::TintHue | Of::GradientTurn | Of::ShadowTurn | Of::ShadowHue => {
@@ -81,6 +82,7 @@ fn can(element: &Element, of: Of) -> bool {
         Of::TintHue => element.paint.tint.is_some(),
         Of::GradientTurn => matches!(element.source, Source::Gradient(_)),
         Of::ShadowTurn | Of::ShadowHue => element.paint.shadow.is_some() || has_letters,
+        Of::Bloom => element.paint.bloom.is_some(),
         _ => true,
     }
 }

@@ -5,10 +5,21 @@ use gpu_card::{Card, GpuError, Ring, Still};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wall_core::{Laid, Layout, Look, Moved, Said, Scene, Shown};
+use wall_core::{Laid, Layout, Lies, Look, Moved, Said, Scene, Shown};
 
 /// So long a still waits for its films and letters. What is not there by then is missing in it.
 const PATIENCE: Duration = Duration::from_secs(5);
+
+/// A scene to be seen without the others that could be on the wall with it.
+#[derive(Debug, Clone, Default)]
+pub struct Alone {
+    pub scene: Scene,
+    /// How its layer lies.
+    pub lies: Lies,
+    /// What is in the layers behind, each in that of which it says it is. They are seen only where the scene
+    /// shows their layer.
+    pub behind: Vec<Scene>,
+}
 
 /// Draws stills. It needs a card of its own, opened beside that of the wall: then nothing that goes
 /// wrong with a still can hold up the wall.
@@ -51,27 +62,34 @@ impl Stills {
 
     /// The scene when all of it is there. This waits for the disk.
     pub fn take(&mut self, scene: &Scene, look: &Look) -> Result<(Still, Vec<Trouble>), GpuError> {
-        self.take_with(scene, look, &[], None)
+        let alone = Alone {
+            scene: scene.clone(),
+            ..Alone::default()
+        };
+        self.take_with(&alone, look, None)
     }
 
-    /// The same with these in the layers behind, each in that of which it says it is. They are seen only
-    /// where the scene shows their layer. With `at` all is where its moves have brought it so many seconds
-    /// after it came, and without it nothing moves.
+    /// With `at` all is where its moves have brought it so many seconds after it came, and without it
+    /// nothing moves.
     pub fn take_with(
         &mut self,
-        scene: &Scene,
+        alone: &Alone,
         look: &Look,
-        behind: &[Scene],
         at: Option<f32>,
     ) -> Result<(Still, Vec<Trouble>), GpuError> {
+        let Alone {
+            scene,
+            lies,
+            behind,
+        } = alone;
         let layout = self.layout.clone();
-        let laid = |scene: &'_ Scene, is_aside| {
+        let laid = |scene: &'_ Scene, lies| {
             let laid = layout.lay(scene).into_iter();
-            let laid = laid.map(move |laid| Laid { is_aside, ..laid });
+            let laid = laid.map(move |laid| Laid { lies, ..laid });
             laid.map(|laid| (scene.layer.clone(), laid)).collect()
         };
-        let behind = behind.iter().map(|scene| laid(scene, true));
-        let laid: Vec<Vec<(String, Laid)>> = behind.chain([laid(scene, false)]).collect();
+        let behind = behind.iter().map(|scene| laid(scene, Lies::Aside));
+        let laid: Vec<Vec<(String, Laid)>> = behind.chain([laid(scene, *lies)]).collect();
         let laid: Vec<_> = laid.into_iter().flatten().collect();
         let elements = laid.iter().map(|(_, laid)| (laid, look));
         self.wall.try_again();

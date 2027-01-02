@@ -382,8 +382,19 @@ pub struct Laid {
     pub is_mapped: bool,
     /// The panels that show it. Empty: all of them.
     pub on: Vec<String>,
-    /// No panel shows its layer. So it is wherever it lies, also beside the panels.
-    pub is_aside: bool,
+    pub lies: Lies,
+}
+
+/// How a layer lies on the wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Lies {
+    /// Each of its elements does what it does with all that is under it.
+    #[default]
+    Open,
+    /// They do it only with each other, and what comes out lies over the layers under it.
+    Apart,
+    /// No panel shows it. So its elements are wherever they lie, also beside the panels.
+    Aside,
 }
 
 impl Laid {
@@ -775,7 +786,7 @@ impl Layout {
                 place,
                 is_mapped,
                 on: names.filter(|_| !is_everywhere).collect(),
-                is_aside: false,
+                lies: Lies::Open,
             }
         };
         if let Some(place) = element.place {

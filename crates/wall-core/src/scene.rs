@@ -1,19 +1,15 @@
 //! A scene: a name, and what is on the wall in it.
 
 use crate::effect::is_usual;
-use crate::{Blend, Colour, Flip, Gradient, Layout, Look, Mask, Move, OfLayer, Shadow, Turn};
+use crate::{Blend, Colour, Flip, Gradient, Layout, Look, Mask, Move, OfLayer, Paint, Turn};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
 
 /// The longest time that a change may take, in seconds.
 const LONGEST: f32 = 10.0;
-/// So many times as bright, as full of contrast or of colour an element can be.
-const MOST: f32 = 10.0;
 /// So much of a side of a picture can be cut off.
 pub const CROPPED: f32 = 0.99;
-/// The widest blur or soft edge, in points of the stage.
-const FARTHEST: f32 = 10_000.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -34,6 +30,18 @@ pub struct Scene {
     #[serde(default, rename = "element")]
     #[cfg_attr(feature = "schema", schemars(with = "Vec<Written>"))]
     pub elements: Vec<Element>,
+}
+
+impl Default for Scene {
+    fn default() -> Scene {
+        Scene {
+            name: String::new(),
+            fade: fade(),
+            order: last(),
+            layer: String::new(),
+            elements: Vec::new(),
+        }
+    }
 }
 
 fn fade() -> f32 {
@@ -248,115 +256,8 @@ pub enum Fit {
     Stretch,
 }
 
-/// How an element is painted. Nothing is changed by default.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(default, deny_unknown_fields)]
-pub struct Paint {
-    /// How much of it is seen, 0 to 1.
-    #[serde(skip_serializing_if = "is_one")]
-    pub share: f32,
-    /// How far every colour goes round the circle, in degrees: 120 makes green of red.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub hue: f32,
-    /// How much of red, green and blue is turned into its opposite, each from 0 to 1.
-    #[serde(skip_serializing_if = "is_usual")]
-    pub invert: [f32; 3],
-    #[serde(skip_serializing_if = "is_one")]
-    pub brightness: f32,
-    #[serde(skip_serializing_if = "is_one")]
-    pub contrast: f32,
-    #[serde(skip_serializing_if = "is_one")]
-    pub saturation: f32,
-    #[serde(skip_serializing_if = "is_zero")]
-    pub blur: f32,
-    /// How far each edge goes to nothing: left, top, right, bottom.
-    #[serde(skip_serializing_if = "is_hard")]
-    pub soft: [f32; 4],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tint: Option<Colour>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub vignette: Option<Vignette>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub shadow: Option<Shadow>,
-}
-
-impl Default for Paint {
-    fn default() -> Paint {
-        Paint {
-            share: 1.0,
-            hue: 0.0,
-            invert: [0.0; 3],
-            brightness: 1.0,
-            contrast: 1.0,
-            saturation: 1.0,
-            blur: 0.0,
-            soft: [0.0; 4],
-            tint: None,
-            vignette: None,
-            shadow: None,
-        }
-    }
-}
-
-impl Paint {
-    /// No number of it is without an end or beyond all reason. How much is seen is not looked at.
-    fn can_be_drawn(&self) -> bool {
-        let Paint {
-            share: _,
-            hue,
-            invert,
-            brightness,
-            contrast,
-            saturation,
-            blur,
-            soft,
-            tint: _,
-            vignette,
-            shadow,
-        } = *self;
-        let by = [brightness, contrast, saturation].into_iter();
-        let by = by.chain(shadow.map(|shadow| shadow.share));
-        let by = by.chain(
-            vignette
-                .into_iter()
-                .flat_map(|one| [one.from, one.to, one.share]),
-        );
-        let long = [blur].into_iter().chain(soft);
-        let long = long.chain(shadow.into_iter().flat_map(|one| [one.blur]));
-        let way = shadow.into_iter().flat_map(|one| [one.right, one.down]);
-        hue.is_finite()
-            && invert.iter().all(|part| (0.0..=1.0).contains(part))
-            && by.into_iter().all(|by| (0.0..=MOST).contains(&by))
-            && long
-                .into_iter()
-                .all(|long| (0.0..=FARTHEST).contains(&long))
-            && way
-                .into_iter()
-                .all(|way| (-FARTHEST..=FARTHEST).contains(&way))
-    }
-}
-
-/// Darker from `from` to `to`; 0 is the middle, 1 the middle of the sides.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct Vignette {
-    pub from: f32,
-    pub to: f32,
-    pub share: f32,
-}
-
-fn is_one(number: &f32) -> bool {
-    *number == 1.0
-}
-
 fn is_zero(number: &f32) -> bool {
     *number == 0.0
-}
-
-fn is_hard(soft: &[f32; 4]) -> bool {
-    *soft == [0.0; 4]
 }
 
 /// An element as it is in the file: one of `file` to `words` says what it is.

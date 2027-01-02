@@ -8,6 +8,7 @@ mod layout;
 mod look;
 mod mix;
 mod moves;
+mod paint;
 mod pattern;
 mod prepared;
 mod ramp;
@@ -19,15 +20,18 @@ mod tone;
 
 pub use arrangement::{Arrangement, Part};
 pub use day::{Day, NoDay};
-pub use effect::{Blend, Flip, Gradient, Mask, OfLayer};
-pub use layout::{Backdrop, LARGEST, Laid, Layout, Output, Panel, Spot, To, Turn, Unfit, Window};
+pub use effect::{Blend, Flip, Gradient, Mask, MaskBy, OfLayer};
+pub use layout::{
+    Backdrop, LARGEST, Laid, Layout, Lies, Output, Panel, Spot, To, Turn, Unfit, Window,
+};
 pub use look::{Across, Colour, Down, Look, Outline, Shadow, Style};
 pub use mix::Mix;
 pub use moves::{How, Move, Moved, Of};
+pub use paint::{Bloom, COLOURS, Clear, Coarse, Grain, Paint, Vignette};
 pub use pattern::shade;
 pub use prepared::{Chosen, Days, Prepared};
 pub use said::Said;
-pub use scene::{CROPPED, Element, Fit, Paint, Place, Scene, Source, Vignette, Words, Wrong};
+pub use scene::{CROPPED, Element, Fit, Place, Scene, Source, Words, Wrong};
 pub use show::{Change, Layer, Show, Swap, behind, in_order, is_key, key_for};
 pub use stage::{Shown, Stage, is_alike};
 pub use tone::{Step, Tone, steps};

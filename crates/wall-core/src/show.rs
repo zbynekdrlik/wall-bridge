@@ -1,6 +1,6 @@
 //! What people make: scenes and styles of letters, which are changed together.
 
-use crate::{Colour, Days, Element, Layout, Look, Scene, Source, Style, Words, Wrong};
+use crate::{Colour, Days, Element, Layout, Lies, Look, Scene, Source, Style, Words, Wrong};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,6 +24,10 @@ pub struct Layer {
     /// No panel shows it. It is there for the elements of other layers that show its picture.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub aside: bool,
+    /// What its elements do with what is under them, as to add their light, they do only with each other.
+    /// Then it lies over the other layers as one picture.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub apart: bool,
     /// Its first scene comes by itself when somebody turns the wall on, or gives it to this show, and
     /// nothing was in the layer before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -31,6 +35,16 @@ pub struct Layer {
     /// After so many seconds its next scene comes by itself, and after the last one the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub every: Option<u16>,
+}
+
+impl Layer {
+    pub fn lies(&self) -> Lies {
+        match (self.aside, self.apart) {
+            (true, _) => Lies::Aside,
+            (_, true) => Lies::Apart,
+            _ => Lies::Open,
+        }
+    }
 }
 
 /// Where a layer is among these, from back to front. The scenes that are in none are behind them all.

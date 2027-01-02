@@ -573,6 +573,7 @@ fn plain(fonts: &[String]) -> Style {
         down: Default::default(),
         line: 1.2,
         capitals: false,
+        firm: false,
     }
 }
 

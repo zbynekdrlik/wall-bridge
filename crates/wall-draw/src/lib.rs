@@ -24,10 +24,10 @@ use reels::{Frame, Now, Reels, Which};
 use seen::{Onto, Seen, View};
 use std::path::Path;
 use std::sync::Arc;
-pub use still::Stills;
+pub use still::{Alone, Stills};
 use wall_core::{
-    Colour, Element, Fit, Flip, LARGEST, Laid, Layout, Look, Paint, Place, Said, Shadow, Shown,
-    Source, Style,
+    Colour, Element, Fit, Flip, LARGEST, Laid, Layout, Lies, Look, MaskBy, Paint, Place, Said,
+    Shadow, Shown, Source, Style,
 };
 
 /// What the wall is drawn into.
@@ -70,6 +70,17 @@ struct Piece<'a> {
     layer: Layer,
     /// Without one it was put together before, and is in each window what it has there.
     laid: Option<&'a Laid>,
+}
+
+impl Piece<'_> {
+    /// It was put together before.
+    fn put(picture: Picture) -> Self {
+        let layer = Layer {
+            picture,
+            ..Default::default()
+        };
+        Piece { layer, laid: None }
+    }
 }
 
 impl Wall {
@@ -129,7 +140,7 @@ impl Wall {
         laid: &Laid,
         seam: f32,
     ) -> Option<Written<'_>> {
-        let room = Room::of(&self.layout, laid, seam)?;
+        let room = Room::of(&self.layout, laid, style, seam)?;
         Some(self.letters.text(text, style, &room))
     }
 
@@ -286,8 +297,21 @@ impl Wall {
                     }),
                 }
             }
-            if !lane[0].laid.is_aside {
-                groups.extend(its);
+            let mixes = its.iter().any(|(blend, _)| *blend != Blend::Over);
+            match lane[0].laid.lies {
+                Lies::Aside => {}
+                Lies::Apart if mixes => {
+                    let onto = Onto::Outputs;
+                    let pieces = self.flat(encoder, its, onto, &mut rooms, &mut troubles);
+                    match self.put(encoder, onto, &pieces, &mut rooms) {
+                        Ok(picture) => groups.push((Blend::Over, vec![Piece::put(picture)])),
+                        Err(why) => troubles.push(Trouble {
+                            element: String::new(),
+                            what: why.to_string(),
+                        }),
+                    }
+                }
+                _ => groups.extend(its),
             }
         }
         self.letters.forget();
@@ -363,12 +387,9 @@ impl Wall {
                 }
                 match self.put(encoder, onto, &group, rooms) {
                     Ok(picture) => {
-                        let layer = Layer {
-                            picture,
-                            blend,
-                            ..Default::default()
-                        };
-                        group = vec![Piece { layer, laid: None }];
+                        let mut piece = Piece::put(picture);
+                        piece.layer.blend = blend;
+                        group = vec![piece];
                     }
                     Err(why) => troubles.push(Trouble {
                         element: String::new(),
@@ -405,7 +426,7 @@ impl Wall {
         if *rooms == self.rooms.len() {
             let usage = wgpu::TextureUsages::TEXTURE_BINDING;
             let texture = self.card.target("a room", FORMAT, size, usage);
-            let picture = Picture::new(&texture, size, Form::Multiplied)?;
+            let picture = Picture::new(&texture, size, Form::Drawn)?;
             let view = texture.create_view(&Default::default());
             self.rooms.push((view, picture));
         }
@@ -525,10 +546,14 @@ impl Wall {
         if has_letters {
             place = across(element.flip, &place, &all);
         }
-        let mask = mask.map(|(picture, at, inverted)| layers::Mask {
+        let mask = mask.map(|(picture, at, mask)| layers::Mask {
             picture,
             at: mirrored(element.flip, on(&at, &place)),
-            inverted,
+            by: match mask.by {
+                MaskBy::Light => layers::MaskBy::Light,
+                MaskBy::Cover => layers::MaskBy::Cover,
+            },
+            inverted: mask.inverted,
         });
         if has_letters {
             place = turned(&place, &all);
@@ -544,19 +569,20 @@ impl Wall {
             look: painted(
                 &moved.paint(&element.paint),
                 shadow.map(|one| moved.shadow(&one)),
+                chance(now),
             ),
         }))
     }
 
-    /// The picture of a mask, where all of it lies when nothing is turned, and whether it is inverted.
-    /// None when it is not there yet, or never will be.
-    fn mask(
+    /// The picture of a mask, and where all of it lies when nothing is turned. None when it is not there
+    /// yet, or never will be.
+    fn mask<'a>(
         &mut self,
-        mask: &wall_core::Mask,
+        mask: &'a wall_core::Mask,
         one: &Shown,
         now: f64,
         tell: &mut impl FnMut(String),
-    ) -> Option<(Picture, Place, bool)> {
+    ) -> Option<(Picture, Place, &'a wall_core::Mask)> {
         let which = Which {
             file: &mask.file,
             since: Some(one.since),
@@ -577,7 +603,7 @@ impl Wall {
             height,
             turn: 0.0,
         };
-        Some((picture, all, mask.inverted))
+        Some((picture, all, mask))
     }
 }
 
@@ -800,16 +826,48 @@ fn style<'a>(element: &Element, look: &'a Look) -> Result<&'a Style, String> {
     style.ok_or_else(|| format!("štýl písma „{name}“ vo vzhľade nie je"))
 }
 
-fn painted(paint: &Paint, shadow: Option<Shadow>) -> layers::Look {
+/// Another number for each picture.
+fn chance(now: f64) -> u32 {
+    (now * 1000.0) as u64 as u32
+}
+
+fn painted(paint: &Paint, shadow: Option<Shadow>, seed: u32) -> layers::Look {
+    let palette: Vec<_> = paint.palette.iter().copied().map(number).collect();
     layers::Look {
         hue: paint.hue,
+        vivid: paint.vivid,
         invert: paint.invert,
         brightness: paint.brightness,
         contrast: paint.contrast,
         saturation: paint.saturation,
         tint: paint.tint.map(number),
+        // One of another length is never in a scene.
+        palette: layers::Palette::new(&palette).ok(),
+        coarse: paint.coarse.map(|coarse| layers::Coarse {
+            across: coarse.across,
+            down: coarse.down,
+            step: coarse.step,
+            width: coarse.width,
+        }),
         blur: paint.blur,
         soft: paint.soft,
+        clear: paint.clear.map(|clear| layers::Clear {
+            from: clear.from,
+            to: clear.to,
+        }),
+        bloom: paint.bloom.map(|bloom| layers::Bloom {
+            from: bloom.from,
+            knee: 0.0,
+            blur: bloom.blur,
+            share: bloom.share,
+        }),
+        scatter: paint.grain.map(|grain| layers::Scatter {
+            across: grain.across,
+            down: grain.down,
+            grey: [grain.grey, 2.0 * grain.grey],
+            light: [1.0 + grain.light, 1.0 + 2.0 * grain.light],
+            seed,
+        }),
         vignette: paint.vignette.map(|dark| layers::Vignette {
             from: dark.from,
             to: dark.to,
@@ -958,7 +1016,7 @@ mod tests {
             place,
             is_mapped,
             on: Vec::new(),
-            is_aside: false,
+            lies: Lies::Open,
         }
     }
 

@@ -1,7 +1,7 @@
 //! Scenes over each other: one in each layer at a time, and every layer has a fader.
 
 use crate::ramp::Ramp;
-use crate::{Laid, Layer, Layout, Look, Said, Scene, Shown, Stage};
+use crate::{Laid, Layer, Layout, Lies, Look, Said, Scene, Shown, Stage};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -40,9 +40,11 @@ impl Mix {
     /// There are these layers now, from back to front. What is in one that goes is gone at once.
     pub fn arrange(&mut self, layers: &[Layer]) {
         let mut old = std::mem::take(&mut self.lanes);
-        let layers = layers.iter().map(|layer| (layer.key.as_str(), layer.aside));
-        let lanes = [("", false)].into_iter().chain(layers);
-        let lanes = lanes.map(|(key, is_aside)| {
+        let layers = layers
+            .iter()
+            .map(|layer| (layer.key.as_str(), layer.lies()));
+        let lanes = [("", Lies::Open)].into_iter().chain(layers);
+        let lanes = lanes.map(|(key, lies)| {
             let was = old.iter().position(|lane| lane.key == key);
             let mut lane = was.map(|at| old.swap_remove(at)).unwrap_or_else(|| {
                 let mut stage = Stage::default();
@@ -54,7 +56,7 @@ impl Mix {
                     level: Ramp::stays(1.0),
                 }
             });
-            lane.stage.put_aside(is_aside);
+            lane.stage.lie(lies);
             lane
         });
         self.lanes = lanes.collect();

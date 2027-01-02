@@ -173,14 +173,28 @@ place = [0.0, 1.0, 2.0, 3.0]
         "blur = 4.0",
         "soft = [0.0, 1.0, 0.0, 0.0]",
         "tint = \"#102030\"",
+        "vivid = 2.0",
+        "palette = [\"#000000\", \"#102030\", \"#ffffff\"]",
     ] {
         let more = format!("{plain}\n[element.paint]\n{paint}\n");
+        let scene: Scene = toml::from_str(&more).unwrap();
+        assert_eq!(toml::to_string(&scene).unwrap(), more);
+    }
+    for effect in [
+        "[element.paint.clear]\nfrom = 0.25\nto = 0.0",
+        "[element.paint.bloom]\nfrom = 0.75\nblur = 20.0\nshare = 2.5",
+        "[element.paint.coarse]\nacross = 20.0\ndown = 10.0\nstep = 2.0\nwidth = 0.25",
+        "[element.paint.grain]\nacross = 20.0\ndown = 10.0",
+        "[element.paint.grain]\nacross = 20.0\ndown = 10.0\ngrey = 0.5\nlight = 1.0",
+    ] {
+        let more = format!("{plain}\n{effect}\n");
         let scene: Scene = toml::from_str(&more).unwrap();
         assert_eq!(toml::to_string(&scene).unwrap(), more);
     }
     for mask in [
         "file = \"a.png\"\n",
         "file = \"a.png\"\nfit = \"whole\"\ninverted = true\n",
+        "file = \"a.png\"\nby = \"cover\"\n",
     ] {
         let more = format!("{plain}\n[element.mask]\n{mask}");
         let scene: Scene = toml::from_str(&more).unwrap();

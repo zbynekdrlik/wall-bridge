@@ -143,7 +143,7 @@ pub fn views(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wall_core::{Element, Laid, Look, Moved};
+    use wall_core::{Element, Laid, Lies, Look, Moved};
 
     fn laid(key: &str, part: Option<[f32; 4]>, place: [f32; 4]) -> Laid {
         let place = Place::from(place);
@@ -157,7 +157,7 @@ mod tests {
             place,
             is_mapped: false,
             on: Vec::new(),
-            is_aside: false,
+            lies: Lies::Open,
         }
     }
 

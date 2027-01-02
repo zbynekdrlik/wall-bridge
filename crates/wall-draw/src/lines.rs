@@ -61,6 +61,8 @@ pub struct Frame {
     pub outline: f32,
     pub across: Across,
     pub down: Down,
+    /// Nothing but this counts: the letters have this size and go beyond the frame when they have to.
+    pub firm: bool,
 }
 
 /// How a text stands.
@@ -89,6 +91,9 @@ pub fn set(lines: &[Vec<Word>], heights: &Heights, frame: &Frame) -> Option<Set>
         };
         it.set(lines)
     };
+    if frame.firm {
+        return of(frame.size, 1).map(|(set, _)| set);
+    }
     let (mut best, mut on_gaps) = sizes(frame.size, LEAST).find_map(|size| of(size, 1))?;
     // The largest letters with which the fewest rows are on a gap.
     for size in sizes(best.size, best.size * SMALLER) {
@@ -135,7 +140,7 @@ impl Try<'_> {
         for line in lines {
             let breaks = self.breaks(line, wide);
             let breaks = match breaks.len() {
-                2..=EVEN => self.even(line, breaks),
+                2..=EVEN if !self.frame.firm => self.even(line, breaks),
                 _ => breaks,
             };
             rows.extend(breaks);
@@ -146,7 +151,7 @@ impl Try<'_> {
         let above = self.heights.above * self.size + frame.outline;
         let below = self.heights.below * self.size + frame.outline;
         let (highest, lowest) = (frame.top + above, frame.bottom - below - rest);
-        if highest > lowest {
+        if highest > lowest && !frame.firm {
             return None;
         }
         // The line of the first row.
@@ -157,7 +162,10 @@ impl Try<'_> {
             Down::Middle => {
                 let middle = (frame.top + frame.bottom) / 2.0;
                 let first = middle - rest / 2.0 + self.heights.capital * self.size / 2.0;
-                first.clamp(highest, lowest)
+                match frame.firm {
+                    true => first,
+                    false => first.clamp(highest, lowest),
+                }
             }
         };
         let (mut words, mut on_gaps) = (Vec::new(), 0);
@@ -228,6 +236,9 @@ impl Try<'_> {
     fn within(&self, row: &[Word]) -> Option<Vec<f32>> {
         let (starts, inks) = self.usual(row);
         let all = [self.frame.left, self.frame.right];
+        if self.frame.firm {
+            return (self.width(row) <= all[1] - all[0]).then_some(starts);
+        }
         let (_, moves) = self.moves(&[all], &inks, &[0, row.len()])?;
         Some(moved(&starts, &moves))
     }
@@ -236,6 +247,9 @@ impl Try<'_> {
     /// others go behind it, near to each other. `None` when that is not possible.
     fn beside(&self, row: &[Word]) -> Option<Vec<f32>> {
         let (starts, inks) = self.usual(row);
+        if self.frame.firm {
+            return Some(starts);
+        }
         // So many words stand before each gap when nothing moves.
         let mut ways = vec![vec![0]];
         for two in self.fields.windows(2) {
@@ -394,6 +408,7 @@ mod tests {
             outline: 0.0,
             across: Across::Left,
             down: Down::Top,
+            firm: false,
         }
     }
 
@@ -519,6 +534,52 @@ mod tests {
         let outlined = set(&[words(&[16.0])], &HEIGHTS, &frame).unwrap();
         assert!((4.85..=5.0).contains(&outlined.size), "{}", outlined.size);
         assert!((outlined.words[0][0] - 10.0).abs() < 1e-3);
+    }
+
+    /// They were set elsewhere, and have to stand here as they did there.
+    #[test]
+    fn firm_letters_keep_their_size_and_their_rows_and_go_over_everything() {
+        let firm = |right, bottom| Frame {
+            firm: true,
+            ..frame(right, bottom)
+        };
+        let words_of = |lines: &[Vec<Word>], frame: &Frame| {
+            let set = set(lines, &HEIGHTS, frame).unwrap();
+            assert_eq!(set.size, 10.0);
+            set.words
+        };
+        // Three go into a row, and the fourth one stays alone.
+        let found = words_of(&[vec![ONE; 4]], &firm(70.0, 100.0));
+        assert_eq!(
+            found,
+            [[0.0, 10.0], [25.0, 10.0], [50.0, 10.0], [0.0, 25.0]]
+        );
+        // A row can be just as wide as its box.
+        assert_eq!(
+            words_of(&[vec![ONE; 2]], &firm(45.0, 100.0))[1],
+            [25.0, 10.0]
+        );
+        // Around the middle, and from the lower edge up, rows go beyond a low box.
+        let rows = vec![vec![ONE]; 3];
+        for (down, first) in [
+            (Down::Top, 10.0),
+            (Down::Middle, 10.0 - 15.0 + 4.0),
+            (Down::Bottom, 20.0 - 2.0 - 30.0),
+        ] {
+            let frame = Frame {
+                down,
+                ..firm(70.0, 20.0)
+            };
+            let found = words_of(&rows, &frame);
+            let wanted = [first, first + 15.0, first + 30.0].map(|y| [0.0, y]);
+            assert_eq!(found, wanted, "{down:?}");
+        }
+        // Nothing moves for an edge between two screens.
+        let gaps = Frame {
+            gaps: vec![[5.0, 15.0]],
+            ..firm(100.0, 100.0)
+        };
+        assert_eq!(words_of(&[vec![ONE]], &gaps), [[0.0, 10.0]]);
     }
 
     /// Every word, from its first to its last point.

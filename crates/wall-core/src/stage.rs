@@ -1,7 +1,7 @@
 //! What is on the wall at a moment: how scenes come, go and turn into each other.
 
 use crate::ramp::Ramp;
-use crate::{Element, Laid, Layout, Look, Moved, Said, Scene, Source, Style, Words};
+use crate::{Element, Laid, Layout, Lies, Look, Moved, Said, Scene, Source, Style, Words};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -18,8 +18,7 @@ pub struct Stage {
     ones: Vec<One>,
     said: Said,
     layout: Arc<Layout>,
-    /// No panel shows it, see [`Laid::is_aside`].
-    is_aside: bool,
+    lies: Lies,
     /// The scene that came last, and its look.
     last: Option<(Scene, Arc<Look>)>,
     /// How much is to be seen of its elements, by their names, when somebody has moved a fader.
@@ -146,7 +145,7 @@ pub fn is_alike(one: &Element, its: &Look, other: &Element, look: &Look) -> bool
     (one.source == other.source && place(one) == place(other))
         && (&one.on, &one.arranged) == (&other.on, &other.arranged)
         && (one.flip, one.blend, &one.mask) == (other.flip, other.blend, &other.mask)
-        && (one.paint, &one.moves) == (other.paint, &other.moves)
+        && (&one.paint, &one.moves) == (&other.paint, &other.moves)
         && letters(one, its) == letters(other, look)
 }
 
@@ -164,18 +163,17 @@ fn letters<'a>(element: &Element, look: &'a Look) -> Option<(f32, Option<&'a Sty
 }
 
 impl Stage {
-    /// Whether the panels show what is in it.
-    pub fn put_aside(&mut self, is_aside: bool) {
-        self.is_aside = is_aside;
+    pub fn lie(&mut self, lies: Lies) {
+        self.lies = lies;
         for one in &mut self.ones {
-            one.laid.is_aside = is_aside;
+            one.laid.lies = lies;
         }
     }
 
     fn put(&self, element: &Element) -> impl Iterator<Item = Laid> + use<> {
-        let is_aside = self.is_aside;
+        let lies = self.lies;
         let laid = self.layout.put(element).into_iter();
-        laid.map(move |laid| Laid { is_aside, ..laid })
+        laid.map(move |laid| Laid { lies, ..laid })
     }
 
     fn lay(&self, scene: &Scene) -> Vec<Laid> {
