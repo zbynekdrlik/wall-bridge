@@ -1,7 +1,6 @@
 name = "Modlitba"
 order = 60
 fade = 0.7
-layer = "kontent"
 
 [[element]]
 name = "piesne"

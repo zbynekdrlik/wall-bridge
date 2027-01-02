@@ -1,9 +1,4 @@
-# Vrstvy: obsah, a pod ním piesne a verše, ktoré scény obsahu ukazujú u seba.
-[[layer]]
-key = "kontent"
-name = "Obsah"
-apart = true
-
+# Piesne a verše: scény, ktoré majú klávesu, ich ukazujú u seba. Tie samy nie sú v žiadnej vrstve.
 [[layer]]
 key = "songs"
 name = "Piesne"

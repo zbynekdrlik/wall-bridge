@@ -591,7 +591,7 @@ fn what_comes_with_the_program_is_a_show_without_any_trouble() {
     let troubles: Vec<_> = book.troubles.iter().map(|one| &one.what).collect();
     assert!(troubles.is_empty(), "{troubles:?}");
     let layers: Vec<&str> = book.layers.iter().map(|one| one.key.as_str()).collect();
-    assert_eq!(layers, ["kontent", "songs", "verse"]);
+    assert_eq!(layers, ["songs", "verse"]);
     // The composition of the hall is so much darker than its films.
     assert_eq!(book.stage.outputs[0].tone.brightness, 0.85);
 }

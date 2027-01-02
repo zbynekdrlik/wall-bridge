@@ -758,12 +758,16 @@ fn the_scenes_that_come_with_the_program_are_right() {
         let scene = std::fs::read_to_string(&file).unwrap();
         let scene: Scene = toml::from_str(&scene).unwrap_or_else(|why| panic!("{file:?}: {why}"));
         assert_eq!(scene.check(&look, &stage), [], "{file:?}");
-        names.push((scene.order, scene.name));
+        names.push((scene.order, scene.name, scene.layer));
     }
     names.sort();
     let orders = names.windows(2).all(|two| two[0].0 < two[1].0);
-    // Those of the keys of the Stream Deck, and what is under them: the songs and the verse.
     assert!(names.len() == 16 && orders, "{names:?}");
+    // A key of the Stream Deck has its light when its scene is the one in no layer. The last two are what
+    // those show: the songs and the verse.
+    let layers: Vec<&str> = names.iter().map(|one| one.2.as_str()).collect();
+    assert_eq!(layers[..14], [""; 14]);
+    assert_eq!(layers[14..], ["songs", "verse"]);
 }
 
 /// A camera or a program in the network.

@@ -1,7 +1,6 @@
 name = "Svedectvo"
 order = 110
 fade = 3
-layer = "kontent"
 
 [[element]]
 name = "svedectvo"

@@ -1,7 +1,6 @@
 name = "Oznamy"
 order = 70
 fade = 0.7
-layer = "kontent"
 
 [[element]]
 name = "film"

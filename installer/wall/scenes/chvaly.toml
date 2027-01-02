@@ -1,7 +1,6 @@
 name = "Chvály"
 order = 50
 fade = 3
-layer = "kontent"
 
 [[element]]
 name = "piesne"

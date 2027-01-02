@@ -1,7 +1,6 @@
 name = "1 min"
 order = 30
 fade = 3
-layer = "kontent"
 
 [[element]]
 name = "klip rozmazaný"
