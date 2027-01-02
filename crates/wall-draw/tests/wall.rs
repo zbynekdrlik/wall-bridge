@@ -516,6 +516,8 @@ struct Given {
     faded: f32,
     trouble: Option<String>,
     looks: Vec<Vec<String>>,
+    is_waited_for: bool,
+    asked: usize,
     taken: usize,
     used: usize,
 }
@@ -537,6 +539,13 @@ impl wall_draw::Live for Other {
             faded: given.faded,
             trouble: given.trouble.clone(),
         }
+    }
+
+    fn is_ready(&mut self, name: &str) -> bool {
+        assert_eq!(name, "klip");
+        let mut given = self.0.lock().unwrap();
+        given.asked += 1;
+        !given.is_waited_for
     }
 
     fn used(&mut self, _: &wgpu::SubmissionIndex) {
@@ -615,6 +624,64 @@ fn the_picture_of_another_program_is_on_the_wall() {
         [128, 0, 127, 255],
         1,
     );
+}
+
+/// Both can have the same name, and are not the same.
+#[test]
+fn what_comes_over_the_network_stands_beside_the_programs() {
+    let (_one, card) = card();
+    let [program, network] = [RED, GREEN].map(|colour| {
+        Arc::new(Mutex::new(Given {
+            picture: Some(plain_texture(&card, [64, 64], colour)),
+            ..Given::default()
+        }))
+    });
+    let media = media();
+    let mut wall = Live::new(&card, media.path());
+    let bare = || Wall::new(&card, &hall(), media.path(), &fonts()).unwrap();
+    wall.wall = bare()
+        .with(Box::new(Other(program.clone())))
+        .with_network(Box::new(Other(network.clone())));
+    let left = element(
+        "klip",
+        Source::Live("klip".into()),
+        [0.0, 0.0, 860.0, 360.0],
+    );
+    let right = [1720.0, 0.0, 860.0, 360.0];
+    let right = element("kamera", Source::Ndi("klip".into()), right);
+    let both = scene(&[left, right]);
+    wall.stage.go(both.clone(), &wall.look.clone(), 0.0);
+    wall.wall.look_ahead(&wall.stage.at(5.0), 5.0);
+    for given in [&program, &network] {
+        assert_eq!(given.lock().unwrap().looks, [["klip"]]);
+    }
+    let still = wall.draw(5.0);
+    near(still.pixel(400, 180), RED, 0);
+    near(still.pixel(2150, 180), GREEN, 0);
+    for given in [&program, &network] {
+        let given = given.lock().unwrap();
+        assert_eq!((given.taken, given.used), (1, 1));
+    }
+
+    // A scene waits for each of them, and all of them are asked for.
+    let (laid, look, said) = (hall().lay(&both), look(), Said::default());
+    let mut is_ready = |waits: [bool; 2]| {
+        for (given, waits) in [&program, &network].into_iter().zip(waits) {
+            let mut given = given.lock().unwrap();
+            (given.is_waited_for, given.asked) = (waits, 0);
+        }
+        let is_ready = (wall.wall).get_ready(laid.iter().map(|laid| (laid, &look)), &said);
+        let asked = [&program, &network].map(|given| given.lock().unwrap().asked);
+        assert_eq!(asked, [1, 1]);
+        is_ready
+    };
+    assert!(is_ready([false, false]));
+    assert!(!is_ready([true, false]) && !is_ready([false, true]));
+
+    // Without the library nobody is waited for, and nothing is there.
+    wall.wall = bare();
+    assert!((wall.wall).get_ready(laid.iter().map(|laid| (laid, &look)), &said));
+    near(wall.draw(6.0).pixel(2150, 180), BLACK, 0);
 }
 
 /// As when somebody brings a film and a font after the scene came.

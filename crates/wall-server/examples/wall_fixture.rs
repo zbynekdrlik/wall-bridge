@@ -3,12 +3,14 @@
 
 #[path = "../tests/folder/mod.rs"]
 mod folder;
+#[path = "../tests/ndi/mod.rs"]
+mod ndi;
 
 use folder::{SCENE, folder};
 use gpu_card::Still;
 use std::fs;
 use tokio::net::TcpListener;
-use wall_server::config::Config;
+use wall_server::config::{Config, Ndi};
 use wall_server::{Settings, run};
 
 #[tokio::main]
@@ -28,11 +30,22 @@ async fn main() -> anyhow::Result<()> {
         rgba: rgba.collect(),
     };
     mask.write_png(fs::File::create(dir.path().join("media/maska.png"))?)?;
+    // A camera in the network, all of it green.
+    let (library, cameras) = (dir.path().join("ndi.so"), dir.path().join("cameras"));
+    fs::create_dir(&cameras)?;
+    fs::write(cameras.join("KAMERA (stred)"), "0 255 0")?;
+    ndi::build(&library, &cameras);
     let settings = Settings {
         data: dir.path().into(),
         secrets: dir.path().join("tls"),
         config: Config {
             ffmpeg: folder::ffmpeg(),
+            ndi: Some(Ndi {
+                name: dir.path().join("sent").display().to_string(),
+                library,
+                port: 6060,
+                keep_off: None,
+            }),
             ..Config::default()
         },
         today: || {

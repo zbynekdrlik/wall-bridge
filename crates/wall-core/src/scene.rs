@@ -120,6 +120,8 @@ pub enum Source {
     Layer(OfLayer),
     /// The picture of another program, by the name that it has here.
     Live(String),
+    /// A source of NDI in the network, by its whole name: `COMPUTER (source)`.
+    Ndi(String),
     /// Words that another program gives.
     Words(Words),
 }
@@ -367,6 +369,9 @@ struct Written {
     layer: Option<OfLayer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     live: Option<String>,
+    /// The whole name of a source of NDI in the network: `COMPUTER (source)`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ndi: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     words: Option<Words>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -422,13 +427,14 @@ impl TryFrom<Written> for Element {
             (is.gradient).map(|gradient| ("gradient", Source::Gradient(gradient))),
             is.layer.map(|of| ("layer", Source::Layer(of))),
             is.live.map(|live| ("live", Source::Live(live))),
+            is.ndi.map(|name| ("ndi", Source::Ndi(name))),
             is.words.map(|words| ("words", Source::Words(words))),
         ];
         let mut found: Vec<_> = found.into_iter().flatten().collect();
         let source = match found.len() {
             1 => found.remove(0).1,
             0 => {
-                let choice = "file, film_of, text, colour, gradient, layer, live, words";
+                let choice = "file, film_of, text, colour, gradient, layer, live, ndi, words";
                 return Err(format!("prvku „{}“ chýba jedno z: {choice}", is.name));
             }
             _ => {
@@ -487,6 +493,7 @@ impl From<Element> for Written {
             gradient: None,
             layer: None,
             live: None,
+            ndi: None,
             words: None,
             style: is.style,
             place: (is.place).map(|is| [is.left, is.top, is.width, is.height]),
@@ -514,6 +521,7 @@ impl From<Element> for Written {
             Source::Gradient(gradient) => written.gradient = Some(gradient),
             Source::Layer(of) => written.layer = Some(of),
             Source::Live(live) => written.live = Some(live),
+            Source::Ndi(name) => written.ndi = Some(name),
             Source::Words(words) => written.words = Some(words),
         }
         written
@@ -545,6 +553,8 @@ pub enum Wrong {
     Prepared(String),
     /// It is to show the film of this other one, which has none.
     NoFilm(String, String),
+    /// It is to show a source of the network, and has no name of one.
+    NoSender(String),
     /// Of the scene, when no element is named.
     Fade(Option<String>),
     Share(String),
@@ -595,6 +605,9 @@ impl fmt::Display for Wrong {
                     f,
                     "prvok „{name}“ má mať film prvku „{of}“, ktorý film nemá"
                 )
+            }
+            Wrong::NoSender(name) => {
+                write!(f, "prvku „{name}“ chýba meno zdroja v sieti")
             }
             Wrong::Fade(None) => write!(f, "prechod scény musí mať 0 až {LONGEST} sekúnd"),
             Wrong::Fade(Some(name)) => {
@@ -671,6 +684,9 @@ impl Scene {
                 && self.film(of).is_none()
             {
                 wrong.push(Wrong::NoFilm(name(), of.clone()));
+            }
+            if matches!(&element.source, Source::Ndi(of) if of.trim().is_empty()) {
+                wrong.push(Wrong::NoSender(name()));
             }
             if !element.fade.is_none_or(in_time) {
                 wrong.push(Wrong::Fade(Some(name())));

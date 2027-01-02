@@ -6,6 +6,7 @@ mod effect;
 mod element;
 mod layers;
 mod letters;
+mod live;
 
 use crate::board::{self, Board, Hands, Part, Under, Wide};
 use crate::edit::Edit;
@@ -173,7 +174,7 @@ fn kind(source: &Source) -> &'static str {
         Source::Colour(_) => "farba",
         Source::Gradient(_) => "prechod farieb",
         Source::Layer(_) => "obraz vrstvy",
-        Source::Live(_) => "živý obraz",
+        Source::Live(_) | Source::Ndi(_) => "živý obraz",
         Source::Words(_) => "živé slová",
     }
 }

@@ -329,7 +329,7 @@ fn a_picture_while_somebody_changes_it_has_what_is_there_at_the_same_time() {
         "x",
         vec![
             live("klip"),
-            live("kamera"),
+            element("kamera", Source::Ndi("CAM1 (usb)".into())),
             hides,
             text("adresa"),
             words("verš", Words::Verse),

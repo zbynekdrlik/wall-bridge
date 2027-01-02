@@ -1,4 +1,5 @@
-//! The pictures that other programs on this computer share, over Spout on Windows.
+//! The pictures that come from outside: of other programs on this computer, over Spout on Windows, and of
+//! the sources in the network ([`crate::ndi`]).
 
 #[cfg(windows)]
 use crate::spout::follow;
@@ -13,6 +14,9 @@ const IDLE: f64 = 1.0;
 /// Then it goes, in so many.
 const STAYS: f64 = 5.0;
 const GOES: f64 = 2.0;
+
+/// What nobody shows any more is received for so many seconds after that: the next scene may have it too.
+const KEPT: f64 = 10.0;
 
 /// What a look at a sender found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,12 +49,31 @@ struct One<S> {
     gone: Option<f64>,
     faded: f32,
     trouble: Option<String>,
+    /// When somebody showed it last.
+    shown: f64,
+    /// So many looks one after the other were because it is shown. What the first one finds can be of the
+    /// last look long ago.
+    looks: u32,
 }
 
 impl<S: Sender> Pictures<S> {
     /// Each is the name in the scenes, the name of the sender, and who follows it.
     pub fn new(all: impl IntoIterator<Item = (String, String, S)>) -> Pictures<S> {
-        let all = all.into_iter().map(|(name, of, sender)| One {
+        let all = all.into_iter();
+        Pictures(
+            all.map(|(name, of, sender)| One::new(name, of, sender))
+                .collect(),
+        )
+    }
+
+    fn one(&mut self, name: &str) -> Option<&mut One<S>> {
+        self.0.iter_mut().find(|one| one.name == name)
+    }
+}
+
+impl<S: Sender> One<S> {
+    fn new(name: String, of: String, sender: S) -> One<S> {
+        One {
             name,
             of,
             sender,
@@ -59,12 +82,19 @@ impl<S: Sender> Pictures<S> {
             gone: None,
             faded: 0.0,
             trouble: None,
-        });
-        Pictures(all.collect())
+            shown: f64::NEG_INFINITY,
+            looks: 0,
+        }
     }
-}
 
-impl<S: Sender> One<S> {
+    fn newest(&mut self) -> Newest {
+        Newest {
+            picture: self.sender.newest().filter(|_| !self.is_old),
+            faded: self.faded,
+            trouble: self.trouble.clone(),
+        }
+    }
+
     fn look(&mut self, is_shown: bool, now: f64) {
         let is_soon = |looked: f64| now - looked < IDLE;
         if !is_shown && self.looked.is_some_and(is_soon) {
@@ -112,16 +142,12 @@ impl<S: Sender> Live for Pictures<S> {
     }
 
     fn newest(&mut self, name: &str) -> Newest {
-        let Some(one) = self.0.iter_mut().find(|one| one.name == name) else {
-            return Newest {
+        match self.one(name) {
+            Some(one) => one.newest(),
+            None => Newest {
                 trouble: Some(format!("zdroj „{name}“ v súbore sources.toml nie je")),
                 ..Newest::default()
-            };
-        };
-        Newest {
-            picture: one.sender.newest().filter(|_| !one.is_old),
-            faded: one.faded,
-            trouble: one.trouble.clone(),
+            },
         }
     }
 
@@ -129,6 +155,65 @@ impl<S: Sender> Live for Pictures<S> {
         for one in &mut self.0 {
             one.sender.used(work.clone());
         }
+    }
+}
+
+/// Follows each source from when a scene needs it until a while after that: what comes over the network
+/// costs it something as long as it is followed. `F` begins to follow one by its name.
+pub struct OnCall<S, F> {
+    all: Pictures<S>,
+    /// Scenes that are coming need these.
+    wanted: Vec<String>,
+    /// What everything came from goes last.
+    follow: F,
+}
+
+impl<S: Sender, F: FnMut(&str) -> S> OnCall<S, F> {
+    pub fn new(follow: F) -> OnCall<S, F> {
+        OnCall {
+            all: Pictures(Vec::new()),
+            wanted: Vec::new(),
+            follow,
+        }
+    }
+}
+
+impl<S: Sender, F: FnMut(&str) -> S> Live for OnCall<S, F> {
+    fn look(&mut self, names: &[&str], now: f64) {
+        let wanted = std::mem::take(&mut self.wanted);
+        let wanted = wanted.iter().map(String::as_str);
+        let names: Vec<&str> = names.iter().copied().chain(wanted).collect();
+        for name in &names {
+            if self.all.one(name).is_none() {
+                let sender = (self.follow)(name);
+                let one = One::new((*name).into(), (*name).into(), sender);
+                self.all.0.push(one);
+            }
+        }
+        for one in &mut self.all.0 {
+            if names.contains(&&*one.name) {
+                (one.shown, one.looks) = (now, one.looks.saturating_add(1));
+            } else {
+                one.looks = 0;
+            }
+        }
+        self.all.0.retain(|one| now - one.shown < KEPT);
+        self.all.look(&names, now);
+    }
+
+    fn newest(&mut self, name: &str) -> Newest {
+        // Before the first look nothing is known.
+        self.all.one(name).map(One::newest).unwrap_or_default()
+    }
+
+    fn is_ready(&mut self, name: &str) -> bool {
+        self.wanted.push(name.into());
+        let one = self.all.one(name);
+        one.is_some_and(|one| one.looks > 1 && one.newest().picture.is_some())
+    }
+
+    fn used(&mut self, work: &wgpu::SubmissionIndex) {
+        self.all.used(work);
     }
 }
 
@@ -307,5 +392,57 @@ mod tests {
         let other = pictures.newest("iný");
         assert!(other.picture.is_none());
         assert!(other.trouble.unwrap().contains("iný"));
+    }
+
+    #[test]
+    fn what_comes_over_the_network_is_followed_only_while_somebody_needs_it() {
+        let card = gpu_card::Card::with(wgpu::Features::empty()).expect("a card");
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING;
+        let texture = card.target("a", wgpu::TextureFormat::Rgba8Unorm, [4, 4], usage);
+        let told = Rc::new(RefCell::new(Told::default()));
+        let followed = Rc::new(RefCell::new(Vec::new()));
+        let mut network = OnCall::new(|name: &str| {
+            followed.borrow_mut().push(name.to_owned());
+            Test(told.clone())
+        });
+        let look = |network: &mut OnCall<_, _>, names: &[&str], now, find| {
+            told.borrow_mut().finds = vec![Ok(find); 3];
+            network.look(names, now);
+        };
+        look(&mut network, &[], 0.0, NOBODY);
+        assert!(followed.borrow().is_empty());
+        assert!(network.newest("CAM1 (usb)").trouble.is_none());
+
+        // A scene that is coming waits until there is a picture of this moment.
+        assert!(!network.is_ready("CAM1 (usb)"));
+        look(&mut network, &[], 0.1, NOBODY);
+        assert_eq!(*followed.borrow(), ["CAM1 (usb)"]);
+        assert!(!network.is_ready("CAM1 (usb)"));
+        look(&mut network, &[], 0.2, NEW);
+        assert!(!network.is_ready("CAM1 (usb)"), "there is no picture");
+        told.borrow_mut().picture = Some(texture);
+        assert!(network.is_ready("CAM1 (usb)"));
+        // It is on the wall, and then another scene is.
+        look(&mut network, &["CAM1 (usb)"], 5.0, NEW);
+        assert!(network.newest("CAM1 (usb)").picture.is_some());
+        look(&mut network, &[], 5.1, NEW);
+        // What the first look finds then can be a second old.
+        assert!(!network.is_ready("CAM1 (usb)"));
+        look(&mut network, &[], 6.0, NEW);
+        assert!(!network.is_ready("CAM1 (usb)"));
+        look(&mut network, &[], 6.1, NEW);
+        assert!(network.is_ready("CAM1 (usb)"));
+        // What nobody asks for any more is let go a while later, and followed anew when it is needed.
+        look(&mut network, &["CAM1 (usb)"], 7.0, NEW);
+        look(&mut network, &[], 16.9, NEW);
+        assert!(network.newest("CAM1 (usb)").picture.is_some());
+        look(&mut network, &["CAM2 (usb)"], 17.0, NEW);
+        assert!(network.newest("CAM1 (usb)").picture.is_none());
+        assert_eq!(*followed.borrow(), ["CAM1 (usb)", "CAM2 (usb)"]);
+        look(&mut network, &["CAM1 (usb)"], 18.0, NEW);
+        assert_eq!(followed.borrow().len(), 3);
+        let nothing = card.device.create_command_encoder(&Default::default());
+        network.used(&card.submit(nothing).unwrap());
+        assert_eq!(told.borrow().used, 2);
     }
 }

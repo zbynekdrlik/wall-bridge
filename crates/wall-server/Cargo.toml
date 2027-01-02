@@ -20,6 +20,7 @@ fs4 = "1.1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 gpu-card = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.22.0" }
 jpeg-encoder = "0.7"
+ndi-in = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.22.0" }
 ndi-stream = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.22.0" }
 rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.22.0" }
 rmcp = { version = "3.17", default-features = false, features = ["base64", "macros", "server", "transport-streamable-http-server"] }

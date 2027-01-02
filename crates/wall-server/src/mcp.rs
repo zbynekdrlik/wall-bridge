@@ -33,7 +33,8 @@ const INSTRUCTIONS: &str = "wall-bridge draws the scenes of an LED wall for the 
     when somebody asks for that: `forms` says how scenes and styles are written, `stage` how large the \
     wall is and where its panels hang, and `scene` what a scene is made of; draw the scene you have made \
     with `draw_scene` in `to`, then save it with `change_scene`. When several scenes are to be on the \
-    wall at the same time, each of them is in a layer of its own: `change_layers`. A style of letters is for all scenes and \
+    wall at the same time, each of them is in a layer of its own: `change_layers`. `senders` names \
+    the cameras and programs that send over NDI, for an element with `ndi`. A style of letters is for all scenes and \
     all days: change one with `change_style` only when somebody asks for that.";
 
 #[derive(Clone)]
@@ -237,6 +238,13 @@ impl Tools {
             .map(String::as_str)
             .collect();
         files.join("\n")
+    }
+
+    /// The cameras and programs that send a picture over NDI in the network now, by their whole names.
+    /// One that sends only later has its name from who sets it up.
+    #[tool(annotations(read_only_hint = true))]
+    async fn senders(&self) -> Result<String, String> {
+        Ok(self.views.senders.names().await?.join("\n"))
     }
 
     /// A picture of each of these films, as it fills the wall.

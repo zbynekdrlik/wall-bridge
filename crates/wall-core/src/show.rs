@@ -393,8 +393,8 @@ impl Scene {
                     Source::Text(other.sample().into())
                 }
                 Source::Words(_) => return None,
-                Source::Live(_) if is_chosen(one) => Source::Colour(FIELD),
-                Source::Live(_) => return None,
+                Source::Live(_) | Source::Ndi(_) if is_chosen(one) => Source::Colour(FIELD),
+                Source::Live(_) | Source::Ndi(_) => return None,
                 _ if one.gives_way && is_verse => return None,
                 Source::Text(text) if text.trim().is_empty() && is_chosen(one) => {
                     Source::Text(one.name.clone())

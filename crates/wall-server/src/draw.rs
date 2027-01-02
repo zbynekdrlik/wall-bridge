@@ -3,9 +3,9 @@
 use crate::beat::Beat;
 use crate::lines::Lines;
 use crate::patience::Waiting;
-use crate::pictures;
 use crate::pulse::Pulse;
 use crate::send::{self, Going, Others, Part};
+use crate::{ndi, pictures};
 use anyhow::{Context, anyhow};
 use gpu_card::{Card, Ring, Still};
 use ndi_stream::Stream;
@@ -87,6 +87,8 @@ pub struct Tools {
     pub fonts: PathBuf,
     /// The senders of pictures, by their names in the scenes.
     pub pictures: BTreeMap<String, String>,
+    /// What sends over the network, and receives.
+    pub ndi: Option<PathBuf>,
     /// One for each output, or none at all.
     pub streams: Vec<Stream>,
 }
@@ -131,7 +133,8 @@ impl Tools {
         let wall = Wall::new(&self.card, layout, &self.media, &self.fonts);
         let wall = wall.map_err(|why| anyhow!(why))?;
         let pictures = pictures::open(&self.card, &self.pictures);
-        Ok(wall.with(pictures.context("the pictures of other programs")?))
+        let wall = wall.with(pictures.context("the pictures of other programs")?);
+        Ok(wall.with_network(ndi::open(&self.card, self.ndi.as_deref())?))
     }
 }
 

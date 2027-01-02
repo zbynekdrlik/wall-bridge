@@ -85,12 +85,17 @@ fn an_ai_sees_what_there_is_to_choose() {
         "forms",
         "scene",
         "scenes",
+        "senders",
         "show_films",
         "stage",
         "styles",
     ];
     assert_eq!(names, all);
     assert!(how.contains("`draw_scene`"), "{how}");
+
+    // This computer has no library for it.
+    let why = tool(&server, "senders", json!({})).unwrap_err();
+    assert!(why.contains("[ndi]"), "{why}");
 
     let stage = told_json(&server, "stage", json!({}));
     assert_eq!(stage["size"], json!([2580.0, 360.0]));

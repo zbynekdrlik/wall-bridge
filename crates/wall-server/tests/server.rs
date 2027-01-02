@@ -106,6 +106,15 @@ impl Server {
         answer.body_mut().read_json().unwrap()
     }
 
+    /// Who sends over NDI: the status and what was said.
+    fn senders(&self) -> (u16, Value) {
+        let agent = ureq::Agent::config_builder().http_status_as_error(false);
+        let agent: ureq::Agent = agent.build().into();
+        let mut answer = agent.get(self.url("/senders")).call().unwrap();
+        let said = answer.body_mut().read_json().unwrap();
+        (answer.status().as_u16(), said)
+    }
+
     fn state(&self) -> Value {
         let mut answer = ureq::get(self.url("/state")).call().unwrap();
         answer.body_mut().read_json().unwrap()
@@ -383,6 +392,14 @@ fn what_is_off_stays_off_until_it_is_turned_on() {
     server.end();
 }
 
+/// What the library of the tests can receive: each file is a source, and says what colour it has.
+#[cfg(unix)]
+fn sources() -> std::path::PathBuf {
+    let sources = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sources");
+    fs::create_dir_all(&sources).unwrap();
+    sources
+}
+
 /// A process takes one library and no other one after it.
 #[cfg(unix)]
 fn library() -> std::path::PathBuf {
@@ -392,7 +409,7 @@ fn library() -> std::path::PathBuf {
     ONE.call_once(|| {
         // The tests can be many processes, and another one may have it open.
         let new = dir.join(format!("ndi-{}.so", std::process::id()));
-        ndi::build(&new);
+        ndi::build(&new, &sources());
         fs::rename(new, &library).unwrap();
     });
     library
@@ -435,6 +452,75 @@ fn what_is_drawn_goes_over_the_network_until_it_is_turned_off() {
     server.end();
     assert_eq!(sent().matches("end\n").count(), 11);
     assert!(sent().ends_with("end\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_camera_in_the_network_is_on_the_wall() {
+    let dir = folder();
+    // Other tests look into the same folder at the same time.
+    let name = format!("KAMERA {} (stred)", std::process::id());
+    let camera = sources().join(&name);
+    let colour = |[red, green, blue]: [u8; 3]| {
+        let new = dir.path().join("colour");
+        fs::write(&new, format!("{red} {green} {blue}")).unwrap();
+        fs::rename(new, &camera).unwrap();
+    };
+    let scene = format!(
+        "name = \"Kamera\"\nfade = 0.1\n[[element]]\nname = \"kamera\"\nndi = \"{name}\"\n\
+         place = [0, 0, 2580, 360]\n"
+    );
+    fs::write(dir.path().join("scenes/kamera.toml"), scene).unwrap();
+    let ndi = Ndi {
+        name: dir.path().join("source").display().to_string(),
+        library: library(),
+        port: 6060,
+        keep_off: None,
+    };
+    let server = Server::with(dir.path(), Some(ndi));
+    let troubles = |state: &Value| state["troubles"].to_string();
+    // It is not there yet, which is told, and as soon as it is its picture is on the wall.
+    server.done("start", json!({"scene": "kamera"}));
+    server.until(|state| troubles(state).contains("neposiela obraz"));
+    server.wall(BLACK);
+    colour(GREEN);
+    server.wall(GREEN);
+    server.until(|state| !troubles(state).contains("neposiela obraz"));
+    colour(RED);
+    server.wall(RED);
+    let senders = server.senders();
+    assert_eq!(senders.0, 200);
+    assert!(senders.1.as_array().unwrap().contains(&json!(name)));
+    // Another scene and back: the picture is there from the first moment.
+    server.done("start", json!({"scene": "modra"}));
+    server.wall(BLUE);
+    colour(GREEN);
+    server.done("start", json!({"scene": "kamera"}));
+    server.wall(GREEN);
+    // When it goes its last picture stays for a while.
+    fs::remove_file(&camera).unwrap();
+    server.until(|state| troubles(state).contains("neposiela obraz"));
+    server.wall(GREEN);
+    server.end();
+}
+
+#[test]
+fn a_computer_without_the_library_says_that_it_sees_no_cameras() {
+    let dir = folder();
+    let scene = "name = \"Kamera\"\nfade = 0\n[[element]]\nname = \"kamera\"\n\
+        ndi = \"KAMERA (stred)\"\nplace = [0, 0, 2580, 360]\n";
+    fs::write(dir.path().join("scenes/kamera.toml"), scene).unwrap();
+    let server = Server::start(dir.path());
+    let (status, said) = server.senders();
+    assert_eq!(
+        (status, &said["error"]["code"]),
+        (503, &json!("unavailable"))
+    );
+    assert!(said["error"]["message"].as_str().unwrap().contains("[ndi]"));
+    server.done("start", json!({"scene": "kamera"}));
+    let state = server.until(|state| state["troubles"].to_string().contains("[ndi]"));
+    assert_eq!(state["on"]["scene"], "kamera");
+    server.end();
 }
 
 /// cam3 shows the last picture that it got until there is a new one.

@@ -15,6 +15,7 @@ mod mcp;
 mod memory;
 #[cfg(windows)]
 mod memory_windows;
+mod ndi;
 mod owner;
 mod patience;
 mod pictures;
@@ -36,6 +37,7 @@ use draw::Tools;
 use films::Films;
 use gpu_card::{Card, Wanted};
 use lines::{Lines, Pace, Program};
+use ndi::Senders;
 use ndi_stream::Stream;
 use pulse::Pulse;
 use rig::Rig;
@@ -124,6 +126,7 @@ pub async fn run(
                 media: media.clone(),
                 fonts: fonts.clone(),
                 pictures: pictures.clone(),
+                ndi: ndi.as_ref().map(|ndi| ndi.library.clone()),
                 streams,
             })
         };
@@ -176,7 +179,8 @@ pub async fn run(
     };
     info!(address = %listener.local_addr()?, "listens");
     let (end, ended) = oneshot::channel();
-    let views = Views::new(pictures, stills);
+    let senders = Senders::new(config.ndi.as_ref().map(|ndi| ndi.library.clone()));
+    let views = Views::new(pictures, stills, senders);
     let (told, https) = watch::channel(None);
     let silent = lines.silent.subscribe();
     let rig = Rig::new(&config, programs, silent, is_on, pulse, https);

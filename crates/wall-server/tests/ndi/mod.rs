@@ -4,10 +4,12 @@
 use std::path::Path;
 use std::process::Command;
 
-pub fn build(library: &Path) {
+/// What can be received from it lies in the folder `sources`.
+pub fn build(library: &Path, sources: &Path) {
     let code = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ndi/ndi.c");
     let mut compiler = Command::new("cc");
-    compiler.args(["-shared", "-fPIC", "-pthread", "-o"]);
-    let built = compiler.arg(library).arg(code).status().unwrap();
+    compiler.args(["-shared", "-fPIC", "-pthread"]);
+    compiler.arg(format!("-DSOURCES={:?}", sources.display().to_string()));
+    let built = compiler.arg("-o").arg(library).arg(code).status().unwrap();
     assert!(built.success());
 }

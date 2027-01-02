@@ -170,6 +170,12 @@ fn shown(View { packed, is_whole }: View) -> Response {
     picture(packed, if is_whole { keep } else { "no-store" })
 }
 
+/// Who sends over NDI in the network now.
+async fn senders(Shared(own): Shared<Own>) -> Result<Json<Vec<String>>, Failed<Code>> {
+    let names = own.views.senders.names().await;
+    names.map(Json).map_err(|why| unavailable(&why))
+}
+
 /// What an output preset of Arena says of a stage. Nothing is changed by it.
 async fn preset(text: String) -> Result<Json<Preset>, Failed<Code>> {
     let read = wall_arena::stage(&text);
@@ -328,6 +334,12 @@ pub fn router(
             "/media/{file}/{from}/{of}",
             put_with(bring, |op| op.summary("A part of a new film"))
                 .layer(DefaultBodyLimit::max(PART)),
+        )
+        .api_route(
+            "/senders",
+            get_with(senders, |op| {
+                op.summary("The names of all sources of NDI that are in the network now")
+            }),
         )
         .api_route(
             "/preset",

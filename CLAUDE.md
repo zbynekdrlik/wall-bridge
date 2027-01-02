@@ -10,7 +10,7 @@ Owner, 1.1.2027: what other projects need too is kept in the stack projects (pic
 
 ## Parts
 - `crates/wall-core`: scenes, look, days, timing and the stage (`layout.rs`: panels, and where their points are in the outputs). `wall-arena`: reads output presets of Arena; its example `stage` prints what comes out. `wall-api`: what the program says and is asked. `wall-draw`: a scene to a picture of the card (wgpu). `wall-server`: `wall-bridge.exe`. `wall-ui`: the page (Leptos, Trunk). `wall-tray`: `wall-bridge-tray.exe`.
-- From vstack, all by one tag: `film-source`, `gpu-card`, `layers`, `lettering`, `ndi-stream`, `rig-service`, and on Windows `spout-in` (its `spout-out` is the sender of a test). Work goes to the card only with `gpu_card::Card::submit` (`clippy.toml`).
+- From vstack, all by one tag: `film-source`, `gpu-card`, `layers`, `lettering`, `ndi-in`, `ndi-stream`, `rig-service`, and on Windows `spout-in` (its `spout-out` is the sender of a test). Work goes to the card only with `gpu_card::Card::submit` (`clippy.toml`).
 - `installer/wall`: the look, the scenes and the other programs, as they are put on the computer. `installer/config.toml`: what belongs to the computer. `installer/app.ps1`: what there is to install, for the scripts of `wstack-install`, which the example `bundle` of `wall-server` writes beside it.
 
 ## Build and test

@@ -105,7 +105,10 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .part .choose { display: flex; margin-top: 12px; }
 .part .choose > button { flex: 1; justify-content: center; padding: 0 8px; }
 .part .choose.pairs { display: grid; grid-template-columns: 1fr 1fr; }
-.part .choose + .hint { margin-top: 8px; }
+.part .choose + .hint, .part .field + .hint { margin-top: 8px; }
+/* As many as there are, each with a long name. */
+.part .choose.senders { display: grid; margin: 8px 0 12px; }
+.part .choose.senders:empty { display: none; }
 .part .ws-tick { margin-top: 4px; }
 .part h3 + .ws-select, .part .keys + .ws-select { margin-top: 8px; }
 .part .numbers + .bring, .part .ws-tick + .bring, .part .ws-select + .bring { margin-top: 14px; }

@@ -583,3 +583,18 @@ fn the_scenes_that_come_with_the_program_are_right() {
     let orders = names.windows(2).all(|two| two[0].0 < two[1].0);
     assert!(names.len() == 14 && orders, "{names:?}");
 }
+
+/// A camera or a program in the network.
+#[test]
+fn a_source_of_the_network_is_written_by_its_whole_name() {
+    let text = "name = \"A\"\nfade = 1.5\norder = 65535\n\n[[element]]\nname = \"a\"\n\
+        ndi = \"CAM1 (usb)\"\nplace = [0.0, 1.0, 2.0, 3.0]\n";
+    let mut scene: Scene = toml::from_str(text).unwrap();
+    assert_eq!(scene.elements[0].source, Source::Ndi("CAM1 (usb)".into()));
+    assert_eq!(toml::to_string(&scene).unwrap(), text);
+    assert_eq!(scene.check(&look(), &Layout::default()), []);
+    scene.elements[0].source = Source::Ndi(" ".into());
+    let wrong = scene.check(&look(), &Layout::default());
+    assert_eq!(wrong, [Wrong::NoSender("a".into())]);
+    assert_eq!(wrong[0].to_string(), "prvku „a“ chýba meno zdroja v sieti");
+}

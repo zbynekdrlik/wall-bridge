@@ -132,3 +132,35 @@ test("a part of an arrangement is as in a mirror", async ({ page }) => {
   expect(arrangement.at(-1).part).toEqual([{ on: ["vľavo"] }, { on: ["vpravo"], flip: "across" }]);
   await standAsInTheHall(page, hall);
 });
+
+test("the camera of the network is chosen by its name, and is on the wall", async ({ page }) => {
+  await page.goto("/");
+  await press(page, "Scény");
+  await press(page, "+ Nová scéna");
+  await write(page, "Scéna", "Meno scény", "Kamera");
+  await press(page, "+ Živý obraz");
+  await press(page, "Cez celé");
+  const element = part(page, "Prvok");
+  await press(page, "Sieť (NDI)");
+  // Without a name there is nothing to save.
+  await expect(page.getByText("chýba meno zdroja v sieti")).toBeVisible();
+  const senders = element.getByRole("group", { name: "Kto v sieti vysiela" });
+  await expect(senders.getByRole("button")).toHaveText(["KAMERA (stred)"]);
+  await write(page, "Prvok", "Meno zdroja v sieti", "KAMERA (vľavo)");
+  await expect(element.getByRole("status")).toHaveText("Zdroj s týmto menom teraz v sieti nevysiela.");
+  const camera = senders.getByRole("button", { name: "KAMERA (stred)" });
+  await expect(camera).toHaveAttribute("aria-pressed", "false");
+  await camera.click();
+  await expect(camera).toHaveAttribute("aria-pressed", "true");
+  await expect(element.getByLabel("Meno zdroja v sieti")).toHaveValue("KAMERA (stred)");
+  await expect(element.getByRole("status")).toHaveText("Vyber, kto v sieti vysiela, alebo napíš celé meno.");
+  await save(page);
+  expect((await saved(page, "Kamera"))[0].ndi).toBe("KAMERA (stred)");
+
+  await press(page, "Naživo");
+  await page.getByRole("button", { name: /^Kamera/ }).click();
+  await expectColour(page, async () => `/api/v1/wall.jpg?at=${Date.now()}`, GREEN, RIGHT);
+  const data = { name: "clear", args: { time: 0 } };
+  expect((await page.request.post("/api/v1/command", { data })).ok()).toBe(true);
+  await takeAway(page, "Kamera");
+});

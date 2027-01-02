@@ -17,8 +17,8 @@ use gpu_card::Card;
 use gradient::Gradients;
 use layers::{Blend, Composer, Cut, Form, Ground, Layer, LayerError, Picture, Share, Window};
 use letters::{Letters, Room, Written};
-use live::Sources;
 pub use live::{Live, Newest};
+use live::{Origin, Sources};
 use reels::{Frame, Now, Reels, Which};
 use seen::{Onto, Seen, View};
 use std::path::Path;
@@ -96,8 +96,14 @@ impl Wall {
     }
 
     /// With the pictures of other programs. Without them their elements are left out.
-    pub fn with(mut self, live: Box<dyn Live>) -> Wall {
-        self.live.live = Some(live);
+    pub fn with(mut self, programs: Box<dyn Live>) -> Wall {
+        self.live.programs = Some(programs);
+        self
+    }
+
+    /// With what comes over the network. Without it its elements are left out.
+    pub fn with_network(mut self, network: Box<dyn Live>) -> Wall {
+        self.live.network = Some(network);
         self
     }
 
@@ -149,11 +155,11 @@ impl Wall {
                 Source::File(file) => return is_read(file) && has_mask,
                 Source::Text(text) => text,
                 Source::Words(which) => said.get(*which),
-                Source::Colour(_)
-                | Source::Gradient(_)
-                | Source::Layer(_)
-                | Source::Live(_)
-                | Source::FilmOf(_) => return has_mask,
+                Source::Live(name) => return self.live.is_ready(Origin::Program, name) && has_mask,
+                Source::Ndi(name) => return self.live.is_ready(Origin::Ndi, name) && has_mask,
+                Source::Colour(_) | Source::Gradient(_) | Source::Layer(_) | Source::FilmOf(_) => {
+                    return has_mask;
+                }
             };
             let style = laid.element.style.as_ref();
             let Some(style) = style.and_then(|name| look.styles.get(name)) else {
@@ -220,13 +226,14 @@ impl Wall {
     /// Brings the pictures of films and of other programs for this moment to the card. To be called as
     /// soon as the picture before is on its way: they are large, and then drawing does not wait for them.
     pub fn look_ahead(&mut self, shown: &[Shown], now: f64) {
-        let mut names: Vec<&str> = Vec::new();
+        let (mut programs, mut network): (Vec<&str>, Vec<&str>) = Default::default();
         for one in shown {
             let element = &one.laid.element;
             let mut files = Vec::from_iter(element.mask.as_ref().map(|mask| &mask.file));
             match &element.source {
                 Source::File(file) => files.push(file),
-                Source::Live(name) => names.push(name),
+                Source::Live(name) => programs.push(name),
+                Source::Ndi(name) => network.push(name),
                 _ => {}
             }
             for file in files {
@@ -238,9 +245,8 @@ impl Wall {
                 self.reels.at(which, points(&self.layout, one.laid), now);
             }
         }
-        if let Some(live) = &mut self.live.live {
-            live.look(&names, now);
-        }
+        self.live.look(Origin::Program, &programs, now);
+        self.live.look(Origin::Ndi, &network, now);
         nothing(&self.card);
     }
 
@@ -489,8 +495,12 @@ impl Wall {
             }
             // Which film that is stands in the scene that was made for the day.
             Source::FilmOf(name) => return Err(format!("prvok „{name}“ film nemá")),
-            Source::Live(name) => {
-                let newest = self.live.newest(name);
+            Source::Live(name) | Source::Ndi(name) => {
+                let from = match &element.source {
+                    Source::Ndi(_) => Origin::Ndi,
+                    _ => Origin::Program,
+                };
+                let newest = self.live.newest(from, name);
                 if let Some(what) = newest.trouble {
                     tell(what);
                 }

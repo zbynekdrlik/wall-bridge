@@ -3,6 +3,7 @@
 use super::change::{self, Lies, arrange, centre, fill, grow, lie, lies, seen, show_on};
 use super::effect::{BlendOf, ColourOf, FlipOf, MaskOf};
 use super::letters::ShadowOf;
+use super::live::Live;
 use super::{Here, kind};
 use crate::draft::Spot;
 use crate::field::{Choose, Four, Number, Pick, Select, Slide, TextField, Tick, text, within};
@@ -65,6 +66,11 @@ impl One {
     /// The films and stills that are there.
     pub fn media(self) -> Memo<Option<Vec<String>>> {
         self.here.page.of(|state| Some(state.media.clone()))
+    }
+
+    /// The pictures of other programs that there are names for.
+    pub fn pictures(self) -> Memo<Option<Vec<String>>> {
+        self.here.page.of(|state| Some(state.pictures.clone()))
     }
 
     /// Something that is so or not.
@@ -146,7 +152,7 @@ fn What(one: One) -> impl IntoView {
             Source::File(_) | Source::FilmOf(_) => Some(view! { <Film one /> }.into_any()),
             Source::Text(_) => Some(view! { <Text one /> }.into_any()),
             Source::Colour(_) | Source::Gradient(_) => Some(view! { <ColourOf one /> }.into_any()),
-            Source::Live(_) => Some(view! { <Live one /> }.into_any()),
+            Source::Live(_) | Source::Ndi(_) => Some(view! { <Live one /> }.into_any()),
             Source::Layer(_) => Some(view! { <LayerOf one /> }.into_any()),
             Source::Words(_) => Some(view! { <Spoken one /> }.into_any()),
         }
@@ -286,30 +292,6 @@ fn Text(one: One) -> impl IntoView {
             </label>
         }
         .into_any(),
-    }
-}
-
-#[component]
-fn Live(one: One) -> impl IntoView {
-    let pictures = one.here.page.of(|state| Some(state.pictures.clone()));
-    let all = Signal::derive(move || {
-        let names = pictures.get().unwrap_or_default().into_iter();
-        names.map(|name| (name.clone(), name)).collect::<Vec<_>>()
-    });
-    let now = one.of(|one| match &one.source {
-        Source::Live(name) => name.clone(),
-        _ => String::new(),
-    });
-    view! {
-        <div class="field">
-            <Select
-                name="Obraz programu"
-                all
-                value=now
-                set=move |name| one.change(|one| one.source = Source::Live(name))
-            />
-        </div>
-        <p class="hint">"Na stene je, len keď ho ten program práve dáva. Tu je namiesto neho sivá plocha."</p>
     }
 }
 
@@ -588,7 +570,11 @@ fn Paint(one: One) -> impl IntoView {
     let is_picture = one.of(|one| {
         matches!(
             one.source,
-            Source::File(_) | Source::FilmOf(_) | Source::Live(_) | Source::Layer(_)
+            Source::File(_)
+                | Source::FilmOf(_)
+                | Source::Live(_)
+                | Source::Ndi(_)
+                | Source::Layer(_)
         )
     });
     let fit = one.of(|one| one.fit);

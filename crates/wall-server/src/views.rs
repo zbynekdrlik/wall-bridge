@@ -1,5 +1,6 @@
 //! The pictures that people look at: of the wall as it is, and of how something will be on it.
 
+use crate::ndi::Senders;
 use crate::owner;
 use crate::stills::Asked;
 use crate::store::Book;
@@ -27,15 +28,21 @@ const PATIENCE: Duration = Duration::from_secs(60);
 pub struct Views {
     wall: mpsc::Sender<oneshot::Sender<Still>>,
     stills: mpsc::Sender<Asked>,
+    pub senders: Senders,
     /// The last one of the wall.
     last: Arc<tokio::sync::Mutex<Option<(Instant, Bytes)>>>,
 }
 
 impl Views {
-    pub fn new(wall: mpsc::Sender<oneshot::Sender<Still>>, stills: mpsc::Sender<Asked>) -> Views {
+    pub fn new(
+        wall: mpsc::Sender<oneshot::Sender<Still>>,
+        stills: mpsc::Sender<Asked>,
+        senders: Senders,
+    ) -> Views {
         Views {
             wall,
             stills,
+            senders,
             last: Arc::default(),
         }
     }
@@ -213,7 +220,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn one_picture_of_the_wall_is_for_all_who_ask_at_about_the_same_time() {
         let (wall, mut asked) = mpsc::channel::<oneshot::Sender<Still>>(8);
-        let views = Views::new(wall, mpsc::channel(1).0);
+        let views = Views::new(wall, mpsc::channel(1).0, Senders::new(None));
         let taken = Arc::new(AtomicUsize::new(0));
         let count = taken.clone();
         tokio::spawn(async move {
