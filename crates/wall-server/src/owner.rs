@@ -901,6 +901,34 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_layer_goes_on_by_itself_from_what_is_on_and_not_while_something_comes() {
+        let (mut owner, ordered, rest) = owner();
+        let about = "[[layer]]\nkey = \"loga\"\nname = \"Logá\"\nevery = 5\n";
+        fs::write(
+            owner.store.folder("media").with_file_name("show.toml"),
+            about,
+        )
+        .unwrap();
+        let scene = "name = \"A\"\nlayer = \"loga\"\n[[element]]\nname = \"a\"\ncolour = \"#ff0000\"\non = [\"vľavo\"]\n";
+        fs::write(rest.0.path().join("scenes/a.toml"), scene).unwrap();
+        owner.store.look_again();
+        owner.arrange();
+        assert_eq!(owner.due(), None);
+        owner.start("a", today(), false).unwrap();
+        assert_eq!(owner.due(), None);
+        let drawn = ordered.try_iter().find_map(|order| match order {
+            Order::Scene(scene, _) => Some(scene),
+            _ => None,
+        });
+        owner.hear(News::On(drawn.unwrap()));
+        let since = owner.lanes[1].since;
+        let next = (since + Duration::from_secs(5), "loga".to_owned());
+        assert_eq!(owner.due(), Some(next));
+        owner.start("a", today(), false).unwrap();
+        assert_eq!(owner.due(), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_wall_that_is_off_hears_nothing_of_what_is_changed() {
         let (mut owner, ordered, _rest) = owner();
         let change = |owner: &mut Owner, layer: &str, panel: &str| {
