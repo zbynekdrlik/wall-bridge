@@ -4,7 +4,7 @@
 //! picture goes on behind a gap, and nothing is drawn there.
 
 use crate::show::rename;
-use crate::{Arrangement, CANVAS, Element, Place, SCREEN, Scene};
+use crate::{Arrangement, CANVAS, Element, Place, SCREEN, Scene, Tone};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -60,7 +60,7 @@ pub struct Backdrop {
 }
 
 /// A picture that leaves the computer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Output {
@@ -69,6 +69,17 @@ pub struct Output {
     /// It shows the whole stage with every panel at its place, for people.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub overview: bool,
+    /// How its colours are changed, after those of its panels. What an overview shows stays as it is.
+    #[serde(default, skip_serializing_if = "Tone::is_usual")]
+    pub tone: Tone,
+}
+
+impl Output {
+    /// Whether whoever has this one can go on with the other: it has the same name and as many points.
+    fn is_as(&self, other: &Output) -> bool {
+        let of = |output: &Output| (output.size, output.overview);
+        self.name == other.name && of(self) == of(other)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -88,13 +99,9 @@ pub struct Panel {
     /// Where its points are in the outputs. It may be in more than one.
     #[serde(default)]
     pub to: Vec<To>,
-    /// 1 as the scene is, 0 nothing. An overview shows it as the scene is.
-    #[serde(
-        default = "whole",
-        skip_serializing_if = "is_whole",
-        serialize_with = "write_plain"
-    )]
-    pub brightness: f32,
+    /// How its colours are changed. An overview shows it as the scene is.
+    #[serde(default, skip_serializing_if = "Tone::is_usual")]
+    pub tone: Tone,
     /// The outlines of what has lights, when that is not all of it: in parts of its width and height, from
     /// 0 to 1. An outline within another one is a hole.
     #[serde(
@@ -189,21 +196,21 @@ pub struct Spot {
     pub map: Option<Place>,
 }
 
-fn whole() -> f32 {
+pub(crate) fn whole() -> f32 {
     1.0
 }
 
-fn is_whole(number: &f32) -> bool {
+pub(crate) fn is_whole(number: &f32) -> bool {
     *number == 1.0
 }
 
 /// As a person writes it: 0.8 and not 0.800000011920929, which is the same number of this type.
-fn plain(number: f32) -> f64 {
+pub(crate) fn plain(number: f32) -> f64 {
     let text = number.to_string();
     text.parse().unwrap_or(f64::from(number))
 }
 
-fn write_plain<S: Serializer>(number: &f32, to: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn write_plain<S: Serializer>(number: &f32, to: S) -> Result<S::Ok, S::Error> {
     plain(*number).serialize(to)
 }
 
@@ -259,7 +266,7 @@ impl Default for Layout {
                     at: place,
                     turn: Turn::NONE,
                 }],
-                brightness: 1.0,
+                tone: Tone::USUAL,
                 shape: Vec::new(),
             }
         };
@@ -269,6 +276,7 @@ impl Default for Layout {
                 name: output.into(),
                 size: [width as u32, height as u32],
                 overview: false,
+                tone: Tone::USUAL,
             }],
             panels: [("vľavo", 0.0), ("stred", 1.0), ("vpravo", 2.0)]
                 .map(screen)
@@ -300,7 +308,8 @@ pub enum Unfit {
     NoOutput(String, String),
     /// Nothing of the panel lies in its output.
     Beside(String, String),
-    Brightness(String),
+    /// The colours of the panel or the output are changed by numbers that cannot be.
+    Tone(String),
     Shape(String),
     /// The group has a name in it that is no panel and no spot.
     Member(String, String),
@@ -337,7 +346,10 @@ impl fmt::Display for Unfit {
             Unfit::Beside(name, output) => {
                 write!(f, "panel „{name}“ je celý mimo výstupu „{output}“")
             }
-            Unfit::Brightness(name) => write!(f, "jas panela „{name}“ musí byť 0 až 1"),
+            Unfit::Tone(name) => write!(
+                f,
+                "„{name}“ musí mať jas a kontrast 0 až 2 a červenú, zelenú a modrú −1 až 1"
+            ),
             Unfit::Shape(name) => {
                 write!(f, "obrys panela „{name}“ musí mať aspoň tri body od 0 do 1")
             }
@@ -401,7 +413,8 @@ pub struct Window<'a> {
     /// On whole points.
     pub to: Place,
     pub turn: Turn,
-    pub brightness: f32,
+    /// Of the panel, and of its output.
+    pub tones: [Tone; 2],
     /// For people, in an output that shows all of the stage.
     pub is_overview: bool,
 }
@@ -487,6 +500,13 @@ impl Layout {
         points(self.places())
     }
 
+    /// Whether the outputs are the same ones, so that the pictures go on through a change to the other
+    /// stage. How their colours are changed may be another.
+    pub fn goes_on_as(&self, other: &Layout) -> bool {
+        let mut both = self.outputs.iter().zip(&other.outputs);
+        self.outputs.len() == other.outputs.len() && both.all(|(one, other)| one.is_as(other))
+    }
+
     /// So many points a film has across that was made for the map. 0 without a map.
     pub fn map_width(&self) -> u32 {
         let maps = self.panels.iter().filter_map(|panel| panel.map);
@@ -524,7 +544,8 @@ impl Layout {
             let (scale, edge) = self.seen_in(output);
             for panel in &self.panels {
                 let of_it = panel.to.iter().filter(|to| to.output == output.name);
-                let of_it = of_it.map(|to| (to.at, to.turn, panel.brightness, false));
+                let tones = [panel.tone, output.tone];
+                let of_it = of_it.map(|to| (to.at, to.turn, tones, false));
                 let mut places: Vec<_> = of_it.collect();
                 if output.overview {
                     let at = Place::from([
@@ -533,26 +554,28 @@ impl Layout {
                         panel.place.width * scale,
                         panel.place.height * scale,
                     ]);
-                    places.push((at, Turn::NONE, 1.0, true));
+                    places.push((at, Turn::NONE, [Tone::USUAL; 2], true));
                 }
-                windows.extend(places.into_iter().filter_map(
-                    |(at, turn, brightness, is_overview)| {
-                        let (to, part) = inside(&at.on_points(), size)?;
-                        Some(Window {
-                            panel,
-                            from: panel.place.upright(turn).part(part),
-                            map: panel.mapped().upright(turn).part(part),
-                            to: Place {
-                                left: to.left + begin[0],
-                                top: to.top + begin[1],
-                                ..to
-                            },
-                            turn,
-                            brightness,
-                            is_overview,
-                        })
-                    },
-                ));
+                windows.extend(
+                    places
+                        .into_iter()
+                        .filter_map(|(at, turn, tones, is_overview)| {
+                            let (to, part) = inside(&at.on_points(), size)?;
+                            Some(Window {
+                                panel,
+                                from: panel.place.upright(turn).part(part),
+                                map: panel.mapped().upright(turn).part(part),
+                                to: Place {
+                                    left: to.left + begin[0],
+                                    top: to.top + begin[1],
+                                    ..to
+                                },
+                                turn,
+                                tones,
+                                is_overview,
+                            })
+                        }),
+                );
             }
         }
         windows
@@ -575,7 +598,7 @@ impl Layout {
                 map: panel.mapped().part(seen),
                 to,
                 turn: Turn::NONE,
-                brightness: 1.0,
+                tones: [Tone::USUAL; 2],
                 is_overview: true,
             })
         });
@@ -615,6 +638,7 @@ impl Layout {
             name: String::new(),
             size: self.size.map(|side| ((side * scale).round() as u32).max(1)),
             overview: true,
+            tone: Tone::USUAL,
         }
     }
 
@@ -637,7 +661,7 @@ impl Layout {
             place: all,
             map: None,
             to: Vec::new(),
-            brightness: 1.0,
+            tone: Tone::USUAL,
             shape: Vec::new(),
         };
         Layout {
@@ -855,6 +879,9 @@ impl Layout {
             if !output.size.iter().all(|side| (1..=LARGEST).contains(side)) {
                 wrong.push(Unfit::OutputSize(output.name.clone()));
             }
+            if !output.tone.is_right() {
+                wrong.push(Unfit::Tone(output.name.clone()));
+            }
         }
         // Also the one for the page has to fit.
         let points = self.drawn().points();
@@ -942,8 +969,8 @@ impl Layout {
                 wrong.push(Unfit::Beside(name(), to.output.clone()));
             }
         }
-        if !(0.0..=1.0).contains(&panel.brightness) {
-            wrong.push(Unfit::Brightness(name()));
+        if !panel.tone.is_right() {
+            wrong.push(Unfit::Tone(name()));
         }
         let is_part = |[x, y]: &[f32; 2]| (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y);
         let is_outline = |line: &Vec<[f32; 2]>| line.len() >= 3 && line.iter().all(is_part);

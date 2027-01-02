@@ -151,6 +151,11 @@ impl<S: Sender> Live for Pictures<S> {
         }
     }
 
+    /// All of them are followed all the time, so what there is can be seen at once.
+    fn is_ready(&mut self, _: &str) -> bool {
+        true
+    }
+
     fn used(&mut self, work: &wgpu::SubmissionIndex) {
         for one in &mut self.0 {
             one.sender.used(work.clone());
@@ -334,6 +339,7 @@ mod tests {
         ] {
             pictures.look(names, now);
             assert_eq!(told.borrow().looks, looks, "{now}");
+            assert!(pictures.is_ready("klip") && pictures.is_ready("iný"));
         }
         let nothing = card.device.create_command_encoder(&Default::default());
         pictures.used(&card.submit(nothing).unwrap());

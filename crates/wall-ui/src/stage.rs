@@ -19,7 +19,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use photo::OnePhoto;
 use wall_api::{Code, Command, Preset};
-use wall_core::{Layout, Output, Panel, Place, Turn, shade};
+use wall_core::{Layout, Output, Panel, Place, Tone, Turn, shade};
 use web_sys::{Event, File, HtmlInputElement};
 use wstack_look::page::Careful;
 use wstack_state::Failed;
@@ -170,7 +170,7 @@ fn Top() -> impl IntoView {
     let is_test = move || is_test.get() == Some(true);
     let is_off = page.of(|state| Some(state.is_off));
     // With other outputs the wall is dark for a moment.
-    let has_others = edit.of_both(|now, was| now.outputs != was.outputs);
+    let has_others = edit.of_both(|now, was| !now.goes_on_as(was));
     let is_dark = move || is_off.get() == Some(false) && has_others.get();
     view! {
         <Keys edit name="Pódium".to_owned()>
@@ -316,6 +316,48 @@ fn Where(id: Id) -> impl IntoView {
     view! { <Four names=STAGE value set /> }
 }
 
+/// Of a panel or an output that does not look as the others.
+#[component]
+fn Colours(
+    #[prop(into)] tone: Signal<Tone>,
+    /// While a slider goes, too.
+    set: impl Fn(Tone) + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let edit = expect_context::<Edit>();
+    let slide = move |name: &'static str, least: f32, of: fn(&mut Tone) -> &mut f32| {
+        // As people write it, and no more of it than they can see.
+        let value = Signal::derive(move || (*of(&mut tone.get()) * 1000.0).round() / 10.0);
+        let set = move |to: f32| {
+            let mut tone = tone.get_untracked();
+            *of(&mut tone) = to / 100.0;
+            set(tone);
+        };
+        let most = if least < 0.0 { 100.0 } else { 200.0 };
+        view! { <Slide name value least most unit="%" set end=move || edit.end() /> }
+    };
+    view! {
+        {slide("Jas", 0.0, |tone| &mut tone.brightness)}
+        {slide("Kontrast", 0.0, |tone| &mut tone.contrast)}
+        {slide("Červená", -100.0, |tone| &mut tone.colour[0])}
+        {slide("Zelená", -100.0, |tone| &mut tone.colour[1])}
+        {slide("Modrá", -100.0, |tone| &mut tone.colour[2])}
+        <Show when=move || !tone.get().is_usual()>
+            <div class="keys">
+                <button
+                    type="button"
+                    class="ws-button ws-quiet"
+                    on:click=move |_| {
+                        set(Tone::USUAL);
+                        edit.end();
+                    }
+                >
+                    "Farby bez zmeny"
+                </button>
+            </div>
+        </Show>
+    }
+}
+
 #[component]
 fn OnePanel(panel: usize) -> impl IntoView {
     let edit = expect_context::<Edit>();
@@ -328,9 +370,11 @@ fn OnePanel(panel: usize) -> impl IntoView {
             }
         });
     };
-    let brightness = edit.of(move |stage| {
-        let panel = stage.panels.get(panel);
-        panel.map_or(100.0, |panel| (panel.brightness * 100.0).round())
+    let tone = edit.of(move |stage| {
+        stage
+            .panels
+            .get(panel)
+            .map_or(Tone::USUAL, |panel| panel.tone)
     });
     let map = edit.of(move |stage| stage.panels.get(panel).and_then(|panel| panel.map));
     let has_map = Memo::new(move |_| map.get().is_some());
@@ -368,14 +412,8 @@ fn OnePanel(panel: usize) -> impl IntoView {
                 <Name id />
                 <h3>"Kde visí na pódiu"</h3>
                 <Where id />
-                <Slide
-                    name="Jas"
-                    value=brightness
-                    most=100.0
-                    unit="%"
-                    set=move |to| change(&|panel| panel.brightness = to / 100.0)
-                    end=move || edit.end()
-                />
+                <h3>"Farby"</h3>
+                <Colours tone set=move |to| change(&|panel| panel.tone = to) />
                 <h3>"Kde sú jeho body vo výstupoch"</h3>
                 <For
                     each=move || 0..many.get()
@@ -581,6 +619,13 @@ fn OneOutput(output: usize) -> impl IntoView {
     let name = Memo::new(move |_| of.get().map(|output| output.name).unwrap_or_default());
     let size = Memo::new(move |_| of.get().map_or([1, 1], |output| output.size));
     let is_overview = Memo::new(move |_| of.get().is_some_and(|output| output.overview));
+    let tone = Memo::new(move |_| of.get().map_or(Tone::USUAL, |output| output.tone));
+    let set_tone = move |to: Tone| {
+        edit.touch(|stage| {
+            let output = stage.outputs.get_mut(output);
+            output.into_iter().for_each(|output| output.tone = to);
+        });
+    };
     let change = move |how: &dyn Fn(&mut Output)| {
         edit.change(|stage| stage.outputs.get_mut(output).into_iter().for_each(how));
     };
@@ -635,6 +680,12 @@ fn OneOutput(output: usize) -> impl IntoView {
                 value=is_overview
                 set=move |on| change(&|output| output.overview = on)
             />
+            <Show when=move || !is_overview.get()>
+                <details open=!tone.get_untracked().is_usual()>
+                    <summary>"Farby výstupu"</summary>
+                    <Colours tone set=set_tone />
+                </details>
+            </Show>
             <div class="ws-foot">
                 <Careful
                     label="Odstrániť výstup"

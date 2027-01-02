@@ -1,7 +1,7 @@
 //! Presets of Arena's Advanced Output, as Arena writes them but with less around, and the stages of them.
 
 use wall_arena::{ArenaError, stage};
-use wall_core::{Layout, Output, Place};
+use wall_core::{Layout, Output, Place, Tone};
 
 /// What a slice is made of: its name, and its place in the composition and in the output.
 type Slice<'a> = (&'a str, [f32; 4], [f32; 4]);
@@ -117,6 +117,7 @@ fn output(name: &str, size: [u32; 2], overview: bool) -> Output {
         name: name.into(),
         size,
         overview,
+        tone: Tone::USUAL,
     }
 }
 
@@ -140,7 +141,7 @@ fn panels_hang_where_the_view_has_them() {
     let stripe = named(layout, "PAS");
     assert_eq!(stripe.place, Place::from([480.0, 0.0, 50.0, 300.0]));
     assert_eq!(stripe.to[0].at, Place::from([1792.0, 256.0, 128.0, 768.0]));
-    assert_eq!((stripe.brightness, left.brightness), (0.8, 1.0));
+    assert_eq!((stripe.tone.brightness, left.tone.brightness), (0.8, 1.0));
     // The one that showed people the stage still does. The others are as large as they were, also where a
     // slice goes over the edge: there Arena cut it too.
     assert_eq!(
@@ -368,11 +369,6 @@ fn what_cannot_be_taken_over_is_told() {
                 "",
             ),
         ),
-        (
-            "Contrast",
-            2,
-            slice_with(one, r#"<ParamRange name="Contrast" value="0.1" />"#, ""),
-        ),
         ("obdĺžnik", 1, slice(one).replace("Slice", "Polygon")),
         ("miesto", 1, slice(one).replace("OutputRect", "Other")),
     ] {
@@ -395,7 +391,7 @@ fn what_cannot_be_taken_over_is_told() {
 
 /// Arena keeps what was set back to nothing with a little beside it.
 #[test]
-fn a_setting_is_told_only_when_it_changes_something() {
+fn the_colours_of_a_slice_and_of_a_screen_are_taken_as_they_were() {
     let read = |value: &str| {
         let set = |name: &str| format!(r#"<ParamRange name="{name}" value="{value}" />"#);
         let all = ["Brightness", "Contrast", "Red", "Green", "Blue"]
@@ -409,21 +405,49 @@ fn a_setting_is_told_only_when_it_changes_something() {
         )]);
         let usual = r#"<ParamRange name="Opacity" value="1" />"#;
         let read = stage(&file.replacen(usual, &format!("{usual}{all}"), 1)).unwrap();
-        assert_eq!(named(&read.layout, "LED").brightness, 1.0);
-        read.notes
+        assert_eq!((read.notes, read.layout.check()), (vec![], vec![]));
+        let panel = named(&read.layout, "LED").tone;
+        assert_eq!(read.layout.outputs[0].tone, panel);
+        panel
     };
-    assert_eq!(read("0.001"), [""; 0]);
-    let notes = read("0.2");
-    assert_eq!(notes.len(), 10, "{notes:?}");
-    for (whose, what) in [
-        ("výstup „A“", "väčší jas"),
-        ("výstup „A“", "Green"),
-        ("„LED“", "väčší jas"),
-        ("„LED“", "Green"),
-    ] {
-        let is_it = |note: &&String| note.starts_with(whose) && note.contains(what);
-        assert_eq!(notes.iter().filter(is_it).count(), 1, "{whose} {what}");
-    }
+    let of = |by: f32, more: f32| Tone {
+        brightness: by,
+        contrast: by,
+        colour: [more; 3],
+    };
+    assert_eq!(read("0.001"), Tone::USUAL);
+    assert_eq!(read("-0.001"), Tone::USUAL);
+    assert_eq!(read("0.2"), of(1.2, 0.2));
+    assert_eq!(read("-0.0596"), of(0.94, -0.06));
+    assert_eq!(read("-1"), of(0.0, -1.0));
+    // It cannot be, but the stage has to be one that can.
+    assert_eq!(read("1.5"), of(2.0, 1.0));
+}
+
+/// A wall and a television beside it that look alike only when each gets its own colours.
+#[test]
+fn the_same_slice_with_other_colours_is_a_panel_of_its_own() {
+    let whole = [0.0, 0.0, 200.0, 100.0];
+    let blue = r#"<ParamRange name="Blue" value="0.1" />"#;
+    let on = |name: &str, settings: &str| {
+        screen(
+            name,
+            NDI,
+            &[slice_with(("LED", whole, whole), settings, "")],
+        )
+    };
+    let read = stage(&preset(&[on("A", ""), on("B", blue), on("C", "")])).unwrap();
+    let panels = read.layout.panels.iter();
+    let panels = panels.map(|panel| {
+        let to: Vec<_> = panel.to.iter().map(|to| &*to.output).collect();
+        (&*panel.name, to.concat(), panel.tone.colour[2])
+    });
+    let panels: Vec<_> = panels.collect();
+    assert_eq!(
+        panels,
+        [("LED", "AC".into(), 0.0), ("LED 2", "B".into(), 0.1)]
+    );
+    assert!(read.notes.len() == 1 && read.notes[0].contains("„LED 2“"));
 }
 
 #[test]
@@ -633,7 +657,7 @@ fn an_output_does_not_grow_with_what_goes_over_both_edges() {
 
 /// Twice as dark: the output and the panel on it.
 #[test]
-fn an_output_that_was_darker_makes_its_panels_darker() {
+fn an_output_and_a_panel_on_it_are_darker_each_by_itself() {
     let whole = [0.0, 0.0, 200.0, 100.0];
     let darker = r#"<ParamRange name="Brightness" value="-0.2" />"#;
     let file = preset(&[screen(
@@ -647,8 +671,7 @@ fn an_output_that_was_darker_makes_its_panels_darker() {
         1,
     );
     let read = stage(&file).unwrap();
-    assert_eq!(
-        (named(&read.layout, "LED").brightness, read.notes),
-        (0.4, Vec::new())
-    );
+    let tones = [named(&read.layout, "LED").tone, read.layout.outputs[0].tone];
+    assert_eq!(tones.map(|tone| tone.brightness), [0.8, 0.5]);
+    assert_eq!(read.notes, [""; 0]);
 }

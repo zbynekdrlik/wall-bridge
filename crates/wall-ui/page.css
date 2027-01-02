@@ -131,6 +131,8 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .slide { display: grid; grid-template-columns: minmax(70px, auto) 1fr 52px; gap: 12px; align-items: center; margin-top: 12px; color: var(--soft); font-size: var(--text-base); }
 .slide input { width: 100%; height: 28px; margin: 0; accent-color: var(--accent); }
 .slide output { text-align: right; font-variant-numeric: tabular-nums; }
+details { margin-top: 12px; }
+summary { min-height: 32px; color: var(--soft); font-size: var(--text-base); line-height: 32px; cursor: pointer; }
 .layer { margin-top: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .points { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 .points p { display: flex; align-items: center; justify-content: space-between; margin: 0; font-size: var(--text-base); }

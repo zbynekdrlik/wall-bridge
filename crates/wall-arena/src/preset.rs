@@ -10,7 +10,7 @@
 use crate::ArenaError;
 use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
-use wall_core::{Layout, Output, Panel, Place, Spot, To, Turn};
+use wall_core::{Layout, Output, Panel, Place, Spot, To, Tone, Turn};
 
 /// What a slice shows when it shows the composition, and not one of its layers.
 const COMPOSITION: &str = "0:1";
@@ -35,6 +35,7 @@ struct Screen {
     device: Option<String>,
     size: Option<[u32; 2]>,
     is_on: bool,
+    tone: Tone,
     /// Those that show something.
     slices: Vec<Slice>,
     /// Those that are switched off.
@@ -55,7 +56,7 @@ struct Slice {
     from: Place,
     to: Place,
     turn: Turn,
-    brightness: f32,
+    tone: Tone,
     shape: Vec<Vec<[f32; 2]>>,
 }
 
@@ -102,6 +103,7 @@ pub fn stage(text: &str) -> Result<Stage, ArenaError> {
             name: view.name.clone(),
             size: view.size.unwrap_or(USUAL),
             overview: true,
+            tone: Tone::USUAL,
         });
     }
     let mut layout = Layout {
@@ -228,21 +230,8 @@ fn screen(node: Node) -> Screen {
     });
     let device = device.filter(|one| !one.has_tag_name("OutputDeviceVirtual"));
     let mut notes = Vec::new();
-    for (setting, usual) in [
-        ("Opacity", 1.0),
-        ("Contrast", 0.0),
-        ("Red", 0.0),
-        ("Green", 0.0),
-        ("Blue", 0.0),
-    ] {
-        if number(node, setting).is_some_and(|is| (is - usual).abs() > 1e-3) {
-            notes.push(format!("výstup „{name}“ mal v Arene zmenené {setting}"));
-        }
-    }
-    if number(node, "Brightness").is_some_and(|is| is > 1e-3) {
-        notes.push(format!(
-            "výstup „{name}“ mal v Arene väčší jas, prevzatý je bez neho"
-        ));
+    if number(node, "Opacity").is_some_and(|is| (is - 1.0).abs() > NOTHING) {
+        notes.push(format!("výstup „{name}“ mal v Arene zmenené Opacity"));
     }
     let (mut slices, mut off) = (Vec::new(), Vec::new());
     let layers = child(node, "layers")
@@ -251,9 +240,8 @@ fn screen(node: Node) -> Screen {
     for one in layers.filter(|one| one.is_element()) {
         if param(one, "Enabled") == Some("0") {
             off.extend(slice(one, name, &mut Vec::new()));
-        } else if let Some(mut slice) = slice(one, name, &mut notes) {
-            slice.brightness *= brightness(node);
-            slices.push(slice);
+        } else {
+            slices.extend(slice(one, name, &mut notes));
         }
     }
     Screen {
@@ -261,15 +249,27 @@ fn screen(node: Node) -> Screen {
         device: device.map(|one| one.attribute("name").unwrap_or_default().to_string()),
         size,
         is_on: param(node, "Enabled") != Some("0"),
+        tone: tone(node),
         slices,
         off,
         notes,
     }
 }
 
-/// Of a screen or a slice. It goes from -1 to 1 there.
-fn brightness(node: Node) -> f32 {
-    (1.0 + number(node, "Brightness").unwrap_or(0.0)).clamp(0.0, 1.0)
+/// Arena keeps what was set back to nothing with so much beside it.
+const NOTHING: f32 = 1e-3;
+
+/// Of a screen or a slice. All of it goes from -1 to 1 there, and is nothing when nothing is changed.
+fn tone(node: Node) -> Tone {
+    let more = |name: &str| {
+        let is = number(node, name).filter(|is| is.abs() > NOTHING);
+        is.map_or(0.0, |is| (is.clamp(-1.0, 1.0) * 1000.0).round() / 1000.0)
+    };
+    Tone {
+        brightness: 1.0 + more("Brightness"),
+        contrast: 1.0 + more("Contrast"),
+        colour: ["Red", "Green", "Blue"].map(more),
+    }
 }
 
 fn slice(node: Node, screen: &str, notes: &mut Vec<String>) -> Option<Slice> {
@@ -303,20 +303,12 @@ fn slice(node: Node, screen: &str, notes: &mut Vec<String>) -> Option<Slice> {
     if from.is_mirrored != to.is_mirrored || is_flipped {
         note("bol v Arene zrkadlovo obrátený, prevzatý je bez toho");
     }
-    if number(node, "Brightness").is_some_and(|is| is > 1e-3) {
-        note("mal v Arene väčší jas, prevzatý je bez neho");
-    }
-    for setting in ["Contrast", "Red", "Green", "Blue"] {
-        if number(node, setting).is_some_and(|is| is.abs() > 1e-3) {
-            note(&format!("mal v Arene zmenené {setting}"));
-        }
-    }
     Some(Slice {
         name: name.into(),
         from: rounded(from.place, 10.0),
         to: to.place,
         turn: Turn::new(((from.turn - to.turn) * 100.0).round() / 100.0)?,
-        brightness: brightness(node),
+        tone: tone(node),
         shape: node
             .children()
             .filter(|one| one.has_tag_name("SliceMask"))
@@ -426,7 +418,8 @@ fn view(screens: &[Screen]) -> Option<usize> {
     views.max().map(|(_, index)| index)
 }
 
-/// A slice with the same name that shows the same on several screens is one panel.
+/// A slice with the same name that shows the same on several screens is one panel, when it is meant to
+/// look the same there.
 fn panels<'a>(screens: impl IntoIterator<Item = &'a Screen>) -> Vec<Panel> {
     let mut panels: Vec<Panel> = Vec::new();
     for screen in screens.into_iter().filter(|one| one.goes_out()) {
@@ -437,7 +430,9 @@ fn panels<'a>(screens: impl IntoIterator<Item = &'a Screen>) -> Vec<Panel> {
                 turn: slice.turn,
             };
             let is_it = |one: &&mut Panel| {
-                one.name == slice.name && is_near(&one.place, &slice.from, NEAR_BY_NAME)
+                one.name == slice.name
+                    && one.tone == slice.tone
+                    && is_near(&one.place, &slice.from, NEAR_BY_NAME)
             };
             if let Some(panel) = panels.iter_mut().find(is_it) {
                 panel.to.push(to);
@@ -448,7 +443,7 @@ fn panels<'a>(screens: impl IntoIterator<Item = &'a Screen>) -> Vec<Panel> {
                 place: slice.from,
                 map: None,
                 to: vec![to],
-                brightness: (slice.brightness * 1000.0).round() / 1000.0,
+                tone: slice.tone,
                 shape: slice.shape.clone(),
             });
         }
@@ -541,6 +536,7 @@ fn output(screen: &mut Screen, notes: &mut Vec<String>) -> Option<Output> {
         name: name.clone(),
         size,
         overview: false,
+        tone: screen.tone,
     })
 }
 

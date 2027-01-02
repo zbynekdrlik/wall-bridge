@@ -13,9 +13,7 @@ pub trait Live {
     fn newest(&mut self, name: &str) -> Newest;
     /// A scene that comes will show this one. True when it need not wait for it, and until then it is
     /// asked before each picture.
-    fn is_ready(&mut self, _name: &str) -> bool {
-        true
-    }
+    fn is_ready(&mut self, name: &str) -> bool;
     /// This work draws what [`Live::newest`] gave since the last time.
     fn used(&mut self, work: &wgpu::SubmissionIndex);
 }

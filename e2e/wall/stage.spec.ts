@@ -160,6 +160,44 @@ test("panels are laid out over a photo of the stage, which no panel shows", asyn
   await standAsInTheHall(page, hall);
 });
 
+test("a panel and an output get colours of their own, and the wall goes on", async ({ page }) => {
+  await page.goto("/");
+  const { stage: hall } = await state(page);
+  await command(page, "start", { scene: "oznamy" });
+  await expectColour(page, onTheWall, RED);
+  await press(page, "Pódium");
+  await part(page, "Čo je na pódiu").getByRole("button", { name: /^stred/ }).click();
+  const panel = part(page, "Panel");
+  await expect(panel.getByRole("button", { name: "Farby bez zmeny" })).toHaveCount(0);
+  await panel.getByLabel("Zelená").fill("60");
+  await panel.getByLabel("Jas").fill("50");
+  // The outputs are the same ones, so nothing goes dark.
+  await expect(page.getByText("stena na chvíľu zhasne")).toHaveCount(0);
+  await save(page);
+  await expectColour(page, onTheWall, [128, 77, 0], [0.5, 0.5]);
+  await expectColour(page, onTheWall, RED);
+
+  // An output changes what comes of all its panels.
+  const output = page.getByRole("group", { name: "Výstup stena" }).last();
+  await output.getByText("Farby výstupu").click();
+  await output.getByLabel("Modrá").fill("100");
+  await output.getByLabel("Kontrast").fill("50");
+  await expect(page.getByText("stena na chvíľu zhasne")).toHaveCount(0);
+  await save(page);
+  await expectColour(page, onTheWall, [191, 64, 255]);
+  await expectColour(page, onTheWall, [128, 102, 255], [0.5, 0.5]);
+  const now = (await state(page)).stage;
+  expect(now.panel[1].tone).toEqual({ brightness: 0.5, colour: [0, 0.6, 0] });
+  expect(now.output[0].tone).toEqual({ contrast: 0.5, colour: [0, 0, 1] });
+
+  await panel.getByRole("button", { name: "Farby bez zmeny" }).click();
+  await expect(panel.getByLabel("Zelená")).toHaveValue("0");
+  await output.getByRole("button", { name: "Farby bez zmeny" }).click();
+  await save(page);
+  await expectColour(page, onTheWall, RED, [0.5, 0.5]);
+  expect((await state(page)).stage).toEqual(hall);
+});
+
 type Saved = { key: string; scene: { fade: number; element: object[] } };
 const oznamy = async (page: Page) =>
   (await state(page)).scenes.find((one: Saved) => one.key === "oznamy").scene;

@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_core::{
     Backdrop, Blend, Colour, Element, Fit, Flip, Gradient, How, Layer, Layout, Look, Mask, Mix,
-    Move, Of, OfLayer, Paint, Place, Said, Scene, Shadow, Source, Stage, Style, Words,
+    Move, Of, OfLayer, Output, Paint, Panel, Place, Said, Scene, Shadow, Source, Stage, Step,
+    Style, To, Tone, Turn, Words, steps,
 };
 use wall_draw::{FORMAT, Newest, Stills, Wall};
 
@@ -986,7 +987,7 @@ fn letters_are_painted_as_fine_as_the_panel_that_shows_them_largest() {
 #[test]
 fn a_panel_has_its_brightness_and_its_shape_but_people_see_the_scene_as_it_is() {
     let mut layout = apart();
-    layout.panels[0].brightness = 0.5;
+    layout.panels[0].tone.brightness = 0.5;
     // Without its right half.
     layout.panels[1].shape = vec![vec![[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]]];
     let still = still_on(layout, &[colour("farba", WHITE, [0.0, 0.0, 1000.0, 400.0])]);
@@ -999,6 +1000,100 @@ fn a_panel_has_its_brightness_and_its_shape_but_people_see_the_scene_as_it_is() 
     // There is no light there, so nobody sees one.
     near(still.pixel(340, 360), WHITE, 0);
     near(still.pixel(360, 360), BLACK, 0);
+}
+
+/// Every setting once on a panel, and once on an output.
+#[test]
+fn panels_and_outputs_have_their_colours_to_a_point_or_two() {
+    let tones = [
+        [0.5, 1.0, 0.0, 0.0, 0.0],
+        [0.6, 1.053, 0.0, 0.0, 0.0],
+        [1.0, 0.7, 0.0, 0.0, 0.0],
+        [0.5, 1.5, 0.5, 0.0, -0.3],
+        [1.3, 0.5, 0.3, -0.3, 0.0],
+        [0.7, 1.5, -0.3, 0.3, 0.1],
+        [1.5, 1.5, 0.2, 0.0, -0.2],
+        [1.0, 1.5, 0.4, -0.4, 0.0],
+        [1.0, 1.0, -1.0, 1.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0, 1.0],
+        [2.0, 2.0, 0.0, -0.1, 0.0],
+    ];
+    let tones = tones.map(|[brightness, contrast, red, green, blue]| Tone {
+        brightness,
+        contrast,
+        colour: [red, green, blue],
+    });
+    let many = tones.len();
+    let output = |name: String, height, tone| Output {
+        name,
+        size: [50, height],
+        overview: false,
+        tone,
+    };
+    let mut layout = Layout::plain([50.0, 10.0]);
+    let usual = layout.panels[0].clone();
+    let strip = |number: usize| Place::from([0.0, number as f32 * 10.0, 50.0, 10.0]);
+    let to = |output: String, at| To {
+        output,
+        at,
+        turn: Turn::NONE,
+    };
+    let own = tones.iter().enumerate().map(|(number, tone)| Panel {
+        name: format!("panel {number}"),
+        to: vec![to("panely".into(), strip(number))],
+        tone: *tone,
+        ..usual.clone()
+    });
+    layout.panels = own.collect();
+    let name = |number: usize| format!("výstup {number}");
+    layout.panels.push(Panel {
+        name: "všade".into(),
+        to: (0..many).map(|one| to(name(one), strip(0))).collect(),
+        ..usual
+    });
+    layout.outputs = vec![output("panely".into(), 10 * many as u32, Tone::USUAL)];
+    let outputs = tones.iter().enumerate();
+    (layout.outputs).extend(outputs.map(|(number, tone)| output(name(number), 10, *tone)));
+
+    let greys = [0, 32, 96, 160, 255];
+    let elements: Vec<_> = (greys.iter().enumerate())
+        .map(|(number, grey)| {
+            let place = [number as f32 * 10.0, 0.0, 10.0, 10.0];
+            colour(&format!("sivá {number}"), [*grey; 4], place)
+        })
+        .collect();
+    let begins: Vec<_> = layout.places().map(|(begin, _)| begin).collect();
+    let still = still_on(layout, &elements);
+    let wanted = |steps: &[Step], grey: u8| {
+        let mut is = [f32::from(grey) / 255.0; 3];
+        for step in steps {
+            is = [0, 1, 2].map(|one| (is[one] * step.times[one] + step.plus[one]).clamp(0.0, 1.0));
+        }
+        let [red, green, blue] = is.map(|is| (is * 255.0).round() as u8);
+        [red, green, blue, 255]
+    };
+    for (number, tone) in tones.into_iter().enumerate() {
+        for (column, grey) in greys.into_iter().enumerate() {
+            let x = column as u32 * 10 + 5;
+            let [left, top] = begins[0];
+            let panel = still.pixel(left + x, top + number as u32 * 10 + 5);
+            near(panel, wanted(&steps(tone, Tone::USUAL), grey), 2);
+            let [left, top] = begins[1 + number];
+            let output = still.pixel(left + x, top + 5);
+            near(output, wanted(&steps(Tone::USUAL, tone), grey), 2);
+        }
+    }
+}
+
+/// A shape is there so that nothing shines where there are no lights.
+#[test]
+fn a_panel_that_is_made_lighter_is_still_dark_where_it_has_no_lights() {
+    let mut layout = apart();
+    layout.panels[0].shape = vec![vec![[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]]];
+    layout.panels[0].tone.colour = [0.0, 0.5, 0.0];
+    let still = still_on(layout, &[colour("farba", RED, [0.0, 0.0, 1000.0, 400.0])]);
+    near(still.pixel(50, 50), [255, 128, 0, 255], 1);
+    near(still.pixel(150, 50), BLACK, 0);
 }
 
 #[test]
@@ -1134,7 +1229,7 @@ fn four_ways() -> Layout {
             { output = "270", at = [0, 0, 100, 200], turn = 270 },
             { output = "kus", at = [-30, -20, 100, 200], turn = 90 },
         ]
-        brightness = 0.7
+        tone = { brightness = 0.7 }
         shape = [[[0, 0], [1, 0], [1, 1], [0.1, 1]], [[0.8, 0.1], [0.9, 0.1], [0.9, 0.6]]]
     "#;
     toml::from_str(stage).unwrap()

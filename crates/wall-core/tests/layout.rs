@@ -1,7 +1,9 @@
 //! A stage with panels that hang apart: what of a scene is on which of them, and where.
 
 use std::sync::Arc;
-use wall_core::{LARGEST, Laid, Layout, Look, Output, Place, Scene, Stage, Turn, Unfit, Wrong};
+use wall_core::{
+    LARGEST, Laid, Layout, Look, Output, Place, Scene, Stage, Tone, Turn, Unfit, Wrong,
+};
 
 /// A part of a stage that there was: two wings far from the middle, and a stripe above it. The films for it
 /// were made for a map without gaps.
@@ -35,7 +37,7 @@ name = "pás"
 place = [600, 120, 700, 50]
 map = [1289, 0, 1792, 128]
 to = [{ output = "stred", at = [0, 512, 1792, 128] }]
-brightness = 0.8
+tone = { brightness = 0.8 }
 
 [[panel]]
 name = "stred"
@@ -94,7 +96,8 @@ fn a_stage_is_read_as_it_is_written() {
     let middle = &layout.panels[2];
     assert_eq!(middle.place, place([650.0, 250.0, 600.0, 200.0]));
     assert_eq!(middle.map, Some(place([1289.0, 320.0, 1792.0, 512.0])));
-    assert_eq!((middle.brightness, layout.panels[1].brightness), (1.0, 0.8));
+    assert_eq!(middle.tone, Tone::USUAL);
+    assert_eq!(layout.panels[1].tone.brightness, 0.8);
     assert_eq!(middle.shape[1], [[0.4, 0.4], [0.6, 0.4], [0.5, 0.6]]);
     let text = toml::to_string(&layout).unwrap();
     assert_eq!(toml::from_str::<Layout>(&text).unwrap(), layout, "{text}");
@@ -323,6 +326,7 @@ fn what_cannot_be_right_with_a_stage_is_named() {
             name: number.to_string(),
             size: [LARGEST / 2, LARGEST - 340],
             overview: false,
+            tone: Tone::USUAL,
         });
         stage.outputs = outputs.collect();
         stage.check()
@@ -360,12 +364,12 @@ fn what_cannot_be_right_with_a_stage_is_named() {
         assert_eq!(beside, [Unfit::Beside(at("pás"), at("stred"))]);
     }
     assert_eq!(
-        wrong(|l| l.panels[1].brightness = -0.1),
-        [Unfit::Brightness(at("pás"))]
+        wrong(|l| l.panels[1].tone.brightness = -0.1),
+        [Unfit::Tone(at("pás"))]
     );
     assert_eq!(
-        wrong(|l| l.panels[1].brightness = f32::NAN),
-        [Unfit::Brightness(at("pás"))]
+        wrong(|l| l.panels[1].tone.brightness = f32::NAN),
+        [Unfit::Tone(at("pás"))]
     );
     for shape in [
         wrong(|l| _ = l.panels[2].shape[0].drain(2..)),
@@ -534,6 +538,7 @@ fn outputs(sizes: &[[u32; 2]]) -> Layout {
         name: number.to_string(),
         size: *size,
         overview: false,
+        tone: Tone::USUAL,
     });
     Layout {
         outputs: outputs.collect(),
@@ -712,5 +717,5 @@ fn a_part_of_the_stage_has_the_panels_where_they_hang() {
         ),
     ];
     assert_eq!(found, wanted);
-    assert!(windows.iter().all(|one| one.brightness == 1.0));
+    assert!(windows.iter().all(|one| one.tones == [Tone::USUAL; 2]));
 }

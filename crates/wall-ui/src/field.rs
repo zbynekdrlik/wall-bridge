@@ -113,11 +113,14 @@ pub fn Number(
     }
 }
 
-/// A number from nothing to `most`, which goes with the finger until it is let go.
+/// A number from `least` to `most`, which goes with the finger until it is let go.
 #[component]
 pub fn Slide(
     name: &'static str,
     #[prop(into)] value: Signal<f32>,
+    /// Nothing, when it is not said.
+    #[prop(optional)]
+    least: f32,
     most: f32,
     /// Stands behind the number.
     unit: &'static str,
@@ -129,7 +132,7 @@ pub fn Slide(
             <span>{name}</span>
             <input
                 type="range"
-                min="0"
+                min=least
                 max=most
                 prop:value=move || value.get().to_string()
                 on:input=move |event| {

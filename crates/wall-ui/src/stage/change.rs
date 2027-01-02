@@ -7,7 +7,7 @@ use crate::words::free;
 use std::ops::{Deref, DerefMut};
 use wall_api::{Command, State};
 use wall_core::{
-    Arrangement, Colour, Element, Layout, Output, Panel, Part, Place, Source, Spot, To, Turn,
+    Arrangement, Colour, Element, Layout, Output, Panel, Part, Place, Source, Spot, To, Tone, Turn,
 };
 
 /// A stage while somebody lays it out.
@@ -500,7 +500,7 @@ pub fn add_panel(stage: &mut Layout) -> Id {
         place,
         map: None,
         to: Vec::new(),
-        brightness: 1.0,
+        tone: Tone::USUAL,
         shape: Vec::new(),
     });
     let panel = stage.panels.len() - 1;
@@ -549,6 +549,7 @@ pub fn add_output(stage: &mut Layout) {
         name: free("Výstup", is_taken),
         size: [1920, 1080],
         overview: false,
+        tone: Tone::USUAL,
     };
     stage.outputs.push(output);
 }

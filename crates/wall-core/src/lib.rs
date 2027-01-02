@@ -15,6 +15,7 @@ mod said;
 mod scene;
 mod show;
 mod stage;
+mod tone;
 
 pub use arrangement::{Arrangement, Part};
 pub use day::{Day, NoDay};
@@ -29,6 +30,7 @@ pub use said::Said;
 pub use scene::{Element, Fit, Paint, Place, Scene, Source, Vignette, Words, Wrong};
 pub use show::{Change, Layer, Show, Swap, behind, in_order, is_key, key_for};
 pub use stage::{Shown, Stage, is_alike};
+pub use tone::{Step, Tone, steps};
 
 /// A screen of the wall in the hall is this wide. Its lengths are in these points, from the top left corner.
 pub const SCREEN: f32 = 860.0;

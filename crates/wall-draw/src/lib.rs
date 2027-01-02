@@ -11,6 +11,7 @@ mod reels;
 mod seen;
 mod shape;
 mod still;
+mod toned;
 mod upright;
 
 use gpu_card::Card;
@@ -700,18 +701,21 @@ fn views(layout: &Layout, pieces: &[Piece]) -> Vec<(Window, Vec<Layer>)> {
     views
 }
 
-/// Takes away what the panels do not show: where they have no lights, and some of it where they are
-/// to be darker.
+/// Makes of the pictures what the panels get: with their own colours, and black where they have no lights.
 fn finish(layout: &Layout, dark: &[Option<Picture>], views: &mut Vec<(Window, Vec<Layer>)>) {
     for (window, dark) in layout.windows().into_iter().zip(dark) {
-        let over_all = |picture| over(picture, window.panel.place, Cut::default());
-        let dark = dark.iter().map(|dark| over_all(dark.clone()));
-        let dimmed = (window.brightness < 1.0).then(|| Layer {
-            share: share(1.0 - window.brightness),
-            ..over_all(Picture::colour([0.0; 3]))
-        });
-        let layers = dark.chain(dimmed);
         let place = &window.panel.place;
+        let dark = dark
+            .iter()
+            .map(|dark| over(dark.clone(), *place, Cut::default()));
+        let [panel, output] = window.tones;
+        let steps = wall_core::steps(panel, output);
+        let toned = steps.iter().flat_map(toned::layers).map(|layer| Layer {
+            place: placed(*place),
+            ..layer
+        });
+        // A panel that is made lighter has still no light where there is none.
+        let layers = toned.chain(dark);
         let layers = layers.map(|one| upright::layer(one, place, window.turn));
         let layers: Vec<Layer> = layers.collect();
         if !layers.is_empty() {
@@ -952,6 +956,7 @@ mod tests {
             name: name.into(),
             size,
             overview: true,
+            tone: Default::default(),
         };
         layout.outputs = vec![output("malý", [400, 100]), output("veľký", [1000, 250])];
         assert_eq!(photo_size(&layout), None);
@@ -1008,7 +1013,7 @@ mod tests {
         let mut views = Vec::new();
         finish(&layout, &[const { None }; 3], &mut views);
         assert!(views.is_empty());
-        layout.panels[1].brightness = 0.75;
+        layout.panels[1].tone.brightness = 0.75;
         finish(&layout, &[const { None }; 3], &mut views);
         let [(window, layers)] = &views[..] else {
             panic!("{} windows", views.len())

@@ -209,7 +209,7 @@ impl Owner {
         if self.power == PowerState::Off {
             return;
         }
-        let told = if last.outputs == stage.outputs {
+        let told = if last.goes_on_as(stage) {
             self.renamed.push_back(renamed.clone());
             self.order(Order::Stand(stage.clone(), renamed))
         } else {
