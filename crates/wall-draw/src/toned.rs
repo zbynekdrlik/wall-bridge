@@ -18,7 +18,8 @@ pub fn layers(step: &Step) -> Vec<Layer> {
     let [less, ..] = step.times.map(|times| 1.0 - times);
     let colour = step.plus.map(|plus| plus / less);
     let is_one = step.times.iter().all(|times| *times == step.times[0]);
-    if is_one && less > 0.0 && colour.iter().all(|one| (0.0..=1.0).contains(one)) {
+    // Without less of it there is no such colour.
+    if is_one && less.is_sign_positive() && colour.iter().all(|one| (0.0..=1.0).contains(one)) {
         // All of it comes nearer to one colour. The card does that without looking at what is there.
         let one = all(colour, Blend::Over);
         return vec![Layer {
@@ -26,20 +27,12 @@ pub fn layers(step: &Step) -> Vec<Layer> {
             ..one
         }];
     }
-    // White becomes this, when it is not beyond black.
-    let white = [0, 1, 2].map(|one| (step.times[one] + step.plus[one]).max(0.0));
-    // What becomes black first, and then white as it is to be.
-    let is_cut = |one: usize| step.plus[one] < 0.0;
-    let burn = [0, 1, 2].map(|one| match is_cut(one) && white[one] > 0.0 {
-        true => white[one] / step.times[one],
-        false => 1.0,
-    });
-    let times = [0, 1, 2].map(|one| match is_cut(one) {
-        true => white[one],
-        false => step.times[one],
-    });
-    let darker = times.map(|times| times.min(1.0));
-    let lighter = times.map(|times| 1.0 - 1.0 / times.max(1.0));
+    // First something becomes black, and white becomes this after it. What is all black has no number for
+    // the first of the two, and needs none.
+    let white = [0, 1, 2].map(|one| (step.times[one] + step.plus[one].min(0.0)).max(0.0));
+    let burn = [0, 1, 2].map(|one| (white[one] / step.times[one]).max(0.0));
+    let darker = white.map(|white| white.min(1.0));
+    let lighter = white.map(|white| 1.0 - 1.0 / white.max(1.0));
     let more = step.plus.map(|plus| plus.max(0.0));
     let all_of = [
         (burn, 1.0, Blend::Burn),

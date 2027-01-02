@@ -230,7 +230,7 @@ fn screen(node: Node) -> Screen {
     });
     let device = device.filter(|one| !one.has_tag_name("OutputDeviceVirtual"));
     let mut notes = Vec::new();
-    if number(node, "Opacity").is_some_and(|is| (is - 1.0).abs() > NOTHING) {
+    if changed(node, "Opacity", 1.0).is_some() {
         notes.push(format!("výstup „{name}“ mal v Arene zmenené Opacity"));
     }
     let (mut slices, mut off) = (Vec::new(), Vec::new());
@@ -259,11 +259,17 @@ fn screen(node: Node) -> Screen {
 /// Arena keeps what was set back to nothing with so much beside it.
 const NOTHING: f32 = 1e-3;
 
+/// By how much a setting is another one than usual.
+fn changed(node: Node, name: &str, usual: f32) -> Option<f32> {
+    let by = number(node, name)? - usual;
+    (by.abs() > NOTHING).then_some(by)
+}
+
 /// Of a screen or a slice. All of it goes from -1 to 1 there, and is nothing when nothing is changed.
 fn tone(node: Node) -> Tone {
     let more = |name: &str| {
-        let is = number(node, name).filter(|is| is.abs() > NOTHING);
-        is.map_or(0.0, |is| (is.clamp(-1.0, 1.0) * 1000.0).round() / 1000.0)
+        let by = changed(node, name, 0.0).unwrap_or(0.0);
+        (by.clamp(-1.0, 1.0) * 1000.0).round() / 1000.0
     };
     Tone {
         brightness: 1.0 + more("Brightness"),
