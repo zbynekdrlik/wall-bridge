@@ -435,6 +435,28 @@ mod tests {
         assert_eq!(number(&[("Speed", 0.0)], &[]), Value::of(20.0));
     }
 
+    /// Recorded in Arena: a logo with these numbers went to one side in ten seconds.
+    #[test]
+    fn a_time_that_somebody_has_set_beside_counts_before_one_in_parts() {
+        let time = |said: f32, usual: f32, own: f32, scale: f32| {
+            let text = format!(
+                r#"<a><Params><ParamRange name="Turn" value="1">
+                    <DurationSource userDuration="{own}" scale="{scale}"/><PhaseSourceTimeline>
+                    <Params><ParamRange name="Max Distance" default="{usual}" value="{said}"/></Params>
+                </PhaseSourceTimeline></ParamRange></Params></a>"#
+            );
+            let document = Document::parse(&text).unwrap();
+            let value = Value::read(document.root_element(), "Turn", 0.0, [0.0, 1.0]);
+            value.goes.map(|goes| goes.time)
+        };
+        assert_eq!(time(0.02778, 2.0, 20.0, 0.00556), Some(20.0));
+        assert_eq!(time(0.0809, 2.0, 30.0, 0.033), Some(30.0));
+        // Here the one beside is as it was from the beginning, and the other one was measured.
+        assert_eq!(time(4.0, 10.0, 10.0, 0.00556), Some(4.0));
+        // Without parts both can be meant, and the nearer one is taken.
+        assert_eq!(time(1.0, 2.0, 3.0, 1.0), Some(1.0));
+    }
+
     #[test]
     fn a_time_in_parts_of_the_range_of_its_number_is_none() {
         let time = |said: f32, beside: &str| {
