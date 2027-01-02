@@ -1,6 +1,6 @@
 import { expect, Page } from "@playwright/test";
 import { execFileSync } from "child_process";
-import { Colour, GREEN, RED, drag, expectColour, standAsInTheHall, state, test } from "./tools";
+import { Colour, GREEN, RED, drag, expectColour, onTheWall, standAsInTheHall, state, test } from "./tools";
 
 const WHOLE = [2580, 360];
 const BLACK: Colour = [0, 0, 0];
@@ -158,4 +158,78 @@ test("panels are laid out over a photo of the stage, which no panel shows", asyn
   await save(page);
   expect((await state(page)).stage.backdrop).toBeUndefined();
   await standAsInTheHall(page, hall);
+});
+
+type Saved = { key: string; scene: { fade: number; element: object[] } };
+const oznamy = async (page: Page) =>
+  (await state(page)).scenes.find((one: Saved) => one.key === "oznamy").scene;
+
+async function command(page: Page, name: string, args: object) {
+  expect((await page.request.post("/api/v1/command", { data: { name, args } })).ok()).toBe(true);
+}
+
+/** The red film of "Oznamy" is on the left panel, and nothing else. */
+async function onTheLeft(page: Page) {
+  const was = await oznamy(page);
+  const red = { ...was.element[0], on: ["vľavo"] } as Record<string, unknown>;
+  delete red.place;
+  const to = { ...was, element: [red, ...was.element.slice(1)] };
+  await command(page, "change", { scenes: { oznamy: { to, was } } });
+  return was;
+}
+
+async function back(page: Page, hall: unknown, scene: unknown) {
+  await standAsInTheHall(page, hall);
+  await command(page, "change", { scenes: { oznamy: { to: scene, was: await oznamy(page) } } });
+}
+
+async function rename(page: Page, to: string) {
+  await press(page, "Pódium");
+  await part(page, "Čo je na pódiu").getByRole("button", { name: /^vľavo/ }).click();
+  await part(page, "Panel").getByLabel("Meno", { exact: true }).fill(to);
+  await part(page, "Panel").getByLabel("Meno", { exact: true }).press("Tab");
+}
+
+test("a scene that is changed and not saved yet can be saved after a panel got another name", async ({ page }) => {
+  await page.goto("/");
+  const { stage: hall } = await state(page);
+  const scene = await onTheLeft(page);
+  await press(page, "Scény");
+  await page.locator(".scene", { hasText: "Oznamy" }).click();
+  const fade = page.getByLabel("Prechod (sekundy)", { exact: true });
+  await fade.fill("3");
+  await fade.press("Tab");
+  await rename(page, "krídlo");
+  await press(page, "Uložiť");
+  await expect.poll(async () => (await oznamy(page)).element[0].on).toEqual(["krídlo"]);
+  // Nobody else is there, so nobody was faster.
+  await press(page, "Scény");
+  await save(page);
+  expect(await oznamy(page)).toMatchObject({ fade: 3, element: [{ on: ["krídlo"] }, {}] });
+  await back(page, hall, scene);
+});
+
+test("who keeps their stage does not take a panel away from the scenes", async ({ page }) => {
+  await page.goto("/");
+  const { stage: hall } = await state(page);
+  const scene = await onTheLeft(page);
+  await command(page, "start", { scene: "oznamy" });
+  await expectColour(page, onTheWall, RED);
+  // One moves a panel and has not saved that yet.
+  await press(page, "Pódium");
+  await part(page, "Čo je na pódiu").getByRole("button", { name: /^stred/ }).click();
+  await part(page, "Panel").getByLabel("Jas").fill("90");
+  // Somebody else gives the left panel another name.
+  const was = (await state(page)).stage;
+  const to = structuredClone(was);
+  to.panel[0].name = "krídlo";
+  await command(page, "stage", { to, was, renamed: { krídlo: "vľavo" } });
+  await expectColour(page, onTheWall, RED);
+  await press(page, "Uložiť");
+  await press(page, "Nechať moje");
+  await expect.poll(async () => (await state(page)).stage.panel[0].name).toBe("vľavo");
+  expect((await oznamy(page)).element[0].on).toEqual(["vľavo"]);
+  expect((await state(page)).troubles).toEqual([]);
+  await expectColour(page, onTheWall, RED);
+  await back(page, hall, scene);
 });

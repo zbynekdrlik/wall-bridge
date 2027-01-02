@@ -91,7 +91,11 @@ impl Layout {
             if one.place.is_none() && one.on.is_empty() {
                 one.on = self.panels.iter().map(|panel| panel.name.clone()).collect();
             }
-            self.put(&one)
+            let laid = self.put(&one).into_iter();
+            laid.map(|laid| Laid {
+                of: element.name.clone(),
+                ..laid
+            })
         });
         parts.collect()
     }

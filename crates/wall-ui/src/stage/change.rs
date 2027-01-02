@@ -2,7 +2,7 @@
 
 use crate::edit::Work;
 use crate::make::{same_place, seen};
-use crate::names::{Names, call, name_before, names_since};
+use crate::names::{Names, Places, call, lose, name_before, names_since, of_what_is_there};
 use crate::words::free;
 use std::ops::{Deref, DerefMut};
 use wall_api::{Command, State};
@@ -11,16 +11,32 @@ use wall_core::{
 };
 
 /// A stage while somebody lays it out.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone)]
 pub struct Laying {
     stage: Layout,
     /// Of what scenes know by its name: since it was saved last.
     renamed: Names,
+    /// What had these names then.
+    places: Places,
+}
+
+/// The names that things had are nothing that could be saved by itself.
+impl PartialEq for Laying {
+    fn eq(&self, other: &Laying) -> bool {
+        self.stage == other.stage
+    }
+}
+
+impl Default for Laying {
+    fn default() -> Laying {
+        Layout::default().into()
+    }
 }
 
 impl From<Layout> for Laying {
     fn from(stage: Layout) -> Laying {
         Laying {
+            places: Places::of(&stage),
             stage,
             renamed: Names::new(),
         }
@@ -61,7 +77,7 @@ impl Work for Laying {
         Command::Stage {
             to: Box::new(self.stage.clone()),
             was: Box::new(was.stage.clone()),
-            renamed: self.renamed.clone(),
+            renamed: of_what_is_there(&self.renamed),
         }
     }
 
@@ -113,7 +129,11 @@ impl Work for Laying {
     }
 
     fn go_on(&mut self, saved: &Laying) {
-        self.renamed = names_since(&self.renamed, &saved.renamed);
+        // What others did before it was saved, and then that.
+        for names in [&saved.places.since(&self.places), &saved.renamed] {
+            self.renamed = names_since(&self.renamed, names);
+        }
+        self.places = Places::of(&saved.stage);
     }
 }
 
@@ -293,8 +313,9 @@ fn forget(stage: &mut Layout, gone: &str) {
 }
 
 /// Of an arrangement it is one part, and with its last one it is gone.
-pub fn remove(stage: &mut Layout, id: Id) {
+pub fn remove(stage: &mut Laying, id: Id) {
     let gone = name(stage, id).map(str::to_owned);
+    let before = Places::of(stage);
     match id {
         Id::Panel(panel) if gone.is_some() => drop(stage.panels.remove(panel)),
         Id::Spot(spot) if gone.is_some() => drop(stage.spots.remove(spot)),
@@ -309,19 +330,26 @@ pub fn remove(stage: &mut Layout, id: Id) {
             let arrangement = stage.arrangements.get_mut(at);
             if let Some(one) = arrangement.filter(|one| part < one.parts.len()) {
                 one.parts.remove(part);
+                if one.parts.is_empty() {
+                    remove_arrangement(stage, at);
+                }
             }
-            stage.arrangements.retain(|one| !one.parts.is_empty());
             return;
         }
         Id::Photo => stage.backdrop = None,
         _ => return,
     }
     gone.into_iter().for_each(|gone| forget(stage, &gone));
+    // With the last thing that they were on, groups and arrangements are gone too.
+    for gone in before.without(&Places::of(stage)) {
+        lose(&mut stage.renamed, gone);
+    }
 }
 
-pub fn remove_arrangement(stage: &mut Layout, at: usize) {
+pub fn remove_arrangement(stage: &mut Laying, at: usize) {
     if at < stage.arrangements.len() {
-        stage.arrangements.remove(at);
+        let gone = stage.arrangements.remove(at);
+        lose(&mut stage.renamed, &gone.name);
     }
 }
 
@@ -689,7 +717,7 @@ mod tests {
 
     #[test]
     fn what_is_gone_is_in_no_arrangement() {
-        let mut stage = Layout::default();
+        let mut stage = Laying::default();
         join(&mut stage, "krídla", "vľavo");
         add_arrangement(&mut stage);
         // A new part is where no other one is.
@@ -726,7 +754,7 @@ mod tests {
 
     #[test]
     fn a_part_lies_over_what_it_is_on_or_where_somebody_puts_it() {
-        let mut stage = Layout::default();
+        let mut stage = Laying::default();
         let at = add_arrangement(&mut stage);
         let is = |stage: &Layout| place(stage, at).map(four);
         assert_eq!(is(&stage), Some([0.0, 0.0, 2580.0, 360.0]));
@@ -771,10 +799,10 @@ mod tests {
 
     #[test]
     fn a_panel_beside_another_gets_points_of_its_own() {
-        let mut stage = Layout {
+        let mut stage = Laying::from(Layout {
             size: [5000.0, 360.0],
             ..Layout::default()
-        };
+        });
         stage.outputs[0].size = [2580, 720];
         // It hangs with its left side above.
         hang(&mut stage, 2, 0, -270.0);
@@ -809,7 +837,7 @@ mod tests {
 
     #[test]
     fn new_things_can_be_saved_as_they_are() {
-        let mut stage = Layout::default();
+        let mut stage = Laying::default();
         add_output(&mut stage);
         add_output(&mut stage);
         assert_eq!(

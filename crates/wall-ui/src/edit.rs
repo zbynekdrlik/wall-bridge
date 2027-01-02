@@ -38,7 +38,8 @@ pub trait Work: Clone + PartialEq + Default + Send + Sync + 'static {
     /// Takes over the parts of `from` in which `one` and `other` are the same.
     fn take(&mut self, from: &Self, one: &Self, other: &Self);
 
-    /// This was saved, and what is done from now on is done to that.
+    /// The server has this now, by what was saved here or by what others did, and what is done from now on
+    /// is done to that. What has another name there is the same still.
     fn go_on(&mut self, saved: &Self);
 }
 
@@ -78,9 +79,13 @@ impl<T: Work> Ours<T> {
     /// What was made here (`mine`) when the server had `told` counts again. What others have made of the
     /// rest since then stays, and when it is the same part once more, the server tells it once more.
     fn insist(&mut self, mine: &T, told: &T) {
+        let [mut mine, mut told] = [mine, told].map(T::clone);
+        for one in [&mut mine, &mut told] {
+            one.go_on(&self.was);
+        }
         let (mut now, mut was) = (mine.clone(), told.clone());
-        now.take(&self.now, mine, told);
-        was.take(&self.was, mine, told);
+        now.take(&self.now, &mine, &told);
+        was.take(&self.was, &mine, &told);
         let before = std::mem::replace(&mut self.now, now);
         self.step(before);
         self.was = was;
@@ -478,6 +483,7 @@ mod tests {
             key: "a".into(),
             scene: wall_core::Scene {
                 name: "A".into(),
+                layer: String::new(),
                 fade: 1.0,
                 order: 1,
                 elements: vec![logo],
@@ -526,8 +532,9 @@ mod tests {
     #[test]
     fn review_who_insists_on_their_stage_takes_the_names_in_the_scenes_back_too() {
         use crate::stage::Laying;
-        let (before, after) = (hall("vľavo"), hall("krídlo"));
-        let mut one = ours_of(Laying::told(&before));
+        let after = hall("krídlo");
+        // As before the server has told anything: it is the stage of the hall.
+        let mut one = Ours::<Laying>::default();
         one.now.panels[1].place.width = 800.0;
         let told = Laying::told(&after);
         one.follow(&told);

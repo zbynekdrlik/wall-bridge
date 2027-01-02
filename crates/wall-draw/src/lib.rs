@@ -680,6 +680,7 @@ mod tests {
         let (place, white) = (Place::from(four), Source::Colour(Colour([255; 3])));
         Laid {
             element: Element::new("biela", white, place),
+            of: "biela".into(),
             place,
             is_mapped,
             on: Vec::new(),

@@ -297,17 +297,28 @@ impl Words {
 /// Stands for the picture of another program.
 const FIELD: Colour = Colour([52, 58, 92]);
 
+/// Gives it its new name, when it has one: by each new name there is the one before.
+pub(crate) fn rename(name: &mut String, names: &BTreeMap<String, String>) {
+    if let Some((new, _)) = names.iter().find(|(_, was)| *was == name) {
+        name.clone_from(new);
+    }
+}
+
+impl Element {
+    /// See [`Scene::rename_places`].
+    pub(crate) fn rename_places(&mut self, names: &BTreeMap<String, String>) {
+        for place in self.on.iter_mut().chain(&mut self.arranged) {
+            rename(place, names);
+        }
+    }
+}
+
 impl Scene {
     /// Panels, spots, groups and arrangements of the stage are called otherwise: by each new name the one
     /// that it had.
     pub fn rename_places(&mut self, names: &BTreeMap<String, String>) {
         for element in &mut self.elements {
-            for place in element.on.iter_mut().chain(&mut element.arranged) {
-                let new = names.iter().find(|(_, was)| *was == place);
-                if let Some((new, _)) = new {
-                    place.clone_from(new);
-                }
-            }
+            element.rename_places(names);
         }
     }
 

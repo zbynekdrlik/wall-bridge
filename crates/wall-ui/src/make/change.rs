@@ -2,7 +2,7 @@
 
 use crate::board::place::around;
 use crate::edit::Work;
-use crate::names::{Names, call, name_before, names_since};
+use crate::names::{Names, Places, call, lose, name_before, names_since, of_what_is_there};
 use crate::words::free;
 use std::collections::{BTreeMap, BTreeSet};
 use wall_api::{Command, State};
@@ -21,6 +21,8 @@ pub struct Making {
     pub show: Show,
     /// By the key of the scene: since it was saved last.
     renamed: BTreeMap<String, Names>,
+    /// What its elements are on is called so.
+    places: Places,
 }
 
 /// An element, at its place in its scene.
@@ -33,7 +35,7 @@ pub struct At {
 /// The names that things had are nothing that could be saved by itself.
 impl PartialEq for Making {
     fn eq(&self, other: &Making) -> bool {
-        self.show == other.show
+        self.show == other.show && self.places == other.places
     }
 }
 
@@ -94,12 +96,13 @@ impl Work for Making {
                 layers: state.made(),
             },
             renamed: BTreeMap::new(),
+            places: Places::of(&state.stage),
         }
     }
 
     fn ask(&self, was: &Making) -> Command {
         Command::Change(Change {
-            renamed: self.renamed.clone(),
+            renamed: self.told_names().collect(),
             ..self.show.since(&was.show)
         })
     }
@@ -169,6 +172,11 @@ impl Work for Making {
     }
 
     fn go_on(&mut self, saved: &Making) {
+        let places = saved.places.since(&self.places);
+        for scene in self.show.scenes.values_mut() {
+            scene.rename_places(&places);
+        }
+        self.places.clone_from(&saved.places);
         let none = Names::new();
         let keys: BTreeSet<&String> = self.renamed.keys().chain(saved.renamed.keys()).collect();
         let names = keys.into_iter().map(|key| {
@@ -211,11 +219,18 @@ impl Making {
         self.show.scenes.get_mut(key)?.elements.get_mut(index)
     }
 
+    /// The new names that the server is told.
+    fn told_names(&self) -> impl Iterator<Item = (String, Names)> {
+        let all = self.renamed.iter();
+        let all = all.map(|(key, names)| (key.clone(), of_what_is_there(names)));
+        all.filter(|(_, names)| !names.is_empty())
+    }
+
     /// What people chose for the days, by the names that the elements have here.
     pub fn days(&self, days: &Days) -> Days {
         let mut days = days.clone();
-        for (key, names) in &self.renamed {
-            days.rename(key, names);
+        for (key, names) in self.told_names() {
+            days.rename(&key, &names);
         }
         days
     }
@@ -442,7 +457,8 @@ impl Making {
         if let Some(scene) = self.show.scenes.get_mut(key)
             && index < scene.elements.len()
         {
-            scene.elements.remove(index);
+            let gone = scene.elements.remove(index);
+            lose(self.renamed.entry(key.into()).or_default(), &gone.name);
         }
     }
 

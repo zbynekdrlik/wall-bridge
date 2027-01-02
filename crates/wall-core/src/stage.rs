@@ -141,10 +141,10 @@ pub fn is_alike(one: &Element, its: &Look, other: &Element, look: &Look) -> bool
         && letters(one, its) == letters(other, look)
 }
 
-/// Both show this film, and the second one comes after the first.
-fn runs_on(one: &Element, other: &Element) -> bool {
-    let is_film = matches!(one.source, Source::File(_));
-    is_film && one.source == other.source && one.name == other.name
+/// Both show this film for one element, and the second one comes after the first, or beside it.
+fn runs_on(one: &Laid, other: &Laid) -> bool {
+    let [its, source] = [one, other].map(|one| &one.element.source);
+    matches!(its, Source::File(_)) && its == source && one.of == other.of
 }
 
 /// How the letters of an element are written, when it has some.
@@ -179,8 +179,12 @@ impl Stage {
         self.bring(scene, &look, at);
     }
 
-    /// The scene knows what is on the next stage by these new names.
+    /// What is on the next stage has these new names there. So it has for the scene, and for all that is
+    /// seen, what leaves too.
     pub fn rename_places(&mut self, names: &BTreeMap<String, String>) {
+        for one in &mut self.ones {
+            one.laid.rename_places(names);
+        }
         if let Some((scene, _)) = &mut self.last {
             scene.rename_places(names);
         }
@@ -237,6 +241,10 @@ impl Stage {
             .iter()
             .map(|one| one.laid.element.name.clone())
             .collect();
+        let films: Vec<(Laid, f64)> = old
+            .iter()
+            .map(|one| (one.laid.clone(), one.since))
+            .collect();
         let veil = if self.is_covered() { 0.0 } else { 1.0 };
         let laid = scene.elements.iter().flat_map(|element| {
             let level = self.level(element);
@@ -269,9 +277,12 @@ impl Stage {
                     false => one.leave(at, time, is_apart),
                 }
             }
-            // The same film in another place or of another look goes on and does not jump.
-            let film = |one: &&One| runs_on(&one.laid.element, element);
-            let since = others.iter().rfind(film).map_or(at, |one| one.since);
+            // The same film in another place or of another look goes on and does not jump, and in one more
+            // place it is where it is in the others.
+            let film = films.iter().filter(|(one, _)| runs_on(one, &laid));
+            let of_it = |(one, _): &&(Laid, f64)| one.element.name == element.name;
+            let film = film.clone().rfind(of_it).or_else(|| film.last());
+            let since = film.map_or(at, |(_, since)| *since);
             self.ones.append(&mut others);
             if same.is_none() {
                 let text = match element.source {
@@ -331,7 +342,7 @@ impl Stage {
             ones.any(|one| {
                 let its = &one.laid.element;
                 let is_it = its.name == element.name && is_alike(its, &one.look, element, look);
-                is_it || runs_on(its, element)
+                is_it || runs_on(&one.laid, laid)
             })
         };
         let laid = self.layout.lay(scene).into_iter();

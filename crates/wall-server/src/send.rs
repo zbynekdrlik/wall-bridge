@@ -40,7 +40,7 @@ pub struct Going {
 }
 
 /// A part of the picture.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Part {
     /// Left and top.
     pub begin: [u32; 2],
@@ -89,7 +89,7 @@ pub struct Others<'a> {
 /// for a picture, and the others do not wait for it.
 pub fn run(
     take: &Receiver<Going>,
-    streams: &[(Part, Stream)],
+    streams: &[(Part, &Stream)],
     others: Others,
 ) -> anyhow::Result<()> {
     thread::scope(|scope| {

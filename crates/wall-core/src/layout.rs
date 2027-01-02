@@ -3,6 +3,7 @@
 //! A scene is laid on the stage, and each panel shows the part of it that lies behind the panel. So a
 //! picture goes on behind a gap, and nothing is drawn there.
 
+use crate::show::rename;
 use crate::{Arrangement, CANVAS, Element, Place, SCREEN, Scene};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
@@ -362,11 +363,29 @@ impl std::error::Error for Unfit {}
 pub struct Laid {
     /// When it is whole in each of several panels, the name has that of the panel in it too.
     pub element: Element,
+    /// How it is called in its scene.
+    pub of: String,
     pub place: Place,
     /// The place is in the map of films and not on the stage.
     pub is_mapped: bool,
     /// The panels that show it. Empty: all of them.
     pub on: Vec<String>,
+}
+
+impl Laid {
+    /// See [`Scene::rename_places`].
+    pub(crate) fn rename_places(&mut self, names: &BTreeMap<String, String>) {
+        for on in &mut self.on {
+            rename(on, names);
+        }
+        let element = &mut self.element;
+        element.rename_places(names);
+        let is_it = |(_, was): &(&String, &String)| element.name.ends_with(&format!(" · {was}"));
+        if let Some((new, was)) = names.iter().find(is_it).filter(|_| element.each) {
+            let last = element.name.len() - was.len();
+            element.name.replace_range(last.., new);
+        }
+    }
 }
 
 /// What of a panel lies in the picture of all outputs: what is in `from` is drawn in `to`. For one that
@@ -695,11 +714,13 @@ impl Layout {
             return self.arrange(element, name);
         }
         let spreads = self.spreads(&element.on);
+        let of = &element.name;
         let laid = |element: Element, place: Place, is_mapped: bool, on: &[&Spread]| {
             // On a spot it is seen wherever there is a panel.
             let is_everywhere = on.iter().any(|one| matches!(one, Spread::Spot(_)));
             let names = on.iter().map(|one| one.name().to_string());
             Laid {
+                of: of.clone(),
                 element,
                 place,
                 is_mapped,

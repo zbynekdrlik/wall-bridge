@@ -7,7 +7,7 @@ use crate::lines::Program;
 use crate::store::{Book, Kept, SaveError, Store};
 use rig_service::PowerState;
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
@@ -78,6 +78,9 @@ pub struct Owner {
     stage: Arc<Layout>,
     /// What the drawing has found wrong.
     found: Vec<Trouble>,
+    /// The new names of each stage that is ordered and not drawn yet: what the drawing tells until then has
+    /// the ones before.
+    renamed: VecDeque<BTreeMap<String, String>>,
 }
 
 impl Owner {
@@ -110,6 +113,7 @@ impl Owner {
             today,
             changes: broadcast::Sender::new(WAITING),
             found: Vec::new(),
+            renamed: VecDeque::new(),
         };
         owner.arrange();
         match owner.power {
@@ -210,6 +214,7 @@ impl Owner {
             return;
         }
         let told = if last.outputs == stage.outputs {
+            self.renamed.push_back(renamed.clone());
             self.order(Order::Stand(stage.clone(), renamed))
         } else {
             self.order(Order::Off).and_then(|()| self.begin())
@@ -454,7 +459,11 @@ impl Owner {
     fn hear(&mut self, news: News) {
         match news {
             News::Panels(is_test) => self.state.is_test = is_test,
-            News::On(started) => {
+            News::Stood => drop(self.renamed.pop_front()),
+            News::On(mut started) => {
+                for names in &self.renamed {
+                    Arc::make_mut(&mut started).scene.rename_places(names);
+                }
                 // The layer may have gone meanwhile.
                 let Some(lane) = self.lane(&started.layer) else {
                     return;
@@ -683,7 +692,7 @@ mod tests {
         let on = owner.state.on.clone().unwrap();
         // Else the page says that the wall has an older scene, and it comes back without the logo after
         // somebody has looked at the test picture.
-        let scene = &owner.on.as_ref().unwrap().scene;
+        let scene = &owner.lanes[0].on.as_ref().unwrap().scene;
         let on = (on.is_behind, scene.elements[0].on.clone());
         assert_eq!(on, (false, vec!["krídlo".to_owned()]));
     }

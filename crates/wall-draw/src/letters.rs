@@ -530,6 +530,7 @@ mod tests {
         );
         let laid = Laid {
             element: wall_core::Element::new("text", colour, place),
+            of: "text".into(),
             place,
             is_mapped: false,
             on: Vec::new(),
