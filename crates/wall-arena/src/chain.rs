@@ -262,11 +262,12 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
             // Without a number it goes to the end, whatever the file says is usual.
             let [right, bottom] = [of("Right", width), of("Bottom", height)];
             let from = |side: f32, all: f32| side - all / 2.0;
+            // Any two sides are between which it is seen, also when they are changed.
             let to = [
-                from(left, width),
-                from(top, height),
-                from(right, width),
-                from(bottom, height),
+                from(left.min(right), width),
+                from(top.min(bottom), height),
+                from(left.max(right), width),
+                from(top.max(bottom), height),
             ];
             note(troubles, seen.lay.cut(to).err());
             if ["Left", "Top", "Right", "Bottom"]
