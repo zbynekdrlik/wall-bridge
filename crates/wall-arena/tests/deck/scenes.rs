@@ -267,6 +267,9 @@ fn what_lies_in_front_or_has_nothing_in_it_cannot_be_shown() {
     ];
     let read = read(&composition(&[], &layers, &[], &clips));
     assert_eq!(read.show.scenes.len(), 1);
+    // A layer in which nothing is left is none.
+    let names = read.show.layers.iter().map(|one| one.name.as_str());
+    assert_eq!(names.collect::<Vec<_>>(), ["c"]);
     assert_eq!(
         read.notes,
         [
@@ -559,6 +562,10 @@ fn a_picture_of_another_shape_is_stretched_and_cropped_as_it_was() {
         (even.crop, even.fit),
         ([0.25, 0.0, 0.25, 0.0], Fit::Stretch)
     );
+    let even = of([400, 200], &[crop([0, 25, 200, 75])]);
+    assert_eq!((even.crop, even.fit), ([0.0; 4], Fit::Cover));
+    let top = of([400, 200], &[crop([0, 25, 200, 100])]);
+    assert_eq!((top.crop, top.fit), ([0.0, 0.25, 0.0, 0.0], Fit::Cover));
     let both = of([400, 200], &[crop([50, 25, 150, 75])]);
     assert_eq!(both.crop, [0.25; 4]);
     // What is cut off again is a part of what was left.
@@ -708,6 +715,29 @@ fn words_of_a_program_are_known_by_the_name_of_their_clip() {
     );
     let (scenes, read) = of("#bible-b");
     assert!(scenes.is_empty() && read.notes.is_empty());
+    // Verses of ProPresenter have only a number, and so have the lines of other texts.
+    for (name, wanted) in [
+        ("miesto #pab-1-a", Some(Words::VersePlace)),
+        ("vers #pab-2-a", Some(Words::Verse)),
+        ("#pab-3-a", Some(Words::VersePlaceEn)),
+        ("#pab-4-a", Some(Words::VerseEn)),
+        ("vers #pab-2-b", None),
+    ] {
+        let (scenes, read) = of(name);
+        let found = scenes.first().map(|one| one.elements[0].source.clone());
+        assert_eq!(found, wanted.map(Source::Words), "{name}");
+        assert_eq!(read.notes, [""; 0], "{name}");
+    }
+    for name in [
+        "Okno #pab-1-a",
+        "Okno #pab-2-a",
+        "Okno #pab-3-a",
+        "Okno #pab-4-a",
+        "Okno #pab-1-b",
+    ] {
+        let (scenes, read) = of(name);
+        assert_eq!((scenes.len(), read.notes.len()), (0, 1), "{name}");
+    }
     let (scenes, read) = of("Okno #pab-9");
     assert!(scenes.is_empty());
     assert_eq!(

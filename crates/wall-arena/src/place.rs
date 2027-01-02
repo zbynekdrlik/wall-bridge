@@ -205,12 +205,12 @@ impl Lay {
         let mut trouble = self.cut(around(self.frame)).err();
         self.slice = None;
         let scale = base.scale();
-        if scale.iter().any(|side| side.abs() < 1e-3) {
+        if !scale.iter().all(|side| (1e-3..).contains(&side.abs())) {
             self.is_gone = true;
             return None;
         }
         for side in [0, 1] {
-            if scale[side] < 0.0 {
+            if scale[side].is_sign_negative() {
                 self.mirror(side);
             }
         }
@@ -294,7 +294,7 @@ impl Lay {
             let all = steps.iter().map(|(_, by)| by[side]);
             let least = all.clone().fold(f32::INFINITY, f32::min);
             let most = all.fold(f32::NEG_INFINITY, f32::max);
-            if most - least < NEAR {
+            if !(NEAR..).contains(&(most - least)) {
                 continue;
             }
             let way = |by: f32| ((by - least) / (most - least)).clamp(0.0, 1.0);
@@ -443,10 +443,9 @@ impl Lay {
             top: self.canvas[1] / 2.0 + self.middle[1] - height / 2.0,
             width,
             height,
-            turn: if self.turn.abs() < LEVEL {
-                0.0
-            } else {
-                self.turn
+            turn: match self.turn.abs() {
+                0.0..LEVEL => 0.0,
+                _ => self.turn,
             },
         }
     }
@@ -638,6 +637,70 @@ mod tests {
         assert_eq!(lay.flip(), Flip::Across);
         lay.mirror(1);
         assert_eq!((lay.flip(), lay.place().turn), (Flip::Both, 10.0));
+        // What turns goes the other way round.
+        let mut lay = self::lay();
+        lay.shift(&Shift {
+            turn: swaying(0.0, 20.0),
+            ..Shift::default()
+        });
+        lay.mirror(0);
+        assert_eq!(lay.place().turn, -10.0);
+        assert_eq!(ways(&lay), [(Of::Turn, 10.0, -10.0)]);
+    }
+
+    #[test]
+    fn a_size_below_zero_is_a_mirror() {
+        let mirrored = |size: f32, sides: [f32; 2]| Shift {
+            sides: sides.map(Value::of),
+            ..sized(size)
+        };
+        let mut lay = lay();
+        lay.shift(&by([100.0, 50.0]));
+        lay.shift(&mirrored(1.0, [-2.0, 1.0]));
+        is_at(&lay, [100.0, 200.0, 400.0, 100.0], 0.0);
+        assert_eq!(lay.flip(), Flip::Across);
+        // Twice is not at all.
+        let mut lay = self::lay();
+        lay.shift(&by([100.0, 50.0]));
+        lay.shift(&mirrored(-1.0, [-2.0, 1.0]));
+        is_at(&lay, [500.0, 100.0, 400.0, 100.0], 0.0);
+        assert_eq!(lay.flip(), Flip::Down);
+        // And what moves with it lies there too.
+        let mut lay = self::lay();
+        lay.shift(&by([100.0, 0.0]));
+        lay.shift(&Shift {
+            by: [swaying(0.0, 40.0), Value::of(0.0)],
+            ..mirrored(1.0, [-1.0, 1.0])
+        });
+        is_at(&lay, [320.0, 150.0, 200.0, 100.0], 0.0);
+        assert_eq!(ways(&lay), [(Of::Right, -20.0, 20.0)]);
+    }
+
+    #[test]
+    fn what_does_nothing_leaves_all_as_it_is() {
+        let slice = Place::from([600.0, 0.0, 300.0, 300.0]);
+        let mut lay = lay();
+        lay.onto(3, &slice, 1);
+        lay.shift(&Shift::default());
+        assert!(lay.slice.is_some());
+        // Nothing of it is cut, also when it is beyond the frame.
+        let mut lay = self::lay();
+        lay.shift(&by([450.0, 0.0]));
+        lay.shift(&Shift::default());
+        crops(&lay, [0.0; 4]);
+    }
+
+    #[test]
+    fn a_hair_is_no_turn_and_nothing_beyond_the_edge() {
+        let mut lay = lay();
+        lay.shift(&turn(LEVEL / 2.0));
+        assert_eq!(lay.place().turn, 0.0);
+        let mut lay = Lay::new(CANVAS, [0.0; 2], CANVAS, CANVAS);
+        lay.shift(&Shift {
+            by: [swaying(0.0, NEAR), swaying(0.0, NEAR)],
+            ..Shift::default()
+        });
+        assert_eq!(lay.cut(around(CANVAS)), Ok(()));
     }
 
     #[test]

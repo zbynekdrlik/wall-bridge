@@ -481,10 +481,15 @@ mod tests {
         assert_eq!(goes(How::Again).times(2.0).ends(), [20.0, 60.0]);
         assert_eq!(Value::of(3.0).times(2.0), Value::of(6.0));
         assert_eq!(Value::of(3.0).ends(), [3.0, 3.0]);
-        let one = goes(How::Again).goes.unwrap();
+        let one = Goes {
+            smooth: true,
+            ..goes(How::Again).goes.unwrap()
+        };
         assert_eq!([0.0, 0.5, 1.0].map(|part| one.way(part)), [0.0, 0.5, 1.0]);
         let late = one.along(vec![[0.5, 0.0], [1.0, 1.0]]);
         assert_eq!([0.5, 0.75, 1.0].map(|part| late.way(part)), [0.0, 0.5, 1.0]);
+        // What is slow about it is in the new way.
+        assert!(!late.smooth);
     }
 
     #[test]
@@ -512,6 +517,9 @@ mod tests {
         let late = number(&[], &[[0.0, 0.0, 33.0], [1.0, 1.0, 3.0]]);
         assert_eq!(goes(&late, 4.0), [10.0, 28.0, 40.0, 48.0, 50.0]);
         assert_eq!(slow.goes.unwrap().path.len(), LEGS + 1);
+        // The same in the second half only.
+        let second = number(&[], &[[0.0, 0.0, 1.0], [0.5, 0.5, 1.0], [1.0, 1.0, 2.0]]);
+        assert_eq!(goes(&second, 4.0), [10.0, 20.0, 30.0, 35.0, 50.0]);
     }
 
     #[test]

@@ -144,13 +144,8 @@ pub fn of(clip: &Clip, canvas: [f32; 2], troubles: &mut Troubles) -> Option<Show
                     shown.shape = None;
                     shown.share = from.alpha.max(to.alpha);
                     // White and grey stay as they are when all colours go round.
-                    shown.moves = match [from.is_grey(), to.is_grey()] {
-                        [_, true] => from.hue(Of::Hue),
-                        [true, _] => to.hue(Of::Hue),
-                        _ => from.hue(Of::Hue).or_else(|| to.hue(Of::Hue)),
-                    }
-                    .into_iter()
-                    .collect();
+                    let hue = from.hue(Of::Hue).or_else(|| to.hue(Of::Hue));
+                    shown.moves = hue.into_iter().collect();
                     Some(shown)
                 }
                 // Nothing of its own: an effect writes into it.

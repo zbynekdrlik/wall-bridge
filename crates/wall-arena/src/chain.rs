@@ -319,7 +319,7 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
             note(troubles, unknown(kind));
         }
     }
-    if only_all && share.ends().iter().any(|end| *end < 0.95) {
+    if only_all && !share.ends().iter().all(|end| (0.95..).contains(end)) {
         note(troubles, "má efekt len sčasti, prevzatý je celý");
     }
     seen
@@ -468,7 +468,8 @@ fn shadow(seen: &mut Seen, node: Node, share: &Value, troubles: &mut Troubles) {
     let angle = Value::read(node, "Angle", 45.0, [-180.0, 180.0]);
     let (sin, cos) = angle.rest().to_radians().sin_cos();
     // It would be all behind its picture.
-    if far.abs() < 0.5 && blur < 0.5 {
+    let is_little = |by: f32| (0.0..0.5).contains(&by);
+    if is_little(far.abs()) && is_little(blur) {
         return;
     }
     let shadow = Shadow {
@@ -479,7 +480,7 @@ fn shadow(seen: &mut Seen, node: Node, share: &Value, troubles: &mut Troubles) {
         share,
     };
     let turn = angle.moves(Of::ShadowTurn, |to| angle.rest() - to);
-    let turn = turn.filter(|_| far.abs() >= 0.5);
+    let turn = turn.filter(|_| !is_little(far.abs()));
     if is_second {
         seen.paint.second_shadow = Some(shadow);
         seen.moves.extend(ink.hue(Of::SecondShadowHue));
@@ -506,7 +507,7 @@ fn colorize(seen: &mut Seen, node: Node, troubles: &mut Troubles) {
         if is_inverted {
             palette.reverse();
         }
-        if (by - 1.0).abs() > 0.01 {
+        if !(0.99..=1.01).contains(&by) {
             note(troubles, "je ofarbený paletou s iným kontrastom");
         }
         seen.paint.palette = palette;

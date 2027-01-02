@@ -120,6 +120,17 @@ mod tests {
         assert_eq!(ways(&moving(0xff00_00ff)), (180.0, 270.0, 5.0));
         // One with some of all three in it.
         assert_eq!(ways(&moving(0xff40_80ff)), (160.0, 250.0, 5.0));
+        // And those between two of its corners: thirty degrees from the nearest, on each side.
+        for (colour, place) in [
+            (0xff00_80ff, 30.0),
+            (0xff00_ff80, 90.0),
+            (0xff80_ff00, 150.0),
+            (0xffff_8000, 210.0),
+            (0xffff_0080, 270.0),
+            (0xff80_00ff, 330.0),
+        ] {
+            assert_eq!(ways(&moving(colour)).0, 180.0 - place, "{colour:x}");
+        }
         // White has no place on it.
         assert_eq!(moving(u32::MAX).hue(Of::TintHue), None);
         assert_eq!(ink("").hue(Of::TintHue), None);

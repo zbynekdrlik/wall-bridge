@@ -460,9 +460,10 @@ fn a_film_of_this_computer_that_is_none_says_so() {
         ("nič.png".into(), "Obrázok sa nedá otvoriť".into())
     );
     assert!(!kit.store.now().media.contains(&"nič.mov".into()));
-    // Another try takes their place.
+    // Another try takes the place of the first one, and the other film still says what it said.
     adopt(&kit, &[&film]);
-    assert_eq!(kit.arriving().len(), 2);
+    let names: Vec<_> = kit.arriving().into_iter().map(|one| one.file).collect();
+    assert_eq!(names, ["nič.png", "nič.mov"]);
 }
 
 /// On the same disk a film takes no more room. From another one it is copied, when there is room for it.

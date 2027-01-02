@@ -1806,6 +1806,34 @@ fn a_layer_that_no_panel_shows_is_seen_through_an_element_of_another_one() {
     server.end();
 }
 
+/// What makes darker does that with what is under it in its layer. Alone there is nothing, and it is what it is,
+/// as it is on the wall.
+#[test]
+fn the_picture_of_a_scene_is_as_its_layer_mixes() {
+    for (mixes, colour) in [
+        ("", BLACK),
+        ("apart = true\n", RED),
+        ("aside = true\n", RED),
+    ] {
+        let dir = folder_with_layers();
+        let write = |file: &str, text: &str| fs::write(dir.path().join(file), text).unwrap();
+        write(
+            "show.toml",
+            &format!("[[layer]]\nkey = \"mena\"\nname = \"Mená\"\n{mixes}"),
+        );
+        let darker = coloured("mena", "TARZUS", "#ff0000", [0, 0, 860, 360]);
+        write(
+            "scenes/tarzus.toml",
+            &format!("{darker}blend = \"multiply\"\n"),
+        );
+        fs::remove_file(dir.path().join("scenes/logo.toml")).unwrap();
+        let server = Server::start(dir.path());
+        let still = server.picture("/still/2027-01-03/tarzus");
+        assert!(still.is(200, 90, colour), "{mixes}");
+        server.end();
+    }
+}
+
 #[test]
 fn a_layer_begins_by_itself_and_goes_on_to_its_next_scene() {
     let dir = folder_with_layers();

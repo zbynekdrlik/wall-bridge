@@ -554,6 +554,15 @@ mod tests {
             found,
             [[0.0, 10.0], [25.0, 10.0], [50.0, 10.0], [0.0, 25.0]]
         );
+        // Wherever the box begins.
+        let beside = Frame {
+            left: 30.0,
+            ..firm(100.0, 100.0)
+        };
+        assert_eq!(
+            words_of(&[vec![ONE; 4]], &beside),
+            [[30.0, 10.0], [55.0, 10.0], [80.0, 10.0], [30.0, 25.0]]
+        );
         // A row can be just as wide as its box.
         assert_eq!(
             words_of(&[vec![ONE; 2]], &firm(45.0, 100.0))[1],

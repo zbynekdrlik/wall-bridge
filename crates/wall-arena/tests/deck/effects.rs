@@ -412,7 +412,20 @@ fn a_shadow_falls_where_it_did() {
     let turned = shifted(&[set("Rotation Z", 30)]);
     let [right, low] = [30.0_f32.to_radians().cos() * 10.0, 5.0];
     near(found(&[of(&side), turned.clone()]), [right, low, 0.0]);
-    near(found(&[of(&side), turned, over]), [right, -low, 0.0]);
+    near(
+        found(&[of(&side), turned.clone(), over]),
+        [right, -low, 0.0],
+    );
+    // And what is done after it has come counts only from there.
+    let small = shifted(&[set("Scale", 50)]);
+    let smaller = of(&[set("Angle", 0), set("Spread", 0)]);
+    near(
+        found(&[small.clone(), smaller, small.clone()]),
+        [5.0, 0.0, 0.0],
+    );
+    let aslant = of(&[set("Angle", -45), set("Spread", 0)]);
+    let quarter = shifted(&[set("Rotation Z", 90)]);
+    near(found(&[turned, aslant, quarter]), [-far, far, 0.0]);
 
     // One that lies behind its picture and has sharp edges is not seen.
     let hidden = [set("Distance", 0.4), set("Spread", 0)];

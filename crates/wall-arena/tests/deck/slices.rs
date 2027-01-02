@@ -222,9 +222,12 @@ fn what_is_only_there_for_others_is_as_large_as_the_stage() {
     text.effects = moved.to_vec();
     let mut boxed = Clip::new([0, 1], "obraz", file("a.mov", [200, 100]));
     boxed.effects = vec![onto(&["1"], 2)];
+    let mut low = Clip::new([0, 2], "dole", file("a.mov", [200, 100]));
+    low.effects = vec![pass("TransformEffect", &[set("Position Y", 100)])];
     let clips = [
         text,
         boxed,
+        low,
         Clip::new([1, 0], "film", file("a.mov", [200, 100])),
         Clip::new([2, 0], "z bokom", router("3:1")),
         Clip::new([2, 1], "z panelov", router("3:2")),
@@ -248,6 +251,10 @@ fn what_is_only_there_for_others_is_as_large_as_the_stage() {
     let boxed = of("obraz");
     assert_eq!((boxed.on.len(), boxed.mapped), (0, false));
     assert_eq!(boxed.place, Some(Place::from([0.0, 0.0, 50.0, 100.0])));
+    assert_eq!(
+        of("dole").place,
+        Some(Place::from([100.0, 62.5, 50.0, 25.0]))
+    );
     let of_layer = |key: &str, part| {
         Source::Layer(OfLayer {
             key: key.into(),

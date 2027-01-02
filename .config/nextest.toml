@@ -13,5 +13,5 @@ priority = 50
 
 # Then those of whole functions, which find in seconds what the films of the others need a minute for.
 [[profile.default.overrides]]
-filter = "binary(server) & test(/^(tools|decks|shows)::|off|says_why|is_told_to/)"
+filter = "(binary(server) & test(/^(tools|decks|shows)::|off|says_why|is_told_to/)) | (binary(films) & test(/of_this_computer/))"
 priority = 40

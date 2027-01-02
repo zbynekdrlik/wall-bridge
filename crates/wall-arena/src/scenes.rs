@@ -229,7 +229,7 @@ fn lanes(groups: &[Group], layers: &[deck::Layer], clips: &[Clip], notes: &mut N
         .collect();
     let is_shown = |from: Router| shown.iter().any(|(_, one)| *one == from);
     let has_clips = |at: &usize| clips.iter().any(|clip| clip.layer == *at);
-    let group_of = |at: usize| layers[at].group.filter(|at| *at < groups.len());
+    let group_of = |at: usize| layers[at].group.filter(|at| groups.get(*at).is_some());
     let is_alone = |at: usize| {
         let layer = &layers[at];
         let is_last = group_of(at).is_none();
@@ -790,7 +790,7 @@ fn shape(element: &mut Element, shown: &Shown, lay: &Lay) {
         lay.size()[1] / (1.0 - top - bottom),
     ];
     let lean = (whole[0] / whole[1]) / (own[0] / own[1]);
-    if (lean - 1.0).abs() > 0.01 {
+    if !(0.99..=1.01).contains(&lean) {
         element.fit = Fit::Stretch;
     }
     let is_even = (left - right).abs() < 0.004 && (top - bottom).abs() < 0.004;

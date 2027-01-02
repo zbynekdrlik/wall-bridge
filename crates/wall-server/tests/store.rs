@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 use wall_core::{Change, Colour, Day, Layer, Layout, Scene, Source, Style, Swap};
 use wall_server::sources::Sources;
-use wall_server::store::{Book, Kept, Last, SaveError, Store, Trouble};
+use wall_server::store::{Book, Came, Kept, Last, SaveError, Store, Trouble};
 
 const LOOK: &str = "seam = 10\n[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
 const UVITANIE: &str = "name = \"Uvítanie\"\norder = 20\n\
@@ -893,4 +893,35 @@ fn a_change_that_cannot_be_written_whole_leaves_nothing_behind() {
     fs::remove_dir(dir.path().join("scenes/zzz.new")).unwrap();
     store.change(&change).unwrap();
     assert_eq!(store.now().scenes.len(), 2);
+}
+
+#[test]
+fn a_show_that_comes_keeps_the_styles_that_there_are() {
+    let any = { Store::open(folder().path()).unwrap().now() }.look.styles["nadpis"].clone();
+    let dir = tempfile::tempdir().unwrap();
+    let style = |size: f32| Style {
+        size,
+        ..any.clone()
+    };
+    let came = |size: f32| Came {
+        styles: [("nápis".to_owned(), style(size))].into(),
+        ..Came::default()
+    };
+    // Without any it brings the first ones, and then those that are called otherwise stay.
+    came(40.0).write(dir.path()).unwrap();
+    let other = Came {
+        styles: [("meno".to_owned(), style(60.0))].into(),
+        ..Came::default()
+    };
+    other.write(dir.path()).unwrap();
+    came(50.0).write(dir.path()).unwrap();
+    let styles: toml::Table = read(dir.path(), "styles.toml").parse().unwrap();
+    let size = |name: &str| styles[name]["size"].as_float();
+    assert_eq!((size("nápis"), size("meno")), (Some(50.0), Some(60.0)));
+    // A file that cannot be read is not written over as if there were none.
+    fs::write(dir.path().join("styles.toml"), [0xff, 0xfe]).unwrap();
+    let why = came(40.0).write(dir.path()).unwrap_err();
+    assert_eq!(why.kind(), std::io::ErrorKind::InvalidData);
+    let left = fs::read(dir.path().join("styles.toml")).unwrap();
+    assert_eq!(left, [0xff, 0xfe]);
 }
