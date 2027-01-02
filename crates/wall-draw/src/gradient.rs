@@ -40,8 +40,7 @@ impl Gradients {
 
     /// As it is for a place of this shape.
     pub fn next(&mut self, of: Gradient, shape: [f32; 2]) -> Result<Picture, LayerError> {
-        let scale = FINE / shape[0].max(shape[1]);
-        let size = shape.map(|side| (side * scale).ceil().clamp(1.0, FINE) as u32);
+        let size = fine(shape);
         let now = (of, shape);
         let at = self.used;
         if self.all.get(at).is_none_or(|one| one.size != size) {
@@ -65,6 +64,12 @@ impl Gradients {
         self.used += 1;
         Ok(one.picture.clone())
     }
+}
+
+/// So many points one of this shape has.
+fn fine(shape: [f32; 2]) -> [u32; 2] {
+    let scale = FINE / shape[0].max(shape[1]);
+    shape.map(|side| (side * scale).ceil().clamp(1.0, FINE) as u32)
 }
 
 /// All points of it, in rows.
@@ -111,6 +116,35 @@ mod tests {
         let points: Vec<&[u8]> = all.chunks(4).collect();
         assert!(points.iter().all(|one| one[1..] == [0, 0, 255]));
         points.iter().map(|one| one[0]).collect()
+    }
+
+    #[test]
+    fn its_longer_side_is_as_fine_as_it_can_be() {
+        assert_eq!(fine([2580.0, 360.0]), [256, 36]);
+        assert_eq!(fine([100.0, 400.0]), [64, 256]);
+        assert_eq!(fine([0.5, 9000.0]), [1, 256]);
+    }
+
+    #[test]
+    fn the_same_texture_is_written_anew_as_long_as_it_has_the_size() {
+        let card = Card::with(wgpu::Features::empty()).expect("a card");
+        let mut all = Gradients::new(&card);
+        let of = |turn| Gradient {
+            from: Colour([0; 3]),
+            to: Colour([255; 3]),
+            turn,
+            round: false,
+        };
+        let mut next = |turn, shape| {
+            all.begin();
+            all.next(of(turn), shape).unwrap();
+            (all.all[0].texture.clone(), all.all[0].size)
+        };
+        let (first, _) = next(0.0, [200.0, 100.0]);
+        assert_eq!(next(90.0, [200.0, 100.0]), (first.clone(), [256, 128]));
+        let (other, size) = next(90.0, [100.0, 200.0]);
+        assert_eq!(size, [128, 256]);
+        assert_ne!(other, first);
     }
 
     #[test]

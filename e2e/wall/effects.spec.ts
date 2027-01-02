@@ -35,6 +35,13 @@ async function save(page: Page) {
   await expect(page.getByText("Neuložené zmeny")).toBeHidden();
 }
 
+/** What is on the wall cannot be taken away, and it goes with the next picture. */
+async function clear(page: Page) {
+  const data = { name: "clear", args: { time: 0 } };
+  expect((await page.request.post("/api/v1/command", { data })).ok()).toBe(true);
+  await expect.poll(async () => (await state(page)).on).toBeFalsy();
+}
+
 async function takeAway(page: Page, name: string) {
   const { key, scene } = (await state(page)).scenes.find((one: { scene: { name: string } }) => one.scene.name === name);
   const data = { name: "change", args: { scenes: { [key]: { was: scene } } } };
@@ -160,7 +167,63 @@ test("the camera of the network is chosen by its name, and is on the wall", asyn
   await press(page, "Naživo");
   await page.getByRole("button", { name: /^Kamera/ }).click();
   await expectColour(page, async () => `/api/v1/wall.jpg?at=${Date.now()}`, GREEN, RIGHT);
-  const data = { name: "clear", args: { time: 0 } };
-  expect((await page.request.post("/api/v1/command", { data })).ok()).toBe(true);
+  await clear(page);
   await takeAway(page, "Kamera");
+});
+
+test("an element moves by itself, in the picture of who makes it and on the wall", async ({ page }) => {
+  await page.goto("/");
+  await press(page, "Scény");
+  await press(page, "+ Nová scéna");
+  await write(page, "Scéna", "Meno scény", "Pohyb");
+  await write(page, "Scéna", "Prechod (sekundy)", "0");
+  await press(page, "+ Farba");
+  await press(page, "Cez celé");
+  await part(page, "Prvok").getByLabel("Farba", { exact: true }).fill("#00ff00");
+  await press(page, "+ Pohyb");
+  const move = page.getByRole("group", { name: "1. pohyb" });
+  await expect(move.getByLabel("Od", { exact: true })).toHaveValue("30");
+  // Only what this one has can move.
+  await expect(move.getByLabel("Čo sa hýbe").locator("option")).toHaveCount(10);
+  await move.getByLabel("Čo sa hýbe").selectOption("Doprava a doľava");
+  await move.getByRole("button", { name: "Raz" }).click();
+  await write(page, "Prvok", "Od", "0");
+  await write(page, "Prvok", "Do", "2580");
+  await write(page, "Prvok", "Za (sekundy)", "1,5");
+  await move.getByLabel("Pomaly sa rozbehne aj zastaví").uncheck();
+  // It stays where it lies, until somebody wants to see how it goes.
+  const BLACK: Colour = [0, 0, 0];
+  await expectColour(page, under(page), GREEN, LEFT);
+  await press(page, "Ukázať pohyb");
+  await expectColour(page, under(page), BLACK, RIGHT);
+  await press(page, "Zastaviť");
+  await expectColour(page, under(page), GREEN, RIGHT);
+  await save(page);
+  const [element] = await saved(page, "Pohyb");
+  expect(element.move).toEqual([{ of: "right", from: 0, to: 2580, time: 1.5, how: "once" }]);
+
+  await press(page, "Naživo");
+  await page.getByRole("button", { name: /^Pohyb/ }).click();
+  await expectColour(page, async () => `/api/v1/wall.jpg?at=${Date.now()}`, BLACK, RIGHT);
+  await clear(page);
+  await takeAway(page, "Pohyb");
+});
+
+test("a move that is not wanted any more goes away", async ({ page }) => {
+  await page.goto("/");
+  await press(page, "Scény");
+  await press(page, "+ Nová scéna");
+  await press(page, "+ Farba");
+  await expect(page.getByRole("button", { name: "Ukázať pohyb" })).toHaveCount(0);
+  await press(page, "+ Pohyb");
+  await press(page, "+ Pohyb");
+  const first = page.getByRole("group", { name: "1. pohyb" });
+  const second = page.getByRole("group", { name: "2. pohyb" });
+  // The next one begins with something that does not move yet.
+  await expect(second.getByLabel("Čo sa hýbe")).toHaveValue("Veľkosť");
+  await first.getByRole("button", { name: "Odstrániť pohyb" }).click();
+  await expect(second).toHaveCount(0);
+  await expect(first.getByLabel("Čo sa hýbe")).toHaveValue("Veľkosť");
+  await expect(first.getByLabel("Do", { exact: true })).toHaveValue("110");
+  await press(page, "Zahodiť zmeny");
 });

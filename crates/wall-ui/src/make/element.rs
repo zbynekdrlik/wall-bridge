@@ -4,6 +4,7 @@ use super::change::{self, Lies, arrange, centre, fill, grow, lie, lies, seen, sh
 use super::effect::{BlendOf, ColourOf, FlipOf, MaskOf};
 use super::letters::ShadowOf;
 use super::live::Live;
+use super::moves::Moves;
 use super::{Here, kind};
 use crate::draft::Spot;
 use crate::field::{Choose, Four, Number, Pick, Select, Slide, TextField, Tick, text, within};
@@ -129,6 +130,8 @@ pub fn OneElement(scene: String, at: usize) -> impl IntoView {
             <What one />
             <h3>"Kde je"</h3>
             <Where one />
+            <h3>"Pohyb"</h3>
+            <Moves one />
         </section>
         <section class="part" aria-label="Vzhľad prvku">
             <h2>"Vzhľad prvku"</h2>

@@ -7,6 +7,7 @@ mod element;
 mod layers;
 mod letters;
 mod live;
+mod moves;
 
 use crate::board::{self, Board, Hands, Part, Under, Wide};
 use crate::edit::Edit;
@@ -36,6 +37,8 @@ pub struct Here {
     /// Which of its elements somebody has chosen.
     pub at: Memo<Option<usize>>,
     pub stage: Memo<Layout>,
+    /// Somebody looks how the scene moves, and it is so many seconds after it came.
+    pub moment: RwSignal<Option<f32>>,
 }
 
 impl Here {
@@ -58,6 +61,7 @@ impl Here {
             scene,
             at,
             stage: Memo::new(move |_| stage.get().unwrap_or_default()),
+            moment: RwSignal::new(None),
         }
     }
 
@@ -141,6 +145,7 @@ impl Here {
                         behind: Some(behind.collect()),
                         look: now.show.look.clone(),
                         stage: None,
+                        at: None,
                     };
                     Some((key.clone(), draft))
                 })
@@ -152,7 +157,8 @@ impl Here {
             Some(words::marked(state, &draft.scene, &behind))
         });
         Memo::new(move |_| {
-            let (scene, draft) = what.get()?;
+            let (scene, mut draft) = what.get()?;
+            draft.at = self.moment.get();
             let mark = mark.get()?;
             Some(Wanted { scene, draft, mark })
         })
@@ -356,6 +362,7 @@ fn Picture() -> impl IntoView {
         scene,
         at,
         stage,
+        ..
     } = here;
     let is_wide = RwSignal::new(false);
     let size = Memo::new(move |_| stage.with(|stage| stage.size));

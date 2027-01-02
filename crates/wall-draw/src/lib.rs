@@ -428,9 +428,10 @@ impl Wall {
     ) -> Result<Option<Layer>, String> {
         let (laid, look) = (one.laid, one.look);
         let element = &laid.element;
+        let moved = &one.moved;
         let mut shadow = element.paint.shadow;
         let mut part = one.share * element.paint.share;
-        let all = laid.place;
+        let all = moved.place(&laid.place);
         let mask = match &element.mask {
             Some(mask) => match self.mask(mask, one, now, tell) {
                 Some(mask) => Some(mask),
@@ -454,7 +455,7 @@ impl Wall {
                 let Some(Frame { picture, size }) = frame else {
                     return Ok(None);
                 };
-                let (place, cut) = fit(element.fit, &laid.place, size);
+                let (place, cut) = fit(element.fit, &all, size);
                 (picture, place, cut)
             }
             Source::Text(_) | Source::Words(_) => {
@@ -474,7 +475,13 @@ impl Wall {
                     return Ok(None);
                 };
                 has_letters = true;
-                (picture.clone(), *place, Cut::default())
+                // They were written for where the element is without its moves.
+                let place = Place {
+                    left: place.left + all.left - laid.place.left,
+                    top: place.top + all.top - laid.place.top,
+                    ..*place
+                };
+                (picture.clone(), place, Cut::default())
             }
             Source::Colour(colour) => {
                 let picture = Picture::colour(number(*colour));
@@ -482,7 +489,7 @@ impl Wall {
             }
             Source::Gradient(gradient) => {
                 let shape = [all.width, all.height];
-                let picture = self.gradients.next(*gradient, shape);
+                let picture = self.gradients.next(moved.gradient(gradient), shape);
                 let picture = picture.map_err(|why| why.to_string())?;
                 (picture, all, Cut::default())
             }
@@ -490,7 +497,7 @@ impl Wall {
                 let Some((picture, its)) = seen.picture(&self.layout, of) else {
                     return Ok(None);
                 };
-                let (place, cut) = fit(element.fit, &laid.place, its.size);
+                let (place, cut) = fit(element.fit, &all, its.size);
                 (picture, place, its.part(cut))
             }
             // Which film that is stands in the scene that was made for the day.
@@ -509,7 +516,7 @@ impl Wall {
                     return Ok(None);
                 };
                 let Frame { picture, size } = live::frame(&texture)?;
-                let (place, cut) = fit(element.fit, &laid.place, size);
+                let (place, cut) = fit(element.fit, &all, size);
                 (picture, place, cut)
             }
         };
@@ -533,7 +540,10 @@ impl Wall {
             mask,
             blend: blend(element.blend),
             share: share(part),
-            look: painted(&element.paint, shadow),
+            look: painted(
+                &moved.paint(&element.paint),
+                shadow.map(|one| moved.shadow(&one)),
+            ),
         }))
     }
 
@@ -554,7 +564,7 @@ impl Wall {
         let Now { frame, trouble } = self.reels.at(which, points, now);
         trouble.into_iter().for_each(tell);
         let Frame { picture, size } = frame?;
-        let (place, cut) = fit(mask.fit, &one.laid.place, size);
+        let (place, cut) = fit(mask.fit, &one.moved.place(&one.laid.place), size);
         let [width, height] = [
             place.width / (cut.right - cut.left),
             place.height / (cut.bottom - cut.top),

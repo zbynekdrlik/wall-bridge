@@ -28,22 +28,23 @@ pub struct Seen<'a> {
     pub views: Vec<View<'a>>,
 }
 
-/// Where such a picture is in the one that it was drawn into.
+/// Where such a picture is in the one that it was drawn into: there it begins in the first corner.
 pub struct Its {
     /// On the stage.
     pub size: [f32; 2],
-    at: Cut,
+    /// So much of that one it has of each side.
+    share: [f32; 2],
 }
 
 impl Its {
     /// The same part of it, in that one.
     pub fn part(&self, cut: Cut) -> Cut {
-        let [width, height] = [self.at.right - self.at.left, self.at.bottom - self.at.top];
+        let [width, height] = self.share;
         Cut {
-            left: self.at.left + cut.left * width,
-            top: self.at.top + cut.top * height,
-            right: self.at.left + cut.right * width,
-            bottom: self.at.top + cut.bottom * height,
+            left: cut.left * width,
+            top: cut.top * height,
+            right: cut.right * width,
+            bottom: cut.bottom * height,
         }
     }
 }
@@ -90,9 +91,10 @@ impl<'a> Seen<'a> {
         let from = part(layout, of);
         let is_it = |view: &&View| view.key == of.key && view.from == from;
         let view = self.views.iter().find(is_it)?;
+        let room = all(layout);
         let its = Its {
             size: [from.width, from.height],
-            at: on(&view.to, &all(layout)),
+            share: [view.to.width / room.width, view.to.height / room.height],
         };
         Some((view.picture.clone()?, its))
     }
@@ -109,14 +111,8 @@ pub fn views(
     let mut views: Vec<(Window, Vec<Layer>)> = Vec::new();
     let panels = layout.within(&from, [to.width, to.height]);
     let mut add = |from: Place, to: Place, layer: Layer| {
-        let window = Window {
-            from: four(from),
-            to: four(to),
-        };
-        match views.last_mut() {
-            Some((view, layers)) if *view == window => layers.push(layer),
-            _ => views.push((window, vec![layer])),
-        }
+        let (from, to) = (four(from), four(to));
+        views.push((Window { from, to }, vec![layer]));
     };
     for piece in pieces {
         let layer = &piece.layer;
@@ -147,7 +143,7 @@ pub fn views(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wall_core::{Element, Laid, Look};
+    use wall_core::{Element, Laid, Look, Moved};
 
     fn laid(key: &str, part: Option<[f32; 4]>, place: [f32; 4]) -> Laid {
         let place = Place::from(place);
@@ -176,6 +172,7 @@ mod tests {
                 share,
                 adds: false,
                 size: 1.0,
+                moved: Moved::default(),
                 since: 0.0,
             })
             .collect();
@@ -216,5 +213,28 @@ mod tests {
             [0.0, 0.0, 2580.0, 360.0],
         );
         assert_eq!(sizes(&[whole], 1.0)[0].1, [360.0, 360.0]);
+        // One that is wide and low has no room to the side before it has none down.
+        let wide = laid(
+            "a",
+            Some([0.0, 0.0, 1000.0, 10.0]),
+            [0.0, 0.0, 2580.0, 360.0],
+        );
+        assert_eq!(sizes(&[wide], 1.0)[0].1, [2580.0, 26.0]);
+    }
+
+    #[test]
+    fn a_part_of_a_picture_is_a_part_of_what_it_was_drawn_into() {
+        let its = Its {
+            size: [100.0, 100.0],
+            share: [0.5, 0.25],
+        };
+        let part = its.part(Cut {
+            left: 0.25,
+            top: 0.5,
+            right: 0.75,
+            bottom: 1.0,
+        });
+        let sides = [part.left, part.top, part.right, part.bottom];
+        assert_eq!(sides, [0.125, 0.125, 0.375, 0.25]);
     }
 }

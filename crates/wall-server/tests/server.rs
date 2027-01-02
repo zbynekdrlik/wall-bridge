@@ -1802,6 +1802,23 @@ fn a_layer_that_no_panel_shows_is_seen_through_an_element_of_another_one() {
     server.end();
 }
 
+/// Somebody took the layer away in a file, so the scene is under all layers.
+#[test]
+fn a_scene_of_a_layer_that_is_gone_is_in_the_picture_of_those_in_none() {
+    let dir = folder_with_layers();
+    let write = |file: &str, text: &str| fs::write(dir.path().join(file), text).unwrap();
+    let first = "name = \"Stará\"\nlayer = \"zmazana\"\norder = 0\n[[element]]\nname = \"farba\"\n\
+         colour = \"#00ff00\"\nplace = [0, 0, 860, 360]\n";
+    write("scenes/a-stara.toml", first);
+    let shows = "name = \"Kópia\"\nlayer = \"loga\"\n[[element]]\nname = \"pod\"\n\
+         layer = { key = \"\", part = [0, 0, 860, 360] }\nplace = [860, 0, 860, 360]\n";
+    write("scenes/kopia.toml", shows);
+    let server = Server::start(dir.path());
+    let still = server.picture("/still/2027-01-03/kopia");
+    assert!(still.is(640, 90, GREEN) && still.is(200, 90, BLACK));
+    server.end();
+}
+
 #[test]
 fn a_preset_of_arena_is_read_and_changes_nothing() {
     let dir = folder();

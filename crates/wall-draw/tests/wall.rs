@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_core::{
-    Backdrop, Blend, Colour, Element, Fit, Flip, Gradient, Layer, Layout, Look, Mask, Mix, OfLayer,
-    Paint, Place, Said, Scene, Shadow, Source, Stage, Style, Words,
+    Backdrop, Blend, Colour, Element, Fit, Flip, Gradient, How, Layer, Layout, Look, Mask, Mix,
+    Move, Of, OfLayer, Paint, Place, Said, Scene, Shadow, Source, Stage, Style, Words,
 };
 use wall_draw::{FORMAT, Newest, Stills, Wall};
 
@@ -66,6 +66,15 @@ fn media() -> TempDir {
         let file = std::fs::File::create(folder.path().join(name)).unwrap();
         still.write_png(file).unwrap();
     }
+    // Twice as high as wide, and only its upper half is white.
+    let rgba = (0..16 * 32).flat_map(|at| if at < 16 * 16 { WHITE } else { BLACK });
+    let still = Still {
+        width: 16,
+        height: 32,
+        rgba: rgba.collect(),
+    };
+    let file = std::fs::File::create(folder.path().join("upper.png")).unwrap();
+    still.write_png(file).unwrap();
     std::fs::write(folder.path().join("broken.mov"), "no film").unwrap();
     folder
 }
@@ -1382,6 +1391,35 @@ fn a_mask_says_where_an_element_is_seen() {
 
 /// It lies over the place of the letters, and not over what they cover of it.
 #[test]
+fn a_mask_of_another_shape_is_cut_like_a_film() {
+    let masked = |name: &str, file: &str, place: [f32; 4]| {
+        let mut one = element(name, Source::Colour(Colour([255, 0, 0])), place);
+        one.mask = Some(Mask {
+            file: file.into(),
+            fit: Fit::Cover,
+            inverted: false,
+        });
+        one
+    };
+    let across = masked("vedľa", "half.png", [1000.0, 200.0, 100.0, 100.0]);
+    let down = masked("dolu", "upper.png", [2000.0, 200.0, 100.0, 100.0]);
+    let (still, troubles) = still(&[across, down]);
+    assert!(troubles.is_empty(), "{troubles:?}");
+    for (x, y, colour) in [
+        (1005, 250, RED),
+        (1040, 250, RED),
+        (1060, 250, BLACK),
+        (1095, 250, BLACK),
+        (2050, 205, RED),
+        (2050, 240, RED),
+        (2050, 260, BLACK),
+        (2050, 295, BLACK),
+    ] {
+        near(still.pixel(x, y), colour, 2);
+    }
+}
+
+#[test]
 fn a_mask_over_letters_lies_over_all_of_their_place() {
     let place = [0.0, 0.0, 860.0, 360.0];
     let seen = |turn: f32, mask: bool| {
@@ -1641,6 +1679,44 @@ fn a_part_of_a_layer_fills_its_place_or_is_whole_in_it() {
 }
 
 #[test]
+fn a_layer_that_is_shown_small_is_all_there() {
+    let (_one, card) = card();
+    let media = media();
+    let mut wall = Layered::new(&card, &hall(), media.path(), &["-zdroj", "hore"]);
+    let mut upper = film("film", "upper.png", [0.0, 0.0, 860.0, 360.0]);
+    upper.fit = Fit::Whole;
+    wall.go("zdroj", &[upper], 0.0);
+    // The still is in the middle of a screen, and half as large as that.
+    let small = of("malé", "zdroj", Some(FIRST), [1000.0, 100.0, 430.0, 180.0]);
+    wall.go("hore", &[small], 0.0);
+    let still = wall.draw(9.0);
+    for y in [105, 180] {
+        assert_eq!(still.pixel(1215, y), WHITE, "{y}");
+    }
+    for (x, y) in [(1215, 200), (1215, 275), (1160, 140), (1270, 140)] {
+        assert_eq!(still.pixel(x, y), BLACK, "{x} {y}");
+    }
+}
+
+#[test]
+fn two_that_turn_into_each_other_mix_with_what_is_under_them_in_a_picture_of_their_layer_too() {
+    let (_one, card) = card();
+    let media = media();
+    let mut wall = Layered::new(&card, &hall(), media.path(), &["-zdroj", "hore"]);
+    let over = |file: &str| {
+        let mut film = film("film", file, FIRST);
+        film.blend = Blend::Add;
+        [colour("pod", BLUE, FIRST), film]
+    };
+    wall.go("zdroj", &over("red.mov"), 0.0);
+    wall.go("hore", &[of("kópia", "zdroj", Some(FIRST), THIRD)], 0.0);
+    wall.go("zdroj", &over("green.mov"), 5.0);
+    let seen = screens(&wall.draw(5.5));
+    near(seen[4], [128, 128, 255, 255], 2);
+    near(seen[5], [128, 128, 255, 255], 2);
+}
+
+#[test]
 fn a_layer_can_show_one_that_shows_another_one() {
     let (_one, card) = card();
     let media = media();
@@ -1766,10 +1842,159 @@ fn a_still_has_what_is_in_the_layers_behind_it() {
         layer: "hore".into(),
         ..scene(&[of("kópia", "zdroj", Some(FIRST), SECOND)])
     };
-    let (still, troubles) = stills.take_with(&shows, &look(), &[source]).unwrap();
+    let (still, troubles) = stills.take_with(&shows, &look(), &[source], None).unwrap();
     assert_eq!(troubles, []);
     let seen = screens(&still);
     assert_eq!(seen, [BLACK, BLACK, WHITE, BLUE, BLACK, BLACK]);
     let (still, _) = stills.take(&shows, &look()).unwrap();
     assert_eq!(screens(&still), [BLACK; 6]);
+}
+
+/// A scene so many seconds after it came, as the page shows it to who looks how it moves.
+fn moment(elements: &[Element], at: Option<f32>) -> Still {
+    let (_one, card) = card();
+    let media = media();
+    let mut stills = Stills::new(&card, &hall(), media.path(), &fonts()).unwrap();
+    let taken = stills.take_with(&scene(elements), &look(), &[], at);
+    let (still, troubles) = taken.unwrap();
+    assert!(troubles.is_empty(), "{troubles:?}");
+    still
+}
+
+fn goes(mut element: Element, moves: &[(Of, f32, f32)]) -> Element {
+    let moves = moves.iter().map(|(of, from, to)| Move {
+        of: *of,
+        from: *from,
+        to: *to,
+        time: 10.0,
+        how: How::Once,
+        smooth: false,
+    });
+    element.moves = moves.collect();
+    element
+}
+
+#[test]
+fn all_kinds_of_elements_go_where_their_moves_bring_them() {
+    let place = [100.0, 100.0, 200.0, 100.0];
+    let blue = || Source::Colour(Colour([0, 0, 255]));
+    let gradient = Source::Gradient(Gradient {
+        from: Colour([0, 0, 255]),
+        to: Colour([0, 0, 255]),
+        turn: 0.0,
+        round: false,
+    });
+    let masked = Element {
+        mask: Some(Mask {
+            file: "still.png".into(),
+            fit: Fit::Cover,
+            inverted: false,
+        }),
+        ..element("maska", blue(), place)
+    };
+    let right = [(Of::Right, 0.0, 2000.0), (Of::Down, 50.0, 100.0)];
+    for (one, colour) in [
+        (film("film", "red.mov", place), RED),
+        (element("farba", blue(), place), BLUE),
+        (element("prechod", gradient, place), BLUE),
+        // Its left half is seen.
+        (masked, BLUE),
+    ] {
+        let one = [goes(one, &right)];
+        // Without a moment it is where somebody has put it.
+        let still = moment(&one, None);
+        near(still.pixel(150, 110), colour, 8);
+        near(still.pixel(1150, 180), BLACK, 0);
+        let still = moment(&one, Some(5.0));
+        near(still.pixel(150, 150), BLACK, 0);
+        near(still.pixel(1150, 180), colour, 8);
+        near(still.pixel(1150, 170), BLACK, 0);
+        near(still.pixel(1150, 270), colour, 8);
+        near(still.pixel(2150, 250), BLACK, 0);
+        near(moment(&one, Some(99.0)).pixel(2150, 250), colour, 8);
+    }
+}
+
+#[test]
+fn letters_go_with_their_box_and_their_shadow_goes_around_them() {
+    let all = |still: &Still, colour: fn([u8; 4]) -> bool| {
+        let points = (0..360).flat_map(|y| (0..2580).map(move |x| (x, y)));
+        let lit: Vec<_> = points
+            .filter(|(x, y)| colour(still.pixel(*x, *y)))
+            .collect();
+        assert!(!lit.is_empty());
+        let middle = |of: fn(&(u32, u32)) -> u32| {
+            let (least, most) = (lit.iter().map(of).min(), lit.iter().map(of).max());
+            f64::from(least.unwrap() + most.unwrap()) / 2.0
+        };
+        [middle(|one| one.0), middle(|one| one.1)]
+    };
+    let white = |colour: [u8; 4]| colour[1] > 128;
+    let blue = |colour: [u8; 4]| colour[0] < 10 && colour[2] > 128;
+    let mut words = text("slovo", "I", [400.0, 100.0, 200.0, 100.0]);
+    words.style = Some("tieň".into());
+    let near = |found: [f64; 2], meant: [f64; 2]| {
+        let is_near = (0..2).all(|side| (found[side] - meant[side]).abs() <= 2.0);
+        assert!(is_near, "{found:?} and not {meant:?}");
+    };
+    let still = moment(&[words.clone()], None);
+    let [x, y] = all(&still, white);
+    near(all(&still, blue), [x, y + 100.0]);
+    let moves = [
+        (Of::Right, 0.0, 200.0),
+        (Of::Down, 0.0, -100.0),
+        (Of::ShadowTurn, 0.0, -180.0),
+        (Of::ShadowHue, 0.0, 120.0),
+    ];
+    let still = moment(&[goes(words.clone(), &moves)], Some(5.0));
+    near(all(&still, white), [x + 100.0, y - 50.0]);
+    // The shadow goes against the clock from below to the right of them, and blue is on its way to red.
+    let violet = |colour: [u8; 4]| colour[1] < 10 && colour[0] > 100 && colour[2] > 128;
+    near(all(&still, violet), [x + 200.0, y - 50.0]);
+    // A box that turns has the letters with it: turned half round an I is the same.
+    let still = moment(&[goes(words, &[(Of::Turn, 0.0, 360.0)])], Some(5.0));
+    near(all(&still, white), [1000.0 - x, 300.0 - y]);
+}
+
+#[test]
+fn how_much_is_seen_and_how_large_and_in_which_colours_it_is_goes_with_the_moves() {
+    let place = [1000.0, 100.0, 200.0, 100.0];
+    let red = || element("farba", Source::Colour(Colour([200, 0, 0])), place);
+    let at = |moves: &[(Of, f32, f32)]| moment(&[goes(red(), moves)], Some(5.0));
+    near(
+        at(&[(Of::Share, 0.0, 1.0)]).pixel(1100, 150),
+        [100, 0, 0, 255],
+        2,
+    );
+    near(
+        at(&[(Of::Hue, 0.0, 240.0)]).pixel(1100, 150),
+        [0, 200, 0, 255],
+        2,
+    );
+    near(
+        at(&[(Of::Brightness, 0.0, 1.0)]).pixel(1100, 150),
+        [100, 0, 0, 255],
+        2,
+    );
+    let larger = at(&[(Of::Size, 1.0, 3.0)]);
+    near(larger.pixel(905, 55), [200, 0, 0, 255], 2);
+    near(larger.pixel(895, 150), BLACK, 0);
+    // What is painted over with a colour shows that one as it goes round.
+    let mut tinted = element("farba", Source::Colour(Colour([255; 3])), place);
+    tinted.paint.tint = Some(Colour([200, 0, 0]));
+    let still = moment(&[goes(tinted, &[(Of::TintHue, 0.0, 240.0)])], Some(5.0));
+    near(still.pixel(1100, 150), [0, 200, 0, 255], 2);
+    let gradient = Source::Gradient(Gradient {
+        from: Colour([0; 3]),
+        to: Colour([200, 0, 0]),
+        turn: 0.0,
+        round: false,
+    });
+    let turns = goes(
+        element("prechod", gradient, place),
+        &[(Of::GradientTurn, 0.0, 360.0)],
+    );
+    let still = moment(&[turns], Some(5.0));
+    near(still.pixel(1010, 150), [190, 0, 0, 255], 3);
+    near(still.pixel(1190, 150), [10, 0, 0, 255], 3);
 }

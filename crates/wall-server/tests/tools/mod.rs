@@ -279,6 +279,29 @@ fn an_ai_makes_a_scene_when_it_is_asked_to() {
 }
 
 #[test]
+fn an_ai_sees_a_moment_of_what_moves() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let goes = json!({"of": "right", "from": 0, "to": 2580, "time": 10, "how": "once"});
+    let to = json!({
+        "name": "Ide",
+        "element": [{
+            "name": "a", "colour": "#00ff00", "place": [0, 0, 2580, 360], "move": [goes],
+        }],
+    });
+    let green = |at: Value| {
+        let draw = json!({"day": "2027-01-03", "scene": "ide", "to": to, "at": at});
+        let drawn = drawn(&tool(&server, "draw_scene", draw).unwrap()[0]);
+        [10, 1260].map(|x| drawn.is(x, 90, GREEN))
+    };
+    assert_eq!(green(Value::Null), [true, true]);
+    assert_eq!(green(json!(0)), [true, true]);
+    assert_eq!(green(json!(5)), [false, true]);
+    assert_eq!(green(json!(20)), [false, false]);
+    server.end();
+}
+
+#[test]
 fn an_ai_makes_layers_and_puts_scenes_into_them() {
     let dir = folder();
     let server = Server::start(dir.path());

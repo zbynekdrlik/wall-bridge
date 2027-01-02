@@ -34,8 +34,10 @@ const INSTRUCTIONS: &str = "wall-bridge draws the scenes of an LED wall for the 
     wall is and where its panels hang, and `scene` what a scene is made of; draw the scene you have made \
     with `draw_scene` in `to`, then save it with `change_scene`. When several scenes are to be on the \
     wall at the same time, each of them is in a layer of its own: `change_layers`. `senders` names \
-    the cameras and programs that send over NDI, for an element with `ndi`. A style of letters is for all scenes and \
-    all days: change one with `change_style` only when somebody asks for that.";
+    the cameras and programs that send over NDI, for an element with `ndi`. What an element has in \
+    `move` changes by itself as long as it is there; `draw_scene` shows a moment of that with `at`. A \
+    style of letters is for all scenes and all days: change one with `change_style` only when somebody \
+    asks for that.";
 
 #[derive(Clone)]
 pub struct Tools {
@@ -92,6 +94,8 @@ pub struct Draw {
     /// Whole styles that are not saved, by their names, instead of the saved ones.
     #[serde(default)]
     styles: Map<String, Value>,
+    /// So many seconds after the scene came, for elements with `move`. Left out, nothing of it moves.
+    at: Option<f32>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -299,7 +303,7 @@ impl Tools {
             let scene = prepared.0.entry(draw.scene.clone()).or_default();
             scene.insert(element, value);
         }
-        let view = self.views.scene(&book, &draw.scene, day).await;
+        let view = self.views.scene(&book, &draw.scene, day, draw.at).await;
         Ok(CallToolResult::success(shown(&view.map_err(said)?)))
     }
 

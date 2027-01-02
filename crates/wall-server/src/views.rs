@@ -72,14 +72,20 @@ impl Views {
         packed.ok_or_else(|| unavailable("no picture came from the wall"))
     }
 
-    /// How a scene will be on this day.
-    pub async fn scene(&self, book: &Book, key: &str, day: Day) -> Result<View, Failed<Code>> {
+    /// How a scene will be on this day. For `at` see [`Draft::at`].
+    pub async fn scene(
+        &self,
+        book: &Book,
+        key: &str,
+        day: Day,
+        at: Option<f32>,
+    ) -> Result<View, Failed<Code>> {
         let started = owner::prepared(book, key, day)
             .ok_or_else(|| Failed::new(Code::NotFound, format!("there is no scene {key:?}")))?;
         let what = format!("{day} {key}");
         let behind = behind(book, &started.scene, Some(day));
         let layout = book.stage.clone();
-        self.still(what, layout, started.scene, behind, started.look)
+        self.still(what, layout, started.scene, behind, started.look, at)
             .await
     }
 
@@ -100,7 +106,8 @@ impl Views {
         };
         let behind = draft.behind;
         let behind = behind.unwrap_or_else(|| self::behind(book, &draft.scene, None));
-        self.still(what, layout, draft.scene, behind, look).await
+        self.still(what, layout, draft.scene, behind, look, draft.at)
+            .await
     }
 
     /// A film or a still alone, as it fills a place of this size, or all of the stage.
@@ -126,7 +133,7 @@ impl Views {
             layer: String::new(),
             elements: vec![alone],
         };
-        self.still(file, plain.into(), alone, Vec::new(), Arc::default())
+        self.still(file, plain.into(), alone, Vec::new(), Arc::default(), None)
             .await
     }
 
@@ -137,6 +144,7 @@ impl Views {
         scene: Scene,
         behind: Vec<Scene>,
         look: Arc<Look>,
+        at: Option<f32>,
     ) -> Result<View, Failed<Code>> {
         let (who, still) = oneshot::channel();
         let asked = Asked {
@@ -145,6 +153,7 @@ impl Views {
             scene,
             behind,
             look,
+            at,
             who,
         };
         let asked = self.stills.send(asked).await;

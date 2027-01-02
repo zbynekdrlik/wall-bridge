@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 use wall_core::{
-    Blend, Colour, Element, Fit, Flip, Look, Mask, Place, Said, Scene, Shown, Source, Stage, Style,
-    Words, is_alike,
+    Blend, Colour, Element, Fit, Flip, How, Look, Mask, Move, Of, Place, Said, Scene, Shown,
+    Source, Stage, Style, Words, is_alike,
 };
 
 fn file(name: &str, file: &str) -> Element {
@@ -682,4 +682,49 @@ fn another_way_to_mix_comes_as_a_change_and_the_film_goes_on() {
         assert_eq!(seen.len(), 2);
         assert!(seen.iter().all(|one| one.since == 5.0), "{seen:?}");
     }
+}
+
+fn moving(of: Of, [from, to]: [f32; 2]) -> Move {
+    Move {
+        of,
+        from,
+        to,
+        time: 10.0,
+        how: How::Once,
+        smooth: false,
+    }
+}
+
+#[test]
+fn what_moves_does_it_since_it_came() {
+    let mut stage = Stage::default();
+    let mut logo = colour("logo");
+    logo.swells = true;
+    logo.moves = vec![
+        moving(Of::Share, [0.0, 1.0]),
+        moving(Of::Size, [1.0, 2.0]),
+        moving(Of::Right, [0.0, 100.0]),
+    ];
+    go(&mut stage, scene(0.0, &[logo.clone()]), 20.0);
+    let is = |stage: &Stage, at: f64, share: f32, size: f32, right: f32| {
+        let all = stage.at(at);
+        let place = Place::from([0.0, 0.0, 1.0, 1.0]);
+        let left = all[0].moved.place(&place).left;
+        assert_eq!(
+            (all.len(), all[0].share, all[0].size, left),
+            (1, share, size, right)
+        );
+    };
+    is(&stage, 20.0, 0.0, 1.0, 0.0);
+    is(&stage, 25.0, 0.5, 1.5, 50.0);
+    // The same one in the next scene goes on.
+    go(&mut stage, scene(0.0, &[logo.clone(), colour("b")]), 26.0);
+    assert_eq!(stage.at(27.0)[0].share, 0.7);
+    // Its own fader and its share in a change come to it.
+    stage.fade("logo", 0.5, 0.0, 28.0);
+    assert_eq!(stage.at(30.0)[0].share, 0.5);
+    // One that moves in another way is another one, and begins anew.
+    logo.moves.remove(0);
+    go(&mut stage, scene(0.0, &[logo]), 40.0);
+    is(&stage, 45.0, 1.0, 1.5, 50.0);
 }

@@ -1,8 +1,8 @@
 //! Scenes, the look and the days as people write them.
 
 use wall_core::{
-    Across, CANVAS, Colour, Day, Days, Down, Element, Fit, Gradient, Layer, Layout, Look, OfLayer,
-    Place, Prepared, Scene, Shadow, Source, Style, Words, Wrong,
+    Across, CANVAS, Colour, Day, Days, Down, Element, Fit, Gradient, How, Layer, Layout, Look, Of,
+    OfLayer, Place, Prepared, Scene, Shadow, Source, Style, Words, Wrong,
 };
 
 const KAZEN: &str = r##"
@@ -185,6 +185,51 @@ place = [0.0, 1.0, 2.0, 3.0]
         let scene: Scene = toml::from_str(&more).unwrap();
         assert_eq!(toml::to_string(&scene).unwrap(), more);
     }
+}
+
+#[test]
+fn what_moves_is_written_last_and_one_after_the_other() {
+    let text = r##"name = "A"
+fade = 1.5
+order = 65535
+
+[[element]]
+name = "a"
+colour = "#102030"
+place = [0.0, 1.0, 2.0, 3.0]
+
+[element.paint]
+blur = 4.0
+
+[[element.move]]
+of = "shadow_hue"
+from = 0.0
+to = 90.0
+time = 10.0
+how = "back"
+smooth = true
+
+[[element.move]]
+of = "turn"
+from = 0.0
+to = 360.0
+time = 60.0
+"##;
+    let mut scene: Scene = toml::from_str(text).unwrap();
+    assert_eq!(toml::to_string(&scene).unwrap(), text);
+    let turn = scene.elements[0].moves[1];
+    assert_eq!(
+        (turn.of, turn.how, turn.smooth),
+        (Of::Turn, How::Again, false)
+    );
+    assert_eq!(scene.check(&look(), &Layout::default()), []);
+    scene.elements[0].moves[1].time = 0.0;
+    let wrong = scene.check(&look(), &Layout::default());
+    assert_eq!(wrong, [Wrong::Move("a".into())]);
+    assert_eq!(
+        wrong[0].to_string(),
+        "prvok „a“ má pohyb, ktorý sa nedá nakresliť"
+    );
 }
 
 #[test]

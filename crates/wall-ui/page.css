@@ -106,6 +106,9 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .part .choose > button { flex: 1; justify-content: center; padding: 0 8px; }
 .part .choose.pairs { display: grid; grid-template-columns: 1fr 1fr; }
 .part .choose + .hint, .part .field + .hint { margin-top: 8px; }
+.part .move { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.part .move .ws-tick, .part .move .choose { margin: 10px 0; }
+.part .move .hint { margin-top: 8px; }
 /* As many as there are, each with a long name. */
 .part .choose.senders { display: grid; margin: 8px 0 12px; }
 .part .choose.senders:empty { display: none; }

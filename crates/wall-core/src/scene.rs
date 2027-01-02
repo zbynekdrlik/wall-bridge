@@ -1,7 +1,7 @@
 //! A scene: a name, and what is on the wall in it.
 
 use crate::effect::is_usual;
-use crate::{Blend, Colour, Flip, Gradient, Layout, Look, Mask, OfLayer, Shadow, Turn};
+use crate::{Blend, Colour, Flip, Gradient, Layout, Look, Mask, Move, OfLayer, Shadow, Turn};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
@@ -68,6 +68,8 @@ pub struct Element {
     /// Of the look, for words.
     pub style: Option<String>,
     pub paint: Paint,
+    /// What of it changes by itself as long as it is there.
+    pub moves: Vec<Move>,
     /// People choose its film or its text for a day.
     pub prepared: bool,
     /// It goes while a verse is there, and comes back.
@@ -98,6 +100,7 @@ impl Element {
             mask: None,
             style: None,
             paint: Paint::default(),
+            moves: Vec::new(),
             prepared: false,
             gives_way: false,
             waits: false,
@@ -413,6 +416,9 @@ struct Written {
     paint: Paint,
     #[serde(skip_serializing_if = "Option::is_none")]
     mask: Option<Mask>,
+    /// What of it changes by itself as long as it is there.
+    #[serde(default, rename = "move", skip_serializing_if = "Vec::is_empty")]
+    moves: Vec<Move>,
 }
 
 impl TryFrom<Written> for Element {
@@ -473,6 +479,7 @@ impl TryFrom<Written> for Element {
             mask: is.mask,
             style: is.style,
             paint: is.paint,
+            moves: is.moves,
             prepared: is.prepared,
             gives_way: is.gives_way,
             waits: is.waits,
@@ -512,6 +519,7 @@ impl From<Element> for Written {
             swells: is.swells,
             paint: is.paint,
             mask: is.mask,
+            moves: is.moves,
         };
         match is.source {
             Source::File(file) => written.file = Some(file),
@@ -560,6 +568,8 @@ pub enum Wrong {
     Share(String),
     /// One of its numbers is none that can be drawn with.
     Paint(String),
+    /// One of its moves has such a number.
+    Move(String),
 }
 
 impl fmt::Display for Wrong {
@@ -619,6 +629,9 @@ impl fmt::Display for Wrong {
                     f,
                     "prvok „{name}“ má vo vzhľade číslo, s ktorým sa nedá kresliť"
                 )
+            }
+            Wrong::Move(name) => {
+                write!(f, "prvok „{name}“ má pohyb, ktorý sa nedá nakresliť")
             }
         }
     }
@@ -703,6 +716,9 @@ impl Scene {
             };
             if is_askew || !element.paint.can_be_drawn() {
                 wrong.push(Wrong::Paint(name()));
+            }
+            if !element.moves.iter().all(Move::can_be_drawn) {
+                wrong.push(Wrong::Move(name()));
             }
         }
         wrong

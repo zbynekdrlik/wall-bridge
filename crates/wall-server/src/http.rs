@@ -110,7 +110,7 @@ async fn wall(Shared(own): Shared<Own>) -> Answer {
 /// How a scene will be.
 async fn scene(Shared(own): Shared<Own>, Place(which): Place<Which>) -> Answer {
     let book = own.store.now();
-    let view = own.views.scene(&book, &which.scene, which.day).await;
+    let view = own.views.scene(&book, &which.scene, which.day, None).await;
     Ok(shown(view?))
 }
 

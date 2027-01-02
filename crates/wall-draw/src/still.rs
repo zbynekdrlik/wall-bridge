@@ -5,7 +5,7 @@ use gpu_card::{Card, GpuError, Ring, Still};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wall_core::{Laid, Layout, Look, Said, Scene, Shown};
+use wall_core::{Laid, Layout, Look, Moved, Said, Scene, Shown};
 
 /// So long a still waits for its films and letters. What is not there by then is missing in it.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -51,16 +51,18 @@ impl Stills {
 
     /// The scene when all of it is there. This waits for the disk.
     pub fn take(&mut self, scene: &Scene, look: &Look) -> Result<(Still, Vec<Trouble>), GpuError> {
-        self.take_with(scene, look, &[])
+        self.take_with(scene, look, &[], None)
     }
 
     /// The same with these in the layers behind, each in that of which it says it is. They are seen only
-    /// where the scene shows their layer.
+    /// where the scene shows their layer. With `at` all is where its moves have brought it so many seconds
+    /// after it came, and without it nothing moves.
     pub fn take_with(
         &mut self,
         scene: &Scene,
         look: &Look,
         behind: &[Scene],
+        at: Option<f32>,
     ) -> Result<(Still, Vec<Trouble>), GpuError> {
         let layout = self.layout.clone();
         let laid = |scene: &'_ Scene, is_aside| {
@@ -80,15 +82,20 @@ impl Stills {
         while !self.wall.get_ready(elements.clone(), &said) && !is_over() {
             std::thread::sleep(Duration::from_millis(5));
         }
-        let shown = laid.iter().map(|(layer, laid)| Shown {
-            laid,
-            layer: Some(layer),
-            look,
-            text: "",
-            share: 1.0,
-            adds: false,
-            size: 1.0,
-            since: 0.0,
+        let shown = laid.iter().map(|(layer, laid)| {
+            let moved = at.map(|at| Moved::at(&laid.element.moves, at.into()));
+            let moved = moved.unwrap_or_default();
+            Shown {
+                laid,
+                layer: Some(layer),
+                look,
+                text: "",
+                share: moved.share(),
+                adds: false,
+                size: moved.size(),
+                moved,
+                since: 0.0,
+            }
         });
         let shown: Vec<_> = shown.collect();
         let Some(room) = self.ring.room()? else {

@@ -221,6 +221,9 @@ pub struct Draft {
     /// A stage that may not be saved either. Without it the scene is on the one that is there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<Box<Layout>>,
+    /// As it is so many seconds after it came, for who looks how it moves. Without it nothing moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<f32>,
 }
 
 /// A stage that was made in another program.

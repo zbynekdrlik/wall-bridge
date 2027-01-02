@@ -1,7 +1,7 @@
 //! What is on the wall at a moment: how scenes come, go and turn into each other.
 
 use crate::ramp::Ramp;
-use crate::{Element, Laid, Layout, Look, Said, Scene, Source, Style, Words};
+use crate::{Element, Laid, Layout, Look, Moved, Said, Scene, Source, Style, Words};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -45,6 +45,9 @@ pub struct Shown<'a> {
     pub adds: bool,
     /// How large it is, around the middle of its place: 1 as it is meant.
     pub size: f32,
+    /// What its moves have made of the rest of it. How much they let see of it and how large they make it is
+    /// in the two above already.
+    pub moved: Moved,
     /// When it came. A film runs since then.
     pub since: f64,
 }
@@ -143,7 +146,7 @@ pub fn is_alike(one: &Element, its: &Look, other: &Element, look: &Look) -> bool
     (one.source == other.source && place(one) == place(other))
         && (&one.on, &one.arranged) == (&other.on, &other.arranged)
         && (one.flip, one.blend, &one.mask) == (other.flip, other.blend, &other.mask)
-        && one.paint == other.paint
+        && (one.paint, &one.moves) == (other.paint, &other.moves)
         && letters(one, its) == letters(other, look)
 }
 
@@ -405,7 +408,8 @@ impl Stage {
     pub fn at(&self, at: f64) -> Vec<Shown<'_>> {
         let mut shown: Vec<Shown<'_>> = Vec::with_capacity(self.ones.len());
         for one in self.ones.iter().filter(|one| !one.share.is_gone(at)) {
-            let (share, size) = (one.share(at), one.size(at));
+            let moved = Moved::at(&one.laid.element.moves, at - one.since);
+            let (share, size) = (one.share(at) * moved.share(), one.size(at) * moved.size());
             let mut show = |text, share| {
                 let before = shown.last();
                 shown.push(Shown {
@@ -417,6 +421,7 @@ impl Stage {
                     adds: before
                         .is_some_and(|other| other.laid.element.name == one.laid.element.name),
                     size,
+                    moved,
                     since: one.since,
                 });
             };

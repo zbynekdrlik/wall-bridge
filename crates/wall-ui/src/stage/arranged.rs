@@ -69,6 +69,7 @@ fn wanted(page: Page, name: Memo<String>) -> Memo<Option<Wanted>> {
             behind: None,
             look: look.get()?,
             stage: Some(Box::new(stage)),
+            at: None,
         };
         Some(Wanted {
             scene: String::new(),

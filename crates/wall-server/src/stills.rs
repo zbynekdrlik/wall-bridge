@@ -20,6 +20,8 @@ pub struct Asked {
     /// What is in the layers that it shows.
     pub behind: Vec<Scene>,
     pub look: Arc<Look>,
+    /// See [`wall_api::Draft::at`].
+    pub at: Option<f32>,
     /// Gets also whether all of it is there.
     pub who: oneshot::Sender<(Still, bool)>,
 }
@@ -44,6 +46,7 @@ pub fn start(
                 scene,
                 behind,
                 look,
+                at,
                 who,
             } = asked;
             // The page that asked is somewhere else by now.
@@ -63,12 +66,15 @@ pub fn start(
             let Some(by) = &mut stills else { continue };
             let stood = by.stand(&view);
             let taken = stood.and_then(|()| {
-                let taken = by.take_with(&scene, &look, &behind);
+                let taken = by.take_with(&scene, &look, &behind, at);
                 taken.map_err(|why| why.to_string())
             });
             match taken {
                 Ok((still, troubles)) => {
-                    info!(what, ?troubles, "a still");
+                    // Who looks at a move asks for many of them every second.
+                    if at.is_none() {
+                        info!(what, ?troubles, "a still");
+                    }
                     let _ = who.send((still, troubles.is_empty()));
                 }
                 Err(why) => {
