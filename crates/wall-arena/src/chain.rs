@@ -231,7 +231,8 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
     let of = |name, usual: f32| number(node, name).unwrap_or(usual);
     let paint = &mut seen.paint;
     if ["Blur", "PixelBlur", "Bloom"].contains(&effect.kind) {
-        // What fills its frame ends there.
+        // Arena has only what is in the frame then, and what fills it ends there. What moves in it stays whole.
+        let _ = seen.lay.cut_by_its_frame();
         paint.spills |= !seen.lay.fills_its_frame();
     }
     let mut only_all = true;

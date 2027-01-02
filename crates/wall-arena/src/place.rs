@@ -206,7 +206,7 @@ impl Lay {
         if (0..all.len()).all(|index| does_nothing(all[index], index)) {
             return None;
         }
-        let mut trouble = self.cut(around(self.frame)).err();
+        let mut trouble = self.cut_by_its_frame().err();
         self.slice = None;
         let scale = base.scale();
         if !scale.iter().all(|side| (1e-3..).contains(&side.abs())) {
@@ -370,6 +370,11 @@ impl Lay {
         reach
     }
 
+    /// Nothing of it is left beyond its frame.
+    pub fn cut_by_its_frame(&mut self) -> Result<(), &'static str> {
+        self.cut(around(self.frame))
+    }
+
     /// Only what is in this box is left: left, top, right, bottom from the middle of the composition.
     pub fn cut(&mut self, to: [f32; 4]) -> Result<(), &'static str> {
         let reach = self.reach();
@@ -421,7 +426,7 @@ impl Lay {
 
     /// Takes it, with its frame around it, to a slice, and cuts it there.
     pub fn onto(&mut self, at: usize, slice: &Place, scaling: u32) -> Option<&'static str> {
-        let mut trouble = self.cut(around(self.frame)).err();
+        let mut trouble = self.cut_by_its_frame().err();
         let by = pairs([slice.width, slice.height], self.frame, |side, all| {
             side / all
         });
