@@ -337,7 +337,7 @@ mod tests {
             .map(|[x, y, curve]| format!(r#"<point x="{x}" y="{y}" curve="{curve}"/>"#));
         let text = format!(
             r#"<Params><ParamRange name="Scale" default="1" value="20">
-                <DurationSource userDuration="10" scale="0.05"/>
+                <DurationSource userDuration="4"/>
                 <PhaseSourceTimeline><Params name="Params">
                     <ParamRange name="Max Distance" value="4">
                         <ValueRange name="minMax" min="0" max="10"/></ParamRange>{}
@@ -441,65 +441,42 @@ mod tests {
         assert_eq!(number(&[("Speed", 0.0)], &[]), Value::of(20.0));
     }
 
-    /// Recorded in Arena: a logo with these numbers went to one side in ten seconds.
+    /// Recorded in Arena at 120 beats a minute, 44 ways in which the decks write it (#77).
     #[test]
-    fn a_time_that_somebody_has_set_beside_counts_before_one_in_parts() {
-        let time = |said: f32, usual: f32, own: f32, scale: f32| {
+    fn a_movement_takes_the_time_that_stands_beside_it() {
+        let time = |beside: &str, tempo: &str| {
             let text = format!(
-                r#"<a><Params><ParamRange name="Turn" value="1">
-                    <DurationSource userDuration="{own}" scale="{scale}"/><PhaseSourceTimeline>
-                    <Params><ParamRange name="Max Distance" default="{usual}" value="{said}"/></Params>
-                </PhaseSourceTimeline></ParamRange></Params></a>"#
+                r#"<Composition>{tempo}<Params><ParamRange name="Turn" value="1">{beside}
+                    <PhaseSourceTimeline><Params>
+                        <ParamRange name="Max Distance" default="2" value="0.0444">
+                            <ValueRange name="minMax" min="0" max="5"/></ParamRange>
+                    </Params></PhaseSourceTimeline></ParamRange></Params></Composition>"#
             );
             let document = Document::parse(&text).unwrap();
             let value = Value::read(document.root_element(), "Turn", 0.0, [0.0, 1.0]);
             value.goes.map(|goes| goes.time)
         };
-        assert_eq!(time(0.02778, 2.0, 20.0, 0.00556), Some(20.0));
-        assert_eq!(time(0.0809, 2.0, 30.0, 0.033), Some(30.0));
-        // Here the one beside is as it was from the beginning, and the other one was measured.
-        assert_eq!(time(4.0, 10.0, 10.0, 0.00556), Some(4.0));
-        // Without parts both can be meant, and the nearer one is taken.
-        assert_eq!(time(1.0, 2.0, 3.0, 1.0), Some(1.0));
-    }
-
-    #[test]
-    fn a_time_in_parts_of_the_range_of_its_number_is_none() {
-        let time = |said: f32, beside: &str| {
-            let text = format!(
-                r#"<a><Params><ParamRange name="Turn" value="1">{beside}<PhaseSourceTimeline>
-                    <Params><ParamRange name="Max Distance" value="{said}"/></Params>
-                </PhaseSourceTimeline></ParamRange></Params></a>"#
-            );
-            let document = Document::parse(&text).unwrap();
-            let value = Value::read(document.root_element(), "Turn", 0.0, [0.0, 1.0]);
-            value.goes.map(|goes| goes.time)
+        let usual = |beside: &str| time(beside, "");
+        let own = r#"<DurationSource userDuration="8" scale="0.00555"/>"#;
+        assert_eq!(usual(own), Some(8.0));
+        // So many beats, and not seconds.
+        let beats = r#"<DurationSource defaultDuration="4b" userDuration="10" scale="0.27"/>"#;
+        assert_eq!(usual(beats), Some(5.0));
+        let four = r#"<DurationSource defaultDuration="4b" scale="0.25"/>"#;
+        assert_eq!(usual(four), Some(2.0));
+        // As long as it can be, when nobody has changed it.
+        assert_eq!(usual("<DurationSource/>"), Some(5.0));
+        // Of older compositions.
+        assert_eq!(usual(""), Some(2.6));
+        let tempo = |beats: f32| {
+            let tempo = format!(r#"<ParamRange name="Tempo" default="120" value="{beats}"/>"#);
+            format!("<TempoController><Params>{tempo}</Params></TempoController>")
         };
-        let beside = r#"<DurationSource userDuration="8" scale="0.00555"/>"#;
-        assert_eq!(time(0.0444, beside), Some(8.0));
-        assert_eq!(time(4.0, beside), Some(4.0));
-        let whole = r#"<DurationSource userDuration="8" scale="1"/>"#;
-        assert_eq!(time(8.0, whole), Some(8.0));
-        assert_eq!(time(2.0, "<DurationSource/>"), Some(2.0));
-        assert_eq!(time(2.0, ""), Some(2.0));
-        // It stands still.
-        assert_eq!(time(0.0, whole), None);
-        // Nobody has changed the time here, but there.
-        let usual = |beside: &str| {
-            let text = format!(
-                r#"<a><Params><ParamRange name="Turn" value="1">{beside}<PhaseSourceTimeline>
-                    <Params><ParamRange name="Max Distance" default="2" value="2"/></Params>
-                </PhaseSourceTimeline></ParamRange></Params></a>"#
-            );
-            let document = Document::parse(&text).unwrap();
-            let value = Value::read(document.root_element(), "Turn", 0.0, [0.0, 1.0]);
-            value.goes.map(|goes| goes.time)
-        };
-        assert_eq!(usual(r#"<DurationSource userDuration="45"/>"#), Some(45.0));
-        assert_eq!(
-            usual(r#"<DurationSource defaultDuration="4b"/>"#),
-            Some(2.0)
-        );
+        assert_eq!(time(beats, &tempo(60.0)), Some(10.0));
+        assert_eq!(time(beats, &tempo(240.0)), Some(2.5));
+        assert_eq!(time(own, &tempo(240.0)), Some(8.0));
+        // No tempo is none that it can have.
+        assert_eq!(time(beats, &tempo(0.0)), None);
     }
 
     #[test]

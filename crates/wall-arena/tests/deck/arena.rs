@@ -16,10 +16,10 @@ pub fn params(all: &[String]) -> String {
 
 /// A number that goes from one to another in so many seconds, again and again.
 pub fn moving(name: &str, [from, to]: [f32; 2], time: f32) -> String {
-    let time = set("Max Distance", time);
+    let most = set("Max Distance", 10);
     format!(
-        r#"<ParamRange name="{name}" value="{from}"><PhaseSourceTimeline><Params>{time}</Params>
-        </PhaseSourceTimeline><ValueRange name="startStop" min="{from}" max="{to}"/></ParamRange>"#
+        r#"<ParamRange name="{name}" value="{from}"><DurationSource userDuration="{time}"/>
+        <PhaseSourceTimeline><Params>{most}</Params></PhaseSourceTimeline><ValueRange name="startStop" min="{from}" max="{to}"/></ParamRange>"#
     )
 }
 
