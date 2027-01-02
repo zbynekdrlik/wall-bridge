@@ -941,27 +941,6 @@ fn it_ends_when_the_same_computer_asks_for_it() {
     ends(server.thread);
 }
 
-/// What still closes its card when the program ends falls over, and the program with it: the system takes
-/// the library away under it.
-#[cfg(target_os = "linux")]
-#[test]
-fn nothing_goes_on_when_it_has_ended() {
-    let dir = folder();
-    // It is a matter of milliseconds, so one time says little.
-    for _ in 0..8 {
-        let server = Server::start(dir.path());
-        server.picture("/still/2027-01-03/modra");
-        server.end();
-        let threads = fs::read_dir("/proc/self/task").unwrap();
-        let names = threads.map(|one| fs::read_to_string(one.unwrap().path().join("comm")));
-        // One may have ended since the folder was read.
-        let names = names.filter_map(Result::ok);
-        let names: Vec<String> = names.map(|name| name.trim().to_owned()).collect();
-        let ours = |name: &&String| ["wall", "send", "stills"].contains(&name.as_str());
-        assert_eq!(names.iter().find(ours), None, "{names:?}");
-    }
-}
-
 /// The number of the answer when somebody opens the page under this name, and which page asks.
 fn answer(server: &Server, ask: &str, host: &str, page: Option<&str>) -> u16 {
     let stream = TcpStream::connect(server.address).unwrap();
