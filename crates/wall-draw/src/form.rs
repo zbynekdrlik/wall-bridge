@@ -89,7 +89,6 @@ impl Forms {
             (self.card.queue).write_buffer(&one.numbers, 0, bytemuck::cast_slice(&now));
             let mut encoder = (self.card.device).create_command_encoder(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("a shape"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &one.view,
                     depth_slice: None,

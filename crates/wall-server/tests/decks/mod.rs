@@ -81,7 +81,8 @@ fn what_arena_has_here_is_told() {
     server.end();
     // Where there is no Arena it has nothing, and a folder that cannot be read is no empty one.
     let dir = folder();
-    fs::write(dir.path().join("súbor"), "").unwrap();
+    fs::create_dir(dir.path().join("pokazená")).unwrap();
+    fs::write(dir.path().join("pokazená").join("Compositions"), "").unwrap();
     let at = |name: &str| {
         let arena = wall_server::config::Arena {
             folder: Some(dir.path().join(name)),
@@ -98,7 +99,7 @@ fn what_arena_has_here_is_told() {
     };
     let nothing = json!({"compositions": [], "presets": []});
     assert_eq!(at("nikde"), (200, nothing));
-    assert_eq!(at("súbor").0, 500);
+    assert_eq!(at("pokazená").0, 500);
 }
 
 #[test]
