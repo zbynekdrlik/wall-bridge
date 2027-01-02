@@ -441,12 +441,12 @@ fn a_scene_goes_on_when_the_stage_is_changed_under_it() {
         is.collect::<Vec<_>>()
     };
     // The film on the left runs on where its panel is now, the one on the right has none any more, and the
-    // new one comes.
+    // new one comes, at the same moment of the film.
     assert_eq!(
         is(10.0),
         [
             ("film · ľavé".into(), 40.0, 1.0, 1.0),
-            ("film · stred".into(), 650.0, 0.0, 10.0),
+            ("film · stred".into(), 650.0, 0.0, 1.0),
         ]
     );
     assert_eq!(is(20.0)[1].2, 1.0);

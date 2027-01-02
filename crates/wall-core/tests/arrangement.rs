@@ -194,15 +194,8 @@ fn a_film_goes_on_when_it_gets_another_arrangement() {
     stage.stand(&layout, 0.0);
     let next = scene("arranged = \"dvakrát\"");
     stage.go(scene("arranged = \"okolo\""), &look, 0.0);
-    // Only what begins now has to be opened first. The second one begins with its own clock.
-    let lacks = stage.lacks(&next, &look, 7.0);
-    assert_eq!(
-        lacks
-            .iter()
-            .map(|one| &one.element.name)
-            .collect::<Vec<_>>(),
-        ["film · 2"]
-    );
+    // It is open already, and both parts show the same moment of it.
+    assert_eq!(stage.lacks(&next, &look, 7.0), []);
     stage.go(next, &look, 7.0);
     let shown = stage.at(7.5);
     let found: Vec<_> = shown
@@ -217,7 +210,7 @@ fn a_film_goes_on_when_it_gets_another_arrangement() {
         [
             ("film", 2000.0, 0.5, 0.0),
             ("film", 300.0, 0.5, 0.0),
-            ("film · 2", 500.0, 0.5, 7.0),
+            ("film · 2", 500.0, 0.5, 0.0),
         ]
     );
     // Another film begins.
