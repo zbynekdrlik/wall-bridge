@@ -209,6 +209,44 @@ fn a_scene_comes_in_the_time_that_most_of_its_layers_have() {
     assert_eq!(own, [Some(3.0), None, None]);
 }
 
+/// Presenter starts the clips of its verses in Arena by itself. Here nobody would: without that a verse is never
+/// seen (#77).
+#[test]
+fn a_layer_with_nothing_but_verses_begins_by_itself() {
+    let text = |at, name| {
+        Clip::new(
+            at,
+            name,
+            draws("BlockTextGenerator", &[set("Text", "text")]),
+        )
+    };
+    let begins = |clips: &[Clip]| {
+        let layers = [0, 1].map(|_| Layer::new("v skupine", Some(0)));
+        let read = read(&composition(
+            &[group("Spolu", 1.0, &[])],
+            &layers,
+            &[],
+            clips,
+        ));
+        read.show
+            .layers
+            .iter()
+            .map(|one| one.begins)
+            .collect::<Vec<_>>()
+    };
+    let (verse, place) = (text([0, 1], "#bible-a"), text([1, 1], "#bible-reference-a"));
+    let other = [text([0, 2], "#bible-b"), text([1, 2], "#bible-reference-b")];
+    let verses = [vec![verse.clone(), place], other.to_vec()].concat();
+    assert_eq!(begins(&verses), [true]);
+    // Something else that lies there comes later, when somebody wants it.
+    let later = [verses.clone(), vec![film([0, 5], "a")]].concat();
+    assert_eq!(begins(&later), [true]);
+    // These are in the scenes that people start.
+    assert_eq!(begins(&[verse, film([1, 1], "a")]), [false]);
+    assert_eq!(begins(&[text([0, 1], "#timer")]), [false]);
+    assert_eq!(begins(&[vec![film([0, 0], "a")], verses].concat()), [false]);
+}
+
 /// In a group all that begins or goes on by itself is a layer of its own.
 #[test]
 fn what_others_show_or_what_goes_on_alone_is_a_layer_of_its_own() {
