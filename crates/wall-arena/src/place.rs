@@ -765,6 +765,15 @@ mod tests {
             (Of::Turn, -5.0, 5.0),
         ];
         assert_eq!(ways(&lay), wanted);
+        // Less than a point to one side is not worth a way of its own.
+        let mut lay = self::lay();
+        lay.shift(&by([20.0, 0.0]));
+        lay.shift(&Shift {
+            turn: swaying(-16.0, 16.0),
+            ..Shift::default()
+        });
+        let wanted = [(Of::Down, -5.51, 5.51), (Of::Turn, -16.0, 16.0)];
+        assert_eq!(ways(&lay), wanted);
     }
 
     #[test]

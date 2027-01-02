@@ -32,6 +32,9 @@ fn a_group_is_a_layer_and_what_starts_together_is_a_scene() {
         column(0, None, "Column #"),
         column(1, None, "Záver"),
         column(1, Some(1), "Nikde"),
+        // Nobody gave these a name.
+        column(4, None, "Column #"),
+        column(6, None, " #"),
     ];
     let clips = [
         film([2, 0], "navrchu"),

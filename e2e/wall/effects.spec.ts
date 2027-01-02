@@ -1,5 +1,5 @@
 import { expect, Page } from "@playwright/test";
-import { Colour, GREEN, RED, expectColour, standAsInTheHall, state, test } from "./tools";
+import { Colour, GREEN, RED, colour, expectColour, standAsInTheHall, state, test } from "./tools";
 
 // What an element does with what is under it, and what is done with its picture.
 
@@ -111,6 +111,75 @@ test("a colour becomes another one, and both can be turned into others", async (
   await save(page);
   expect((await saved(page, "Prechod"))[1]).toMatchObject({ colour: "#ff0000", paint: { invert: [1, 1, 1] } });
   await takeAway(page, "Prechod");
+});
+
+test("what is done with a picture is seen at once, each effect with its own numbers", async ({ page }) => {
+  await colourOverFilm(page, "Efekty", "#ff0000");
+  await press(page, "+ Film");
+  await part(page, "Prvok").getByRole("button", { name: "maska", exact: true }).click();
+  await press(page, "Cez celé");
+  const look = part(page, "Vzhľad prvku");
+  const slide = (name: string, to: string) => look.getByRole("slider", { name, exact: true }).fill(to);
+  const tick = (name: string) => look.getByLabel(name, { exact: true });
+  const BLACK: Colour = [0, 0, 0];
+  // The left half of the picture is white and the right one black, and under it all is red.
+  await expectColour(page, under(page), BLACK, RIGHT);
+  await tick("Tmavé je priehľadné").check();
+  await expectColour(page, under(page), WHITE, LEFT);
+  await expectColour(page, under(page), RED, RIGHT);
+  await slide("Nevidno pri svetle", "90");
+  await slide("Celé vidno od svetla", "10");
+  await expectColour(page, under(page), RED, LEFT);
+  await expectColour(page, under(page), BLACK, RIGHT);
+  await tick("Tmavé je priehľadné").uncheck();
+
+  // Light goes over the edge between them, which is as wide as a point of the small picture.
+  const BESIDE: [number, number] = [0.525, 0.5];
+  const light = async () => (await colour(page, await under(page)(), BESIDE))[0];
+  await expectColour(page, under(page), BLACK, BESIDE);
+  await tick("Svetlé žiari").check();
+  await slide("Žiari od svetla", "0");
+  await write(page, "Vzhľad prvku", "Dosah žiary", "300");
+  await expect.poll(light).toBeGreaterThan(50);
+  await write(page, "Vzhľad prvku", "Sila žiary", "0");
+  await expectColour(page, under(page), BLACK, BESIDE);
+  await tick("Svetlé žiari").uncheck();
+  await tick("Rozmazať do hrubých bodov").check();
+  await write(page, "Vzhľad prvku", "Body do strán", "200");
+  await expect.poll(light).toBeGreaterThan(50);
+  await write(page, "Vzhľad prvku", "Body do strán", "0");
+  await expectColour(page, under(page), BLACK, BESIDE);
+  await tick("Rozmazať do hrubých bodov").uncheck();
+
+  await tick("Prefarbiť podľa svetla (od najtmavšej po najsvetlejšiu)").check();
+  await expectColour(page, under(page), [255, 210, 120], LEFT);
+  await look.getByLabel("1. farba", { exact: true }).fill("#00ff00");
+  await expectColour(page, under(page), GREEN, RIGHT);
+  await tick("Zrno").check();
+  await slide("Zrno berie farbu", "100");
+  await expect.poll(async () => (await colour(page, await under(page)(), RIGHT))[0]).toBeGreaterThan(50);
+
+  await save(page);
+  const { paint } = (await saved(page, "Efekty"))[2];
+  expect(paint).toEqual({
+    palette: ["#00ff00", "#ffd278"],
+    grain: { across: 6, down: 6, grey: 1 },
+  });
+  await takeAway(page, "Efekty");
+});
+
+test("a mask that covers all of it hides nothing", async ({ page }) => {
+  await colourOverFilm(page, "Plná maska", "#ff0000");
+  const look = part(page, "Vzhľad prvku");
+  await look.getByLabel("Vidno len tvar iného obrázka (maska)").check();
+  const mask = look.getByRole("group", { name: "Maska" });
+  await mask.getByRole("button", { name: "maska", exact: true }).click();
+  await expectColour(page, under(page), GREEN, RIGHT);
+  await mask.getByRole("button", { name: "Vidno ho, kde maska nie je priehľadná" }).click();
+  await expectColour(page, under(page), RED, RIGHT);
+  await save(page);
+  expect((await saved(page, "Plná maska"))[1].mask).toEqual({ file: "maska.png", by: "cover" });
+  await takeAway(page, "Plná maska");
 });
 
 /** Two wings that look at each other. */

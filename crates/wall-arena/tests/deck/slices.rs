@@ -119,6 +119,12 @@ fn a_picture_in_several_slices_is_whole_on_each_of_their_panels() {
         ..on(&["ľavý", "pravý"])
     };
     assert_eq!(both, wanted);
+    let (all, _) = film(&[onto(&["1", "2", "3"], 2)]);
+    let wanted = Element {
+        each: true,
+        ..on(&["ľavý", "pravý", "logo"])
+    };
+    assert_eq!(all, wanted);
     // Where a place has to be said, each has its own.
     let mut clip = Clip::new([0, 0], "a", file("a.mov", [200, 100]));
     clip.effects = vec![onto(&["5", "1", "4"], 2)];

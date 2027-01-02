@@ -267,6 +267,8 @@ test("a style of letters is made and changed, and is where it is used", async ({
   await styles.getByLabel("Nový štýl").press("Enter");
   const one = styles.getByRole("group", { name: "Štýl veľké" });
   await one.getByLabel("Najväčšia veľkosť").fill("300");
+  await one.getByLabel("Medzi písmenami (%)").fill("-6");
+  await one.getByLabel("Medzi písmenami (%)").press("Tab");
   await one.getByLabel("Obrys").check();
   await one.getByLabel("Tieň", { exact: true }).check();
   await one.getByLabel("Veľké písmená").check();
@@ -278,7 +280,7 @@ test("a style of letters is made and changed, and is where it is used", async ({
   await expect(one.getByRole("button", { name: "Odstrániť štýl" })).toHaveCount(0);
   await save(page);
   const { style } = (await state(page)).look;
-  expect(style["veľké"]).toMatchObject({ size: 300, capitals: true, across: "left", outline: { width: 6 } });
+  expect(style["veľké"]).toMatchObject({ size: 300, spacing: -0.06, capitals: true, across: "left", outline: { width: 6 } });
   expect(style.nadpis.size).not.toBe(300);
 
   await elements(page).getByRole("button", { name: /^text/ }).click();
