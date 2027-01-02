@@ -16,7 +16,7 @@ use roxmltree::{Document, Node};
 use std::collections::{BTreeMap, BTreeSet};
 use wall_core::{
     Blend, Element, End, Fit, Layer, Layout, Mask, Of, OfLayer, Place, Play, Scene, Show, Source,
-    Way, key_for,
+    Way, Words, key_for,
 };
 
 /// Two that are so near to each other are at the same place, in points.
@@ -350,6 +350,12 @@ fn name_of(clip: &Clip) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// The program for the verses hides it for them, by the tag in its name.
+fn gives_way(clip: &Clip) -> bool {
+    let mut tags = clip.name.split_whitespace();
+    tags.any(|tag| ["#bible-clear", "#bibleclear"].contains(&tag))
+}
+
 /// The same name with a number behind it, when somebody has it already.
 fn free(name: &str, is_taken: impl Fn(&String) -> bool) -> String {
     let numbered = (2..).map(|number| format!("{name} {number}"));
@@ -645,9 +651,17 @@ impl Reading<'_> {
             light.around = [x, y].map(part);
             light.at = rounded(light.at);
         }
+        // Presenter shows this one while there is no verse, and takes half a second for it.
+        if gives_way(of.clip) {
+            (element.gives_way, element.change) = (true, Some(0.5));
+        }
+        // Who writes these pulls their faders too, and what was saved is only where they were then.
+        let is_pulled = element.gives_way || matches!(element.source, Source::Words(_));
         // Somebody pulls it up when it is needed.
-        element.waits = most <= 0.0;
-        if most > 0.0 {
+        element.waits = most <= 0.0 && !is_pulled;
+        // A title comes until all of it is there, wherever it was then.
+        let is_title = element.source == Source::Words(Words::Title);
+        if most > 0.0 && !is_title {
             element.paint.share = share * most;
             let moves = opacity.moves(Of::Share, |to| to / most);
             element.moves.extend(moves);

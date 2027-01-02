@@ -280,6 +280,8 @@ fn writer(name: &str) -> Writer {
         "bible-a" => Words::Verse,
         "bible-reference-a" => Words::VersePlace,
         "bible-b" | "bible-reference-b" => return Writer::Second,
+        // It only hides this one.
+        "bible-clear" | "bibleclear" => return Writer::People,
         // ProPresenter wrote verses so: the lines of a slide by their numbers, into one of two. In some
         // names these two stand the other way round, and after them what it does with the text.
         tag => {
@@ -436,6 +438,8 @@ mod tests {
             ("#bible-a", "Verse"),
             ("#bible-reference-a", "VersePlace"),
             ("#bible-b", "second"),
+            ("NAZOV #bible-clear", "people"),
+            ("#bibleclear", "people"),
             ("miesto #pab-1-a", "VersePlace"),
             ("vers #pab-2-a", "Verse"),
             ("miesto #pab-3-a", "VersePlaceEn"),

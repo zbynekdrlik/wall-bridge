@@ -404,7 +404,9 @@ fn a_changed_look_waits_for_the_next_scene_and_then_fades_in() {
 fn words_come_with_their_scene_and_turn_into_the_next_ones() {
     let mut stage = Stage::default();
     hear(&mut stage, Words::Line, " Prvý\n", 0.0);
-    go(&mut stage, scene(2.0, &[words("line", Words::Line)]), 10.0);
+    let mut line = words("line", Words::Line);
+    line.change = Some(2.0);
+    go(&mut stage, scene(2.0, &[line]), 10.0);
     is(&stage, 11.0, &[("line:Prvý", 0.5, false)]);
     // Also while the scene is still coming.
     hear(&mut stage, Words::Line, "Druhý", 11.0);
@@ -430,8 +432,10 @@ fn words_come_with_their_scene_and_turn_into_the_next_ones() {
 
 #[test]
 fn words_that_change_in_the_middle_of_a_change_begin_where_they_are() {
+    let mut line = words("line", Words::Line);
+    line.change = Some(1.0);
     let mut stage = Stage::default();
-    go(&mut stage, scene(1.0, &[words("line", Words::Line)]), 0.0);
+    go(&mut stage, scene(1.0, &[line]), 0.0);
     is(&stage, 5.0, &[]);
     hear(&mut stage, Words::Line, "a", 10.0);
     hear(&mut stage, Words::Line, "b", 10.5);

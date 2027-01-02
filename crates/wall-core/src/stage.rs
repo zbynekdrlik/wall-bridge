@@ -114,11 +114,14 @@ impl One {
         self.share.to == 0.0
     }
 
+    /// How long it takes until other words are there, or it has made room for a verse.
+    fn change(&self) -> f32 {
+        self.laid.element.says_in().unwrap_or(self.time)
+    }
+
     /// Its text turns into this one.
     fn say(&mut self, text: &str, at: f64) {
-        // The digits of a clock do not turn into each other.
-        let is_clock = self.laid.element.source == Source::Words(Words::Countdown);
-        let time = if is_clock { 0.0 } else { self.time };
+        let time = self.change();
         let mut is_there = false;
         for say in &mut self.says {
             let to = if say.text == text { 1.0 } else { 0.0 };
@@ -384,7 +387,7 @@ impl Stage {
             }
             if was_covered != is_covered {
                 // Turned round in the middle it goes back as fast as it came.
-                let time = one.time * (one.veil.at(at) - to).abs();
+                let time = one.change() * (one.veil.at(at) - to).abs();
                 one.veil.turn(to, at, time);
             }
         }

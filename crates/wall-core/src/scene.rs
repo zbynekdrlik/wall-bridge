@@ -95,6 +95,9 @@ pub struct Element {
     pub waits: bool,
     /// Instead of the time of the scene.
     pub fade: Option<f32>,
+    /// In how many seconds its words turn into the next ones, and in how many it makes room for a verse.
+    /// Without it words change as in [`Words::change`], and everything else in the time of a change of it.
+    pub change: Option<f32>,
     /// It does not mix with the one before it on its spot: that one goes first. Each of them is larger
     /// the less it is seen.
     pub swells: bool,
@@ -124,8 +127,19 @@ impl Element {
             gives_way: false,
             waits: false,
             fade: None,
+            change: None,
             swells: false,
         }
+    }
+
+    /// In how many seconds its words turn into others, or it makes room for a verse. None when that takes as
+    /// long as it needs to come.
+    pub fn says_in(&self) -> Option<f32> {
+        let usual = match self.source {
+            Source::Words(words) => words.change(),
+            _ => None,
+        };
+        self.change.or(usual)
     }
 }
 
@@ -331,6 +345,11 @@ struct Written {
     waits: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     fade: Option<f32>,
+    /// In how many seconds its words turn into the next ones, and in how many it makes room for a verse.
+    /// Without it a line of a song and a clock change at once, the title of a song in a second, and everything
+    /// else in the time of its fade.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<f32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     swells: bool,
     #[serde(default, skip_serializing_if = "is_usual")]
@@ -412,6 +431,7 @@ impl TryFrom<Written> for Element {
             gives_way: is.gives_way,
             waits: is.waits,
             fade: is.fade,
+            change: is.change,
             swells: is.swells,
         })
     }
@@ -446,6 +466,7 @@ impl From<Element> for Written {
             gives_way: is.gives_way,
             waits: is.waits,
             fade: is.fade,
+            change: is.change,
             swells: is.swells,
             paint: is.paint,
             mask: is.mask,
@@ -643,7 +664,11 @@ impl Scene {
             if matches!(&element.source, Source::Ndi(of) if of.trim().is_empty()) {
                 wrong.push(Wrong::NoSender(name()));
             }
-            if !element.fade.is_none_or(in_time) {
+            if ![element.fade, element.change]
+                .into_iter()
+                .flatten()
+                .all(in_time)
+            {
                 wrong.push(Wrong::Fade(Some(name())));
             }
             if !(0.0..=1.0).contains(&element.paint.share) {

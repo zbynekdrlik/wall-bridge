@@ -388,6 +388,17 @@ impl Words {
         }
     }
 
+    /// In how many seconds one of them turns into the next one, as the program that says them does it in Arena.
+    /// None when it takes as long as its element needs to come.
+    pub fn change(self) -> Option<f32> {
+        match self {
+            Words::Line | Words::NextLine | Words::LineSk | Words::NextLineSk => Some(0.0),
+            Words::Title => Some(1.0),
+            Words::Countdown => Some(0.0),
+            Words::Verse | Words::VersePlace | Words::VerseEn | Words::VersePlaceEn => None,
+        }
+    }
+
     /// Those that are on the wall at the same time as this one.
     fn is_with(self, other: Words) -> bool {
         let of = |words: Words| match words {

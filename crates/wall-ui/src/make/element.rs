@@ -577,6 +577,13 @@ fn When(one: One) -> impl IntoView {
     let fade = one.of(|one| one.fade);
     let has_fade = Memo::new(move |_| fade.get().is_some());
     let usual = one.here.of(|scene| scene.fade);
+    // Its words, or that it makes room for a verse.
+    let changes = one.of(|one| one.gives_way || matches!(one.source, Source::Words(_)));
+    let own = one.of(|one| (one.says_in(), one.fade));
+    let change = Signal::derive(move || {
+        let (own, fade) = own.get();
+        own.or(fade).unwrap_or_else(|| usual.get())
+    });
     view! {
         <Show when=move || can_be_prepared.get()>
             {one.tick("Pripravuje sa na každý deň", |one| one.prepared, |one, on| one.prepared = on)}
@@ -612,5 +619,14 @@ fn When(one: One) -> impl IntoView {
         <p class="hint">
             "Keď má ďalšia scéna prvok s tým istým menom, zmení sa jeden na druhý bez zmiznutia."
         </p>
+        <Show when=move || changes.get()>
+            <div class="numbers">
+                <Number
+                    name="Výmena textu (sekundy)"
+                    value=change
+                    set=move |to| one.change(|one| one.change = Some(to))
+                />
+            </div>
+        </Show>
     }
 }
