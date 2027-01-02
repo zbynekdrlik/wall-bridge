@@ -122,8 +122,13 @@ pub fn of(clip: &Clip, canvas: [f32; 2], troubles: &mut Troubles) -> Option<Show
             Some(shown)
         }
         "CaptureDeviceVideoSource" => {
-            note("ukazuje kameru alebo počítač cez kartu, treba ho pridať ručne");
-            None
+            let Some(card) = of_any(source, "CaptureSource", "deviceId") else {
+                note("má zdroj, ktorý sa nedá prevziať");
+                return None;
+            };
+            note("ukazuje kameru alebo počítač cez kartu, vyber mu zdroj v sieti");
+            let card = card.strip_prefix("DeckLink_").unwrap_or(card);
+            Some(shown(What::Ndi(format!("karta {card}"))))
         }
         "GeneratorVideoSource" => {
             let node = child(source, "RenderPass")?;

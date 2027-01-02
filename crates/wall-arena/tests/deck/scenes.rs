@@ -485,6 +485,21 @@ fn each_source_is_taken_over_or_told() {
         "PC (Kamera)",
     ));
     assert_eq!(ndi.source, Source::Ndi("PC (Kamera)".into()));
+    // Cameras come over the network now. It has its place and what was done to it, and somebody says which one.
+    let card = named(
+        "CaptureDeviceVideoSource",
+        "CaptureSource",
+        "deviceId",
+        "DeckLink_TV 4",
+    );
+    let (card, read) = element(Clip::new([0, 0], "Kamera", card));
+    assert_eq!(card.source, Source::Ndi("karta TV 4".into()));
+    assert_eq!(
+        read.notes,
+        [
+            "ukazuje kameru alebo počítač cez kartu, vyber mu zdroj v sieti: „Kamera“ v scéne „Kamera“"
+        ]
+    );
     let clip = Clip::new(
         [0, 0],
         "",
@@ -506,7 +521,7 @@ fn each_source_is_taken_over_or_told() {
     for (source, why) in [
         (
             "<VideoSource type=\"CaptureDeviceVideoSource\"/>".into(),
-            "ukazuje kameru alebo počítač cez kartu, treba ho pridať ručne",
+            "má zdroj, ktorý sa nedá prevziať",
         ),
         (
             draws("ShaperGenerator", &[set("Type", 8)]),
