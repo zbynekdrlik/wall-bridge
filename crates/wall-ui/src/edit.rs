@@ -436,6 +436,7 @@ mod tests {
                 key: "a".into(),
                 scene: wall_core::Scene {
                     name: "A".into(),
+                    layer: String::new(),
                     fade: 1.0,
                     order: 1,
                     elements: vec![wall_core::Element::new(name, source, place)],

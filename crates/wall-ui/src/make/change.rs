@@ -7,8 +7,8 @@ use crate::words::free;
 use std::collections::{BTreeMap, BTreeSet};
 use wall_api::{Command, State};
 use wall_core::{
-    Change, Colour, Days, Element, Layout, Place, Scene, Show, Source, Style, Words, in_order,
-    key_for,
+    Change, Colour, Days, Element, Layer, Layout, Place, Scene, Show, Source, Style, Words,
+    in_order, key_for,
 };
 
 /// From one scene to the next, when they get their order anew.
@@ -91,6 +91,7 @@ impl Work for Making {
             show: Show {
                 scenes: scenes.collect(),
                 look: state.look.clone(),
+                layers: state.made(),
             },
             renamed: BTreeMap::new(),
         }
@@ -116,18 +117,23 @@ impl Work for Making {
         false
     }
 
-    /// The scene that is on the wall, and the styles of its letters.
+    /// The scenes that are on the wall, with the styles of their letters. The layers only when one of
+    /// these scenes is in a new one.
     fn at_once(&self, was: &Making, state: &State) -> Making {
         let mut sent = was.clone();
-        let on = state.on.as_ref().map(|on| &on.scene);
-        let Some((key, scene)) = on.and_then(|key| Some((key, self.scene(key)?))) else {
-            return sent;
-        };
-        take(&mut sent.show.scenes, &self.show.scenes, key);
-        take(&mut sent.renamed, &self.renamed, key);
-        let styles = scene.elements.iter().filter_map(|one| one.style.as_ref());
-        for style in styles {
-            take(&mut sent.show.look.styles, &self.show.look.styles, style);
+        for key in state.on_the_wall() {
+            let Some(scene) = self.scene(key) else {
+                continue;
+            };
+            take(&mut sent.show.scenes, &self.show.scenes, key);
+            take(&mut sent.renamed, &self.renamed, key);
+            let styles = scene.elements.iter().filter_map(|one| one.style.as_ref());
+            for style in styles {
+                take(&mut sent.show.look.styles, &self.show.look.styles, style);
+            }
+            if Layer::of(&was.show.layers, scene) != scene.layer {
+                sent.show.layers.clone_from(&self.show.layers);
+            }
         }
         sent
     }
@@ -144,7 +150,7 @@ impl Work for Making {
         })
     }
 
-    /// Every scene and every style is a part.
+    /// Every scene and every style is a part, and so are the layers together.
     fn take(&mut self, from: &Making, one: &Making, other: &Making) {
         let [scenes, others] = [one, other].map(|one| &one.show.scenes);
         for key in same([&self.show.scenes, &from.show.scenes], [scenes, others]) {
@@ -155,6 +161,9 @@ impl Work for Making {
         let all = [&self.show.look.styles, &from.show.look.styles];
         for name in same(all, [styles, others]) {
             take(&mut self.show.look.styles, &from.show.look.styles, &name);
+        }
+        if one.show.layers == other.show.layers {
+            self.show.layers.clone_from(&from.show.layers);
         }
         self.show.look.seam = from.show.look.seam;
     }
@@ -283,11 +292,13 @@ impl Making {
     /// An empty one. `is_taken` says of a key whether something else has it still.
     pub fn add_scene(
         &mut self,
+        layer: &str,
         mark: impl FnMut() -> String,
         is_taken: impl Fn(&str) -> bool,
     ) -> String {
         let scene = Scene {
             name: self.free_name("Nová scéna"),
+            layer: layer.into(),
             fade: 1.5,
             order: 0,
             elements: Vec::new(),
@@ -306,6 +317,47 @@ impl Making {
         let mut scene = usual(self.scene(key)?);
         scene.name = self.free_name(&format!("{} kópia", scene.name));
         Some(self.put_scene(scene, Some(key), mark, is_taken))
+    }
+
+    /// A layer in front of the others. Nobody else gives one the same key, as with scenes.
+    pub fn add_layer(&mut self, mark: impl FnMut() -> String) {
+        let layers = &mut self.show.layers;
+        let name = free("Nová vrstva", |name| {
+            layers.iter().any(|one| one.name == name)
+        });
+        let mut keys = std::iter::repeat_with(mark).map(|mark| format!("vrstva-{mark}"));
+        let is_free = |key: &String| !layers.iter().any(|one| one.key == *key);
+        let key = { &mut keys }.find(is_free).expect("marks do not end");
+        layers.push(Layer { key, name });
+    }
+
+    /// Its scenes are in none then.
+    pub fn remove_layer(&mut self, key: &str) {
+        self.show.layers.retain(|one| one.key != key);
+        let scenes = self.show.scenes.values_mut();
+        for scene in scenes.filter(|scene| scene.layer == key) {
+            scene.layer.clear();
+        }
+    }
+
+    pub fn name_layer(&mut self, key: &str, name: String) {
+        let mut layers = self.show.layers.iter_mut();
+        if let Some(layer) = layers.find(|one| one.key == key) {
+            layer.name = name;
+        }
+    }
+
+    /// A layer changes its place with its neighbour.
+    pub fn raise_layer(&mut self, key: &str, is_up: bool) {
+        let layers = &mut self.show.layers;
+        let at = layers.iter().position(|one| one.key == key);
+        let to = at.and_then(|at| match is_up {
+            true => Some(at + 1).filter(|to| *to < layers.len()),
+            false => at.checked_sub(1),
+        });
+        if let (Some(at), Some(to)) = (at, to) {
+            layers.swap(at, to);
+        }
     }
 
     pub fn remove_scene(&mut self, key: &str) {
@@ -511,6 +563,7 @@ pub fn lies(element: &Element) -> Lies {
 fn laid(element: &Element, stage: &Layout) -> Vec<Place> {
     let alone = Scene {
         name: String::new(),
+        layer: String::new(),
         fade: 0.0,
         order: 0,
         elements: vec![element.clone()],
@@ -637,6 +690,7 @@ mod tests {
     fn scene(name: &str, order: u16, elements: &[&str]) -> Scene {
         Scene {
             name: name.into(),
+            layer: String::new(),
             fade: 1.0,
             order,
             elements: elements.iter().map(|name| film(name)).collect(),
@@ -679,6 +733,22 @@ mod tests {
     fn names(now: &Making, key: &str) -> Vec<String> {
         let scene = now.scene(key).unwrap();
         scene.elements.iter().map(|one| one.name.clone()).collect()
+    }
+
+    /// Puts a scene on the wall, in front of what is there.
+    fn put_on(state: &mut State, scene: &str) {
+        state.layers.push(wall_api::Playing {
+            key: String::new(),
+            name: String::new(),
+            on: Some(wall_api::On {
+                scene: scene.into(),
+                day: "2027-01-03".parse().unwrap(),
+                is_behind: false,
+            }),
+            coming: None,
+            share: 1.0,
+            faded: BTreeMap::new(),
+        });
     }
 
     #[test]
@@ -752,11 +822,7 @@ mod tests {
         now.rename("b", 0, "nebo");
         now.show.scenes.get_mut("b").unwrap().fade = 99.0;
         assert_eq!(now.at_once(&was, &state), was);
-        state.on = Some(wall_api::On {
-            scene: "a".into(),
-            day: "2027-01-03".parse().unwrap(),
-            is_behind: false,
-        });
+        put_on(&mut state, "a");
         let sent = now.at_once(&was, &state);
         assert_eq!(sent.wrong(&was, &state), [""; 0]);
         let change = change(&sent, &was);
@@ -766,6 +832,105 @@ mod tests {
         now.go_on(&sent);
         assert!(now.renamed.keys().eq(["b"]));
         now.remove_scene("a");
+        assert_eq!(now.at_once(&was, &state), was);
+    }
+
+    fn mark() -> impl FnMut() -> String {
+        let mut number = 0;
+        move || {
+            number += 1;
+            number.to_string()
+        }
+    }
+
+    #[test]
+    fn layers_are_made_and_a_scene_goes_from_one_to_another() {
+        let was = making();
+        let mut now = was.clone();
+        let mut marks = mark();
+        now.add_layer(&mut marks);
+        now.add_layer(&mut marks);
+        // By chance the same mark as somebody has already.
+        now.add_layer(mark());
+        let all = |now: &Making| -> Vec<(String, String)> {
+            let layers = now.show.layers.iter();
+            layers
+                .map(|one| (one.key.clone(), one.name.clone()))
+                .collect()
+        };
+        let named = |all: &[(&str, &str)]| -> Vec<(String, String)> {
+            let all = all.iter();
+            all.map(|(key, name)| ((*key).into(), (*name).into()))
+                .collect()
+        };
+        let new = [
+            ("vrstva-1", "Nová vrstva"),
+            ("vrstva-2", "Nová vrstva 2"),
+            ("vrstva-3", "Nová vrstva 3"),
+        ];
+        assert_eq!(all(&now), named(&new));
+        now.name_layer("vrstva-1", "Mená".into());
+        now.name_layer("nie", "Nič".into());
+        now.raise_layer("vrstva-1", true);
+        now.raise_layer("vrstva-3", true);
+        now.raise_layer("vrstva-2", false);
+        now.raise_layer("nie", false);
+        let [two, one, three] = [new[1], ("vrstva-1", "Mená"), new[2]];
+        assert_eq!(all(&now), named(&[two, one, three]));
+        now.raise_layer("vrstva-3", false);
+        assert_eq!(all(&now), named(&[two, three, one]));
+
+        now.show.scenes.get_mut("a").unwrap().layer = "vrstva-2".into();
+        now.show.scenes.get_mut("b").unwrap().layer = "vrstva-3".into();
+        let new = now.add_scene("vrstva-3", mark(), |_| false);
+        assert_eq!(now.scene(&new).unwrap().layer, "vrstva-3");
+        assert_eq!(now.wrong(&was, &state()), [""; 0]);
+        now.remove_layer("vrstva-3");
+        assert_eq!(all(&now), named(&[two, one]));
+        let layer = |key: &str| now.scene(key).unwrap().layer.as_str();
+        assert_eq!([layer("a"), layer("b"), layer(&new)], ["vrstva-2", "", ""]);
+        assert_eq!(now.wrong(&was, &state()), [""; 0]);
+        let layers = change(&now, &was).layers.unwrap();
+        assert_eq!(
+            (layers.to, layers.was),
+            (Some(now.show.layers.clone()), None)
+        );
+    }
+
+    #[test]
+    fn layers_that_others_make_come_as_long_as_nobody_makes_any_here() {
+        let was = making();
+        let [mut now, mut told] = [was.clone(), was.clone()];
+        told.add_layer(mark());
+        now.show.scenes.get_mut("a").unwrap().fade = 9.0;
+        let here = now.clone();
+        now.take(&told, &here, &was);
+        assert_eq!(now.show.layers, told.show.layers);
+        assert_eq!(now.scene("a").unwrap().fade, 9.0);
+        let mut mine = was.clone();
+        mine.add_layer(|| "moja".into());
+        let here = mine.clone();
+        mine.take(&told, &here, &was);
+        assert_eq!(mine, here);
+    }
+
+    #[test]
+    fn a_scene_on_the_wall_takes_its_new_layer_with_it() {
+        let (mut state, was) = (state(), making());
+        put_on(&mut state, "a");
+        let mut now = was.clone();
+        now.add_layer(mark());
+        assert_eq!(now.at_once(&was, &state), was);
+        now.show.scenes.get_mut("b").unwrap().layer = "vrstva-1".into();
+        assert_eq!(now.at_once(&was, &state), was);
+        now.show.scenes.get_mut("a").unwrap().layer = "vrstva-1".into();
+        let sent = now.at_once(&was, &state);
+        assert_eq!(sent.show.layers, now.show.layers);
+        let change = change(&sent, &was);
+        assert!(change.scenes.keys().eq(["a"]) && change.layers.is_some());
+        // The layer is there now, and its next name waits for somebody.
+        let was = sent;
+        now.name_layer("vrstva-1", "Mená".into());
         assert_eq!(now.at_once(&was, &state), was);
     }
 
@@ -844,9 +1009,9 @@ mod tests {
                 number.to_string()
             }
         };
-        let new = now.add_scene(mark(), |key| key == "nova-scena-1");
+        let new = now.add_scene("", mark(), |key| key == "nova-scena-1");
         assert_eq!(new, "nova-scena-2");
-        let second = now.add_scene(mark(), |_| false);
+        let second = now.add_scene("", mark(), |_| false);
         assert_eq!(second, "nova-scena-2-1");
         assert_eq!(now.scene(&second).unwrap().name, "Nová scéna 2");
         now.remove_scene(&second);

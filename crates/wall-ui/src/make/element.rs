@@ -641,6 +641,11 @@ fn When(one: One) -> impl IntoView {
         </Show>
         {one.tick("Kým je na stene verš, zmizne", |one| one.gives_way, |one, on| one.gives_way = on)}
         {one.tick(
+            "Čaká zhasnutý, kým ho niekto nerozsvieti stmievačom v režime Naživo",
+            |one| one.waits,
+            |one, on| one.waits = on,
+        )}
+        {one.tick(
             "Mení sa tak, že sa pri miznutí zväčší",
             |one| one.swells,
             |one, on| one.swells = on,

@@ -6,6 +6,7 @@ mod draft;
 mod edit;
 mod field;
 mod keys;
+mod lanes;
 mod live;
 mod make;
 mod names;
@@ -82,9 +83,9 @@ impl Page {
             return self.day.get();
         }
         // What is on the wall stays what it is, and the others come as they would be started.
-        match &state.on {
-            Some(on) if on.scene == scene => on.day,
-            _ => state.days.next(today()),
+        match state.on(scene) {
+            Some(on) => on.day,
+            None => state.days.next(today()),
         }
     }
 }
@@ -173,84 +174,14 @@ fn still(page: Page, state: &State, named: &Named) -> String {
 pub struct Card {
     pub key: String,
     pub name: String,
+    /// The key of the layer that it comes in.
+    pub layer: String,
     /// Of its picture.
     pub address: String,
     /// Stands beside the name.
     pub beside: &'static str,
     /// Somebody should look at it.
     pub warns: bool,
-}
-
-/// The scenes that the server has. `beside` says what stands beside the name, and whether it warns.
-pub fn cards(
-    page: Page,
-    beside: impl Fn(&State, &Named) -> (&'static str, bool) + Copy + Send + Sync + 'static,
-) -> Memo<Vec<Card>> {
-    Memo::new(move |_| {
-        page.remote.state.with(|state| {
-            let state = state.as_deref().into_iter();
-            let cards = state.flat_map(|state| {
-                let scenes = state.scenes.iter();
-                scenes.map(move |named| {
-                    let (beside, warns) = beside(state, named);
-                    Card {
-                        key: named.key.clone(),
-                        name: named.scene.name.clone(),
-                        address: still(page, state, named),
-                        beside,
-                        warns,
-                    }
-                })
-            });
-            cards.collect()
-        })
-    })
-}
-
-/// All scenes as buttons.
-#[component]
-pub fn Scenes(
-    #[prop(into)] cards: Signal<Vec<Card>>,
-    press: impl Fn(String) + Copy + Send + Sync + 'static,
-    is_current: impl Fn(&str) -> bool + Copy + Send + Sync + 'static,
-) -> impl IntoView {
-    let page = expect_context::<Page>();
-    let keys = move || cards.with(|cards| cards.iter().map(|one| one.key.clone()).collect());
-    let keys: Memo<Vec<String>> = Memo::new(move |_| keys());
-    let card = move |key: String| {
-        let of = StoredValue::new(key.clone());
-        let card = Memo::new(move |_| {
-            let card = cards.with(|cards| cards.iter().find(|one| one.key == key).cloned());
-            card.unwrap_or_default()
-        });
-        let is_on = page.of(move |state| {
-            Some(of.with_value(|key| state.on.as_ref().is_some_and(|on| on.scene == *key)))
-        });
-        view! {
-            <button
-                type="button"
-                class="scene"
-                class:live=move || page.is_live() && is_on.get() == Some(true)
-                aria-current=move || of.with_value(|key| is_current(key)).to_string()
-                on:click=move |_| press(of.get_value())
-            >
-                // The name stands under it.
-                <Picture
-                    name=Signal::stored(String::new())
-                    address=Signal::derive(move || card.get().address)
-                />
-                <span>
-                    <span>{move || card.get().name}</span>
-                    <i class:old=move || card.get().warns>{move || card.get().beside}</i>
-                </span>
-            </button>
-        }
-    };
-    view! {
-        <div class="scenes">
-            <For each=move || keys.get() key=String::clone children=card />
-        </div>
-    }
 }
 
 #[component]

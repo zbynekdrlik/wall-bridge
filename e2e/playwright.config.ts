@@ -13,6 +13,7 @@ export default defineConfig({
     { name: "wall", testMatch: "wall.spec.ts" },
     { name: "scenes", testMatch: "scenes.spec.ts" },
     { name: "stage", testMatch: "stage.spec.ts" },
+    { name: "layers", testMatch: "layers.spec.ts" },
   ],
   use: { baseURL: `http://127.0.0.1:${port}`, timezoneId: "Europe/Bratislava" },
   webServer: {

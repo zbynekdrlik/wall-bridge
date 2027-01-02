@@ -2,8 +2,9 @@
 
 use crate::draft::{self, Place, Spot};
 use crate::field::{Select, TextField};
+use crate::lanes::{InLayers, cards};
 use crate::words::{self, Content};
-use crate::{Page, Picture, Scenes, cards, named};
+use crate::{Page, Picture, named};
 use leptos::prelude::*;
 use wall_core::{Colour, Element, Source, Style};
 use wstack_look::page::Stepper;
@@ -48,6 +49,8 @@ pub fn Prepare() -> impl IntoView {
         let has_some = current.with(Option::is_some);
         has_some.then(|| view! { <Picture name="Náhľad steny".to_owned() address /> })
     };
+    let layers = page.of(|state| Some(state.made()));
+    let layers = Signal::derive(move || layers.get().unwrap_or_default());
     let press = move |key| page.chosen.set(Some(key));
     let is_current = move |key: &str| current.with(|now| now.as_deref() == Some(key));
     view! {
@@ -68,7 +71,7 @@ pub fn Prepare() -> impl IntoView {
             </p>
             {top}
         </div>
-        <Scenes cards press is_current />
+        <InLayers cards layers press is_current />
         <crate::Troubles />
         <div class="parts">
             {move || current.get().map(|scene| view! { <Parts scene /> })}

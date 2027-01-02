@@ -273,11 +273,15 @@ impl State {
         layers.collect()
     }
 
-    /// The layer in which this scene is on the wall, or comes.
-    pub fn layer_with(&self, scene: &str) -> Option<&Playing> {
-        self.layers.iter().find(|layer| {
-            let on = layer.on.as_ref().map(|on| on.scene.as_str());
-            on == Some(scene) || layer.coming.as_deref() == Some(scene)
-        })
+    /// The keys of the scenes that are on the wall, from back to front.
+    pub fn on_the_wall(&self) -> impl Iterator<Item = &String> {
+        let on = self.layers.iter().filter_map(|layer| layer.on.as_ref());
+        on.map(|on| &on.scene)
+    }
+
+    /// As it is on the wall, when it is there.
+    pub fn on(&self, scene: &str) -> Option<&On> {
+        let mut on = self.layers.iter().filter_map(|layer| layer.on.as_ref());
+        on.find(|on| on.scene == scene)
     }
 }

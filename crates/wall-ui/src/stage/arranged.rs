@@ -59,6 +59,7 @@ fn wanted(page: Page, name: Memo<String>) -> Memo<Option<Wanted>> {
         (film.place, film.arranged) = (None, Some(name));
         let scene = Scene {
             name: String::new(),
+            layer: String::new(),
             fade: 0.0,
             order: 0,
             elements: vec![film],

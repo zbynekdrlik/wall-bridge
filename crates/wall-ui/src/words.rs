@@ -143,6 +143,7 @@ mod tests {
             key: key.into(),
             scene: Scene {
                 name: key.into(),
+                layer: String::new(),
                 fade: 1.0,
                 order: 0,
                 elements: elements.to_vec(),

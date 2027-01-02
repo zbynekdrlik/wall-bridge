@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use wall_api::{Code, Command, Wall};
-use wall_core::{Change, Day, Scene, Source, Style, Swap};
+use wall_core::{Change, Day, Layer, Scene, Source, Style, Swap};
 use wstack_state::{Failed, Link, Outcome};
 
 /// Pictures of films in one answer.
@@ -32,7 +32,8 @@ const INSTRUCTIONS: &str = "wall-bridge draws the scenes of an LED wall for the 
     `choose`, one value after the other. Change what is in a scene every time, or make a new one, only \
     when somebody asks for that: `forms` says how scenes and styles are written, `stage` how large the \
     wall is and where its panels hang, and `scene` what a scene is made of; draw the scene you have made \
-    with `draw_scene` in `to`, then save it with `change_scene`. A style of letters is for all scenes and \
+    with `draw_scene` in `to`, then save it with `change_scene`. When several scenes are to be on the \
+    wall at the same time, each of them is in a layer of its own: `change_layers`. A style of letters is for all scenes and \
     all days: change one with `change_style` only when somebody asks for that.";
 
 #[derive(Clone)]
@@ -108,6 +109,24 @@ pub struct ChangeScene {
     was: Option<Map<String, Value>>,
 }
 
+/// A layer, in which one scene is on the wall at a time.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct LayerOf {
+    /// What a scene has in `layer`: small letters without accents, digits and `-`. It stays when the
+    /// layer gets another name.
+    key: String,
+    name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ChangeLayers {
+    /// All the layers as they are to be, from back to front.
+    to: Vec<LayerOf>,
+    /// All of them as `scenes` said them. Left out when it said none.
+    #[serde(default)]
+    was: Vec<LayerOf>,
+}
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct Choose {
     /// As `2027-01-31`.
@@ -137,7 +156,8 @@ impl Tools {
     /// The scenes in the order of a service, and in each of them what can be chosen for this day:
     /// `value` is what the wall will show, `chosen` what people chose for this day or the last one
     /// before it, and `from` that day. Without `chosen` it is what the scene has when nobody chooses.
-    /// What is wrong now is in `troubles`.
+    /// What is wrong now is in `troubles`. With `layers`, from back to front, there is a scene of each of
+    /// them on the wall at the same time; those without a `layer` lie under all others.
     #[tool(annotations(read_only_hint = true))]
     async fn scenes(&self, Parameters(OfDay { day }): Parameters<OfDay>) -> Result<String, String> {
         let day = day_of(&day)?;
@@ -162,10 +182,19 @@ impl Tools {
                 Some(told)
             });
             let choices: Vec<Value> = choices.collect();
-            json!({ "scene": one.key, "name": scene.name, "choices": choices })
+            let mut told = json!({ "scene": one.key, "name": scene.name, "choices": choices });
+            if !scene.layer.is_empty() {
+                told["layer"] = json!(scene.layer);
+            }
+            told
         });
         let scenes: Vec<Value> = scenes.collect();
-        pretty(&json!({ "day": day, "scenes": scenes, "troubles": state.troubles }))
+        let mut told = json!({ "day": day, "scenes": scenes, "troubles": state.troubles });
+        let layers = state.made();
+        if !layers.is_empty() {
+            told["layers"] = json!(layers);
+        }
+        pretty(&told)
     }
 
     /// The stage: its size, its panels with their places on it, and the outputs that feed them. A scene is
@@ -307,6 +336,26 @@ impl Tools {
         let swap = Swap { to: to?, was: was? };
         let change = Change {
             scenes: [(scene, swap)].into(),
+            ..Change::default()
+        };
+        self.run(Command::Change(change)).await
+    }
+
+    /// Saves the layers that scenes can be in, for a show in which several scenes are on the wall at the
+    /// same time. A scene goes into one with its `layer`. The wall stays as it is.
+    #[tool(annotations(destructive_hint = true))]
+    async fn change_layers(
+        &self,
+        Parameters(ChangeLayers { to, was }): Parameters<ChangeLayers>,
+    ) -> Result<String, String> {
+        let [to, was] = [to, was].map(|layers| {
+            let layers = layers
+                .into_iter()
+                .map(|LayerOf { key, name }| Layer { key, name });
+            Some(layers.collect::<Vec<_>>()).filter(|layers| !layers.is_empty())
+        });
+        let change = Change {
+            layers: Some(Swap { to, was }),
             ..Change::default()
         };
         self.run(Command::Change(change)).await

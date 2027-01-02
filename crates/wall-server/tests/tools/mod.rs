@@ -75,6 +75,7 @@ fn an_ai_sees_what_there_is_to_choose() {
     let mut names: Vec<_> = tools.map(|one| one["name"].as_str().unwrap()).collect();
     names.sort();
     let all = [
+        "change_layers",
         "change_scene",
         "change_style",
         "choose",
@@ -269,5 +270,31 @@ fn an_ai_makes_a_scene_when_it_is_asked_to() {
     let away = json!({"scene": "krst", "was": saved});
     tool(&server, "change_scene", away).unwrap();
     assert!(scene("krst").is_err());
+    server.end();
+}
+
+#[test]
+fn an_ai_makes_layers_and_puts_scenes_into_them() {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let names = json!({"key": "mena", "name": "Mená"});
+    let made = json!({"to": [names]});
+    tool(&server, "change_layers", made.clone()).unwrap();
+    // Nobody takes away what somebody else has made.
+    let other = json!({"to": [{"key": "loga", "name": "Logá"}]});
+    assert!(tool(&server, "change_layers", other).is_err());
+    let was = told_json(&server, "scene", json!({"scene": "modra"}));
+    let mut to = was.clone();
+    to["layer"] = json!("mena");
+    let change = json!({"scene": "modra", "to": to, "was": was});
+    tool(&server, "change_scene", change).unwrap();
+    let told = told_json(&server, "scenes", sunday());
+    assert_eq!(told["layers"], json!([names]));
+    let scenes = told["scenes"].as_array().unwrap().iter();
+    let layers: Vec<_> = scenes.map(|one| one.get("layer")).collect();
+    assert_eq!(layers, [Some(&json!("mena")), None]);
+    // Its scene would be in none.
+    let why = tool(&server, "change_layers", json!({"to": [], "was": [names]})).unwrap_err();
+    assert!(why.contains("Modrá") || why.contains("modra"), "{why}");
     server.end();
 }

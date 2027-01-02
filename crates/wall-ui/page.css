@@ -34,6 +34,24 @@ main { --ratio: 7.1667; }
 .scene i { flex: none; color: var(--muted); font-style: normal; font-weight: 400; font-size: var(--text-note); }
 .scene i.old { color: var(--warn); }
 
+.lane-name { margin: 18px 0 -8px; color: var(--soft); font-size: var(--text-base); }
+/* Live every layer has its scenes, and above them a fader that stays where it is when they change. */
+.lane { margin-top: 14px; }
+.lane + .lane { border-top: 1px solid var(--line); }
+.lane .scenes { margin: 6px 0 14px; }
+.lane-head { display: flex; gap: 6px 14px; align-items: center; margin-top: 8px; }
+.lane-head .lane-name { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane-head .ws-turn { flex: 0 1 380px; grid-template-columns: minmax(0, 1fr) 58px; }
+/* It has the name of the layer before it. */
+.lane-head .ws-turn > span { display: none; }
+.share { display: flex; flex-direction: column; align-items: center; min-width: 0; color: var(--soft); font-size: var(--text-note); text-align: center; }
+.share b { color: var(--text); font-size: var(--text-base); font-variant-numeric: tabular-nums; }
+.share span:last-child { max-width: 100%; overflow-wrap: anywhere; }
+.shares { display: flex; flex-wrap: wrap; gap: 14px 6px; }
+.shares .share { width: 84px; }
+.shares .ws-fader { height: 190px; }
+.share .ws-marks { display: none; }
+
 .parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 14px; align-items: start; }
 .part { min-width: 0; padding: 14px 16px; border-radius: var(--round-panel); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
 .part.trouble { margin-bottom: 14px; box-shadow: inset 0 0 0 1px var(--warn); }
@@ -107,6 +125,7 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .slide { display: grid; grid-template-columns: minmax(70px, auto) 1fr 52px; gap: 12px; align-items: center; margin-top: 12px; color: var(--soft); font-size: var(--text-base); }
 .slide input { width: 100%; height: 28px; margin: 0; accent-color: var(--accent); }
 .slide output { text-align: right; font-variant-numeric: tabular-nums; }
+.layer { margin-top: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .points { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 .points p { display: flex; align-items: center; justify-content: space-between; margin: 0; font-size: var(--text-base); }
 .points .numbers { margin-top: 2px; }
@@ -126,4 +145,7 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
   .top { position: sticky; top: 0; z-index: 20; padding: 8px 0; background: var(--bg); }
   .day { margin-left: 0; }
   .scenes { grid-template-columns: 1fr 1fr; margin-top: 8px; }
+  .lane-head { flex-wrap: wrap; }
+  .lane-head .lane-name { flex: 1 1 100%; }
+  .lane-head .ws-turn { flex: 1; }
 }

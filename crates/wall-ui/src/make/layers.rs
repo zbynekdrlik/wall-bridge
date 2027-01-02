@@ -1,0 +1,98 @@
+//! The layers that the scenes come in.
+
+use super::{Here, chance};
+use crate::field::text;
+use leptos::prelude::*;
+use wall_core::Layer;
+use wstack_look::page::Careful;
+
+/// All of them by their names, the front one first.
+#[component]
+pub fn Layers() -> impl IntoView {
+    let here = expect_context::<Here>();
+    let edit = here.edit;
+    let keys = edit.of(|now| {
+        let layers = now.show.layers.iter().rev();
+        layers.map(|one| one.key.clone()).collect::<Vec<_>>()
+    });
+    let many = Memo::new(move |_| keys.with(Vec::len));
+    let row = move |key: String| {
+        let of = StoredValue::new(key);
+        let layer = move |what: fn(&Layer) -> String| {
+            edit.of(move |now| {
+                let layers = &now.show.layers;
+                let layer = of.with_value(|key| layers.iter().find(|one| one.key == *key));
+                layer.map(what).unwrap_or_default()
+            })
+        };
+        let name = layer(|one| one.name.clone());
+        let at = Memo::new(move |_| {
+            keys.with(|keys| of.with_value(|key| keys.iter().position(|one| one == key)))
+        });
+        let set_name = move |to: String| {
+            if !to.is_empty() {
+                edit.change(|now| now.name_layer(&of.get_value(), to));
+            }
+        };
+        let is_used = here.page.of(move |state| {
+            let layer = of.with_value(|key| state.layers.iter().find(|one| one.key == *key));
+            layer.map(|layer| layer.on.is_some() || layer.coming.is_some())
+        });
+        let remove = move || edit.change(|now| now.remove_layer(&of.get_value()));
+        let away = move || match is_used.get() {
+            Some(true) => {
+                let why =
+                    "Je z nej scéna na stene. Odstrániť sa dá, keď ju v režime Naživo zhasneš.";
+                view! { <p class="hint">{why}</p> }.into_any()
+            }
+            _ => view! { <Careful label="Odstrániť" sure="Naozaj odstrániť" press=remove /> }
+                .into_any(),
+        };
+        let go = move |is_up| edit.change(|now| now.raise_layer(&of.get_value(), is_up));
+        view! {
+            <div class="layer">
+                <label class="ws-named">
+                    <span>"Meno vrstvy"</span>
+                    {text(name, set_name)}
+                </label>
+                <div class="keys" role="group" aria-label=move || format!("Vrstva {}", name.get())>
+                    <button
+                        type="button"
+                        class="ws-button"
+                        disabled=move || at.get() == Some(0)
+                        on:click=move |_| go(true)
+                    >
+                        "Dopredu"
+                    </button>
+                    <button
+                        type="button"
+                        class="ws-button"
+                        disabled=move || at.get().is_none_or(|at| at + 1 == many.get())
+                        on:click=move |_| go(false)
+                    >
+                        "Dozadu"
+                    </button>
+                    {away}
+                </div>
+            </div>
+        }
+    };
+    view! {
+        <section class="part" aria-label="Vrstvy">
+            <h2>"Vrstvy "<small>"hore je to, čo je vpredu"</small></h2>
+            <p class="hint">
+                "Na stene je z každej vrstvy jedna scéna naraz. Nová scéna vymení len tú, ktorá je v tej istej vrstve. Scény bez vrstvy ležia pod všetkými."
+            </p>
+            <For each=move || keys.get() key=String::clone children=row />
+            <div class="keys">
+                <button
+                    type="button"
+                    class="ws-button"
+                    on:click=move |_| edit.change(|now| now.add_layer(chance))
+                >
+                    "+ Nová vrstva"
+                </button>
+            </div>
+        </section>
+    }
+}

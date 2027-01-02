@@ -1517,7 +1517,7 @@ fn every_layer_has_a_scene_of_its_own_and_a_fader() {
         (
             "fade",
             json!({"layer": "loga", "to": 1.0, "time": -1.0}),
-            500,
+            400,
         ),
         ("clear", json!({"layer": "loga", "time": 61.0}), 400),
     ] {

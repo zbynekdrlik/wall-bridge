@@ -3,21 +3,24 @@
 mod change;
 mod drawn;
 mod element;
+mod layers;
 mod letters;
 
 use crate::board::{self, Board, Hands, Part, Under, Wide};
 use crate::edit::Edit;
-use crate::field::{Number, text};
+use crate::field::{Number, Select, text};
 use crate::keys::{Keys, Wrong};
-use crate::{Card, Page, Scenes, named, still, words};
+use crate::lanes::{GROUND, InLayers};
+use crate::{Card, Page, named, still, words};
 use change::{At, Kind};
 pub use change::{Making, same_place, seen};
 pub use drawn::{Drawn, Wanted};
 use element::OneElement;
+use layers::Layers;
 use leptos::prelude::*;
 use letters::Styles;
 use wall_api::{Command, Draft, Named, State};
-use wall_core::{Element, Layout, Scene, Source, Turn, in_order};
+use wall_core::{Element, Layer, Layout, Scene, Source, Turn, in_order};
 use wstack_look::page::Careful;
 
 /// The scene that is made, and what is needed for it.
@@ -108,7 +111,7 @@ impl Here {
         let is_taken = self.told(|state| {
             let mut days = state.days.0.values();
             named(state, key).is_some()
-                || state.on.as_ref().is_some_and(|on| on.scene == key)
+                || state.on(key).is_some()
                 || days.any(|day| day.0.contains_key(key))
         });
         is_taken == Some(true)
@@ -180,6 +183,7 @@ pub fn Make() -> impl IntoView {
     } = here;
     edit.chosen.set(None);
     page.drawn.follow(here.wanted());
+    let layers = edit.of(|now| now.show.layers.clone());
     let press = move |key| here.take(key);
     let is_current = move |key: &str| scene.with(|now| now.as_deref() == Some(key));
     let chosen = Memo::new(move |_| {
@@ -189,7 +193,13 @@ pub fn Make() -> impl IntoView {
     });
     let add = move |_| {
         let mut key = String::new();
-        edit.change(|now| key = now.add_scene(chance, |key| here.is_taken(key)));
+        edit.change(|now| {
+            // Beside the one that somebody is at.
+            let beside = scene.get_untracked();
+            let beside = beside.and_then(|key| Some(now.scene(&key)?.layer.clone()));
+            let layer = beside.unwrap_or_default();
+            key = now.add_scene(&layer, chance, |key| here.is_taken(key));
+        });
         here.take(key);
     };
     view! {
@@ -198,7 +208,7 @@ pub fn Make() -> impl IntoView {
             <Picture />
         </div>
         <Wrong edit />
-        <Scenes cards=cards(here) press is_current />
+        <InLayers cards=cards(here) layers press is_current />
         <div class="keys new">
             <button type="button" class="ws-button" on:click=add>"+ Nová scéna"</button>
         </div>
@@ -207,6 +217,7 @@ pub fn Make() -> impl IntoView {
             <Elements />
             {move || chosen.get().map(|(scene, at)| view! { <OneElement scene at /> })}
             <OneScene />
+            <Layers />
             <Styles />
             <crate::bring::NewFilm />
         </div>
@@ -228,7 +239,7 @@ fn cards(here: Here) -> Memo<Vec<Card>> {
             true => still(),
             false => page.drawn.address(key).or_else(still),
         };
-        let is_on = state.on.as_ref().is_some_and(|on| on.scene == key);
+        let is_on = state.on(key).is_some();
         let (beside, warns) = match saved {
             None => ("nová", true),
             Some(_) if !is_same => ("neuložená", true),
@@ -238,6 +249,7 @@ fn cards(here: Here) -> Memo<Vec<Card>> {
         Card {
             key: key.into(),
             name: scene.name.clone(),
+            layer: Layer::of(&now.show.layers, scene).into(),
             address: address.unwrap_or_default(),
             beside,
             warns,
@@ -267,14 +279,8 @@ fn Top() -> impl IntoView {
     let name = here.of(|scene| scene.name.clone());
     let is_ours = Memo::new(move |_| edit.is_ours());
     let is_off = page.of(|state| Some(state.is_off));
-    let on = page.of(|state| state.on.clone());
     // Whether the wall shows this scene, and whether it was changed since.
-    let on = Memo::new(move |_| {
-        let on = on
-            .get()
-            .filter(|on| scene.get().as_ref() == Some(&on.scene));
-        on.map(|on| on.is_behind)
-    });
+    let on = page.of(move |state| Some(state.on(&scene.get()?)?.is_behind));
     let can_show = move || !is_ours.get() && is_off.get() == Some(false) && on.get() != Some(false);
     let show = move |_| {
         let Some(scene) = scene.get_untracked() else {
@@ -329,7 +335,7 @@ fn Top() -> impl IntoView {
         </Keys>
         <Show when=move || edit.at_once.get()>
             <p class="hint">
-                "Táto scéna je na stene a každá jej zmena sa uloží a ukáže na nej hneď. Zmeny v iných scénach počkajú na Uložiť."
+                "Táto scéna je na stene. Každá zmena toho, čo je na stene, sa uloží a ukáže na nej hneď, zmeny v iných scénach počkajú na Uložiť."
             </p>
         </Show>
     }
@@ -493,6 +499,17 @@ fn OneScene() -> impl IntoView {
         let scene = here.scene.get()?;
         keys.with(|keys| keys.iter().position(|key| *key == scene))
     });
+    let layer = here.of(|scene| scene.layer.clone());
+    // Each by its key, with its name.
+    let layers = here.edit.of(|now| {
+        let layers = crate::lanes::lanes(&now.show.layers).into_iter();
+        let layers = layers.map(|one| match one.key.is_empty() {
+            true => (one.key, format!("{GROUND} (pod všetkými)")),
+            false => (one.key, one.name),
+        });
+        layers.collect::<Vec<_>>()
+    });
+    let has_layers = Memo::new(move |_| layers.with(|all| all.len() > 1));
     let set_name = move |to: String| {
         if !to.is_empty() {
             here.change_scene(|scene| scene.name = to);
@@ -517,16 +534,15 @@ fn OneScene() -> impl IntoView {
         here.edit.chosen.set(None);
     };
     let is_last = move || at.get().is_none_or(|at| at + 1 == keys.with(Vec::len));
-    let on = here
+    let is_on = here
         .page
-        .of(|state| state.on.as_ref().map(|on| on.scene.clone()));
-    let is_on = Memo::new(move |_| on.get().is_some_and(|on| here.scene.get() == Some(on)));
+        .of(move |state| Some(state.on(&here.scene.get()?).is_some()));
     let away = move || match is_on.get() {
-        true => {
+        Some(true) => {
             let why = "Scéna je na stene. Odstrániť sa dá, keď je na nej iná.";
             view! { <p class="hint">{why}</p> }.into_any()
         }
-        false => view! { <Careful label="Odstrániť scénu" sure="Naozaj odstrániť" press=remove /> }
+        _ => view! { <Careful label="Odstrániť scénu" sure="Naozaj odstrániť" press=remove /> }
             .into_any(),
     };
     view! {
@@ -537,6 +553,15 @@ fn OneScene() -> impl IntoView {
                     <span>"Meno scény"</span>
                     {text(name, set_name)}
                 </label>
+                <Show when=move || has_layers.get()>
+                    <h3>"Vrstva"</h3>
+                    <Select
+                        name="Vrstva"
+                        all=layers
+                        value=layer
+                        set=move |to| here.change_scene(|scene| scene.layer = to)
+                    />
+                </Show>
                 <div class="numbers">
                     <Number
                         name="Prechod (sekundy)"
