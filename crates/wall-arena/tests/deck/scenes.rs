@@ -276,6 +276,27 @@ fn what_others_show_or_what_goes_on_alone_is_a_layer_of_its_own() {
     assert_eq!(read.notes, [format!("{lost}: vrstva „f“")]);
 }
 
+/// An effect over all of it is for all decks, so a show of one of them only says that there was one.
+#[test]
+fn an_effect_over_all_of_the_composition_is_told() {
+    let text = composition(&[], &[Layer::new("a", None)], &[], &[film([0, 0], "film")]);
+    let over = |effects: &[String]| {
+        let track = format!(
+            "<VideoTrack><RenderPass>{}</RenderPass></VideoTrack>",
+            effects.concat()
+        );
+        read(&text.replace("</Composition>", &format!("{track}</Composition>"))).notes
+    };
+    let off = params(&[set("Bypassed", 1)]);
+    let off = effect("Vignette", 1.0, &[]).replacen("<Params>", &format!("{off}<Params>"), 1);
+    // What only says where it goes changes nothing of how it looks.
+    let plain = [pass("TransformEffect", &[]), onto(&["5"], 4), off];
+    assert_eq!(over(&plain), [""; 0]);
+    let darker = effect("BrightnessContrast", 1.0, &[set("Contrast", -0.15)]);
+    let told = "v Arene má celý obraz ešte efekt, tu sa jas a farby dajú nastaviť výstupu: BrightnessContrast";
+    assert_eq!(over(&[plain.concat(), darker]), [told]);
+}
+
 #[test]
 fn what_shows_itself_or_has_nothing_in_it_cannot_be_shown() {
     let names = ["a", "b", "c", "d", "e"];

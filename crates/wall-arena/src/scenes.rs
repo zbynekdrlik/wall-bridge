@@ -89,6 +89,10 @@ pub fn deck(
     let layers = deck::layers(composition);
     let clips = deck::clips(node);
     let mut notes = Notes::default();
+    for kind in deck::over_all(composition) {
+        let what = "v Arene má celý obraz ešte efekt, tu sa jas a farby dajú nastaviť výstupu";
+        notes.say(what, kind.into());
+    }
     let shown = clips.iter();
     let shown = shown.filter_map(|clip| Some((clip.layer, routers(clip)?)));
     let shown: Vec<(usize, Router)> = shown.collect();

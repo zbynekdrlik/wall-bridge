@@ -184,6 +184,15 @@ pub fn column<'a>(deck: Node<'a, '_>, group: Option<usize>, index: usize) -> Opt
     named(group).or_else(|| named(None))
 }
 
+/// The effects over all of it that change how it looks.
+pub fn over_all<'a>(composition: Node<'a, '_>) -> Vec<&'a str> {
+    let all = child(composition, "VideoTrack").map(effects);
+    let kinds = all.into_iter().flatten().map(|effect| effect.kind);
+    kinds
+        .filter(|kind| !["TransformEffect", "ScreenLayerTransform"].contains(kind))
+        .collect()
+}
+
 /// Those that show something.
 pub fn clips<'a, 'i>(deck: Node<'a, 'i>) -> Vec<Clip<'a, 'i>> {
     children(deck, "Clip").filter_map(clip).collect()
