@@ -242,9 +242,10 @@ pub fn key_for(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
     } else {
         format!("scena {key}").trim().replace(' ', "-")
     };
-    let numbered = (2..).map(|number| format!("{key}-{number}"));
+    let numbered = (2..10_000).map(|number| format!("{key}-{number}"));
     let mut keys = std::iter::once(key.clone()).chain(numbered);
-    keys.find(|key| !is_taken(key)).expect("numbers do not end")
+    let free = keys.find(|key| !is_taken(key));
+    free.expect("there are not ten thousand scenes of one name")
 }
 
 impl Words {

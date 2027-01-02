@@ -150,22 +150,11 @@ impl Wall {
 
     /// The photo of the stage. None when nobody sees it.
     fn photo(&mut self) -> Option<(Option<Frame>, Option<String>)> {
-        let layout = self.layout.clone();
-        let largest = layout
-            .backdrops()
-            .into_iter()
-            .map(|(from, to)| to.width / from.width);
-        let scale = largest.reduce(f32::max)?;
-        let backdrop = layout.backdrop.as_ref()?;
-        let [width, height] = layout.size;
-        let place = backdrop
-            .place
-            .unwrap_or(Place::from([0.0, 0.0, width, height]));
+        let size = photo_size(&self.layout)?;
         let which = Which {
-            file: &backdrop.file,
+            file: &self.layout.backdrop.as_ref()?.file,
             since: Some(0.0),
         };
-        let size = [place.width * scale, place.height * scale];
         let Now { frame, trouble } = self.reels.at(which, size, 0.0);
         Some((frame, trouble))
     }
@@ -656,6 +645,19 @@ fn turned(letters: &Place, place: &Place) -> Place {
     }
 }
 
+/// So many points the photo of the stage has where it is seen largest. None when nobody sees it.
+fn photo_size(layout: &Layout) -> Option<[f32; 2]> {
+    let all = layout.backdrops().into_iter();
+    let scale = all
+        .map(|(from, to)| to.width / from.width)
+        .reduce(f32::max)?;
+    let [width, height] = match layout.backdrop.as_ref()?.place {
+        Some(place) => [place.width, place.height],
+        None => layout.size,
+    };
+    Some([width * scale, height * scale])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -690,6 +692,26 @@ mod tests {
     fn piece(laid: &Laid) -> Piece<'_> {
         let layer = over(Picture::colour([1.0; 3]), laid.place, Cut::default());
         Piece::One(layer, laid)
+    }
+
+    #[test]
+    fn a_photo_has_the_points_of_the_largest_output_that_people_look_at() {
+        let mut layout = Layout::plain([2000.0, 500.0]);
+        let output = |name: &str, size| wall_core::Output {
+            name: name.into(),
+            size,
+            overview: true,
+        };
+        layout.outputs = vec![output("malý", [400, 100]), output("veľký", [1000, 250])];
+        assert_eq!(photo_size(&layout), None);
+        layout.backdrop = Some(wall_core::Backdrop {
+            file: "podium.jpg".into(),
+            place: None,
+            brightness: 1.0,
+        });
+        assert_eq!(photo_size(&layout), Some([1000.0, 250.0]));
+        layout.backdrop.as_mut().unwrap().place = Some(Place::from([0.0, 0.0, 3000.0, 1200.0]));
+        assert_eq!(photo_size(&layout), Some([1500.0, 600.0]));
     }
 
     #[test]

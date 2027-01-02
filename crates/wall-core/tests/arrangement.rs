@@ -114,6 +114,8 @@ fn what_is_written_is_read_again() {
     let text = toml::to_string(&layout).unwrap();
     assert_eq!(toml::from_str::<Layout>(&text).unwrap(), layout, "{text}");
     assert!(text.contains("brightness = 0.4\n"), "{text}");
+    // Only one part is turned, and who reads the file sees no others that are not.
+    assert_eq!(text.matches("turn =").count(), 1, "{text}");
     let scene = scene("arranged = \"okolo\"");
     let text = toml::to_string(&scene).unwrap();
     assert_eq!(toml::from_str::<Scene>(&text).unwrap(), scene, "{text}");
@@ -235,6 +237,11 @@ fn the_photo_is_only_where_people_look_at_the_stage() {
     let all = Place::from([0.0, 0.0, 2000.0, 500.0]);
     let there = Place::from([0.0, 225.0, 1000.0, 250.0]);
     assert_eq!(layout.backdrops(), [(all, there)]);
+    // In one that is wider than the stage it is in the middle as well.
+    let mut wide = layout.clone();
+    wide.outputs[1].size = [1000, 200];
+    let there = Place::from([100.0, 200.0, 800.0, 200.0]);
+    assert_eq!(wide.backdrops(), [(all, there)]);
     let windows = layout.windows();
     let of_people = windows.iter().filter(|window| window.is_overview);
     assert_eq!(of_people.count(), 3);
@@ -249,6 +256,17 @@ fn the_photo_is_only_where_people_look_at_the_stage() {
     assert!(drawn.outputs[1].overview && !drawn.outputs[0].overview);
     assert_eq!(drawn.backdrops().len(), 1);
     assert_eq!(hall.view().outputs, drawn.outputs[1..]);
+}
+
+#[test]
+fn a_part_can_be_on_groups_panels_and_spots() {
+    let mut layout = layout();
+    layout.spots.push(wall_core::Spot {
+        name: "pult".into(),
+        place: Some(Place::from([0.0, 0.0, 1.0, 1.0])),
+        map: None,
+    });
+    assert_eq!(layout.names(), ["krídla", "ľavé", "stred", "pravé", "pult"]);
 }
 
 #[test]

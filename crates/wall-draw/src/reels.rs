@@ -271,6 +271,51 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_is_seen_coarse_only_until_it_is_read() {
+        let card = Card::with(wgpu::Features::empty()).expect("a card");
+        let folder = tempfile::tempdir().unwrap();
+        for (name, side) in [("a.png", 64), ("b.png", 32)] {
+            let still = gpu_card::Still {
+                width: side,
+                height: side,
+                rgba: vec![255; side as usize * side as usize * 4],
+            };
+            let file = std::fs::File::create(folder.path().join(name)).unwrap();
+            still.write_png(file).unwrap();
+        }
+        let mut reels = Reels::new(&card, folder.path());
+        let mut ask = |file: &str, side: f32| {
+            let since = Some(1.0);
+            let now = reels.at(Which { file, since }, [side; 2], 2.0);
+            now.frame.map(|frame| frame.size[0])
+        };
+        let mut until = |file: &str, side: f32| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let mut seen = Vec::new();
+            while !seen.contains(&Some(side)) {
+                assert!(std::time::Instant::now() < end, "{file}: {seen:?}");
+                seen.push(ask(file, side));
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            seen.dedup();
+            seen
+        };
+        assert!(until("a.png", 16.0).ends_with(&[Some(16.0)]));
+        // It is there coarse, or fine already, and never gone.
+        let seen = until("a.png", 64.0);
+        assert!(
+            [&[Some(16.0), Some(64.0)][..], &[Some(64.0)]].contains(&&*seen),
+            "{seen:?}"
+        );
+        // Another one is not seen as this one, which began then too.
+        let seen = until("b.png", 32.0);
+        assert!(
+            [&[None, Some(32.0)][..], &[Some(32.0)]].contains(&&*seen),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
     fn films_that_nobody_asks_for_are_given_up() {
         let card = Card::with(wgpu::Features::empty()).expect("a card");
         let mut reels = Reels::new(&card, Path::new("nowhere"));

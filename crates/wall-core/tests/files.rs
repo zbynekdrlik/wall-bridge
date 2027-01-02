@@ -441,6 +441,8 @@ fn a_look_with_a_number_that_nobody_can_draw_is_refused() {
         assert!(look(style).is_err(), "{style}");
     }
     assert!(look("size = 1").is_ok());
+    // While somebody pulls it there is none at one end.
+    assert!(look("size = 90\noutline = { width = 0, colour = \"#000000\" }").is_ok());
     assert!(toml::from_str::<Look>("seam = inf").is_err());
 }
 

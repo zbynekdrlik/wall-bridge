@@ -987,10 +987,19 @@ fn the_photo_of_the_stage_is_behind_the_panels_where_people_look_and_nowhere_els
     assert_eq!(count(&still, [50, 350, 50, 50], BLACK), 50 * 50);
     assert_eq!(count(&still, [300, 350, 100, 50], BLACK), 100 * 50);
 
-    // One that is not there is told, and the scene is seen.
-    layout.backdrop.as_mut().unwrap().file = "nowhere.png".into();
+    // All is ready with the photo, and not before.
     let (_one, card) = card();
     let media = media();
+    let mut live = Live::on(&card, &Arc::new(layout.clone()), media.path());
+    let end = Instant::now() + Duration::from_secs(20);
+    while !live.wall.get_ready([], &Said::default()) {
+        assert!(Instant::now() < end, "the photo was never ready");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    near(live.draw(0.0).pixel(10, 310), [128, 128, 128, 255], 2);
+
+    // One that is not there is told, and the scene is seen.
+    layout.backdrop.as_mut().unwrap().file = "nowhere.png".into();
     let mut stills = Stills::new(&card, &Arc::new(layout), media.path(), &fonts()).unwrap();
     let stripe = colour("pás", RED, [0.0, 100.0, 100.0, 100.0]);
     let (still, troubles) = stills.take(&scene(&[stripe]), &look()).unwrap();
