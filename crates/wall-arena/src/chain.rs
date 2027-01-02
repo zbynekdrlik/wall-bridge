@@ -9,7 +9,8 @@ use crate::xml::{child, children, number, param};
 use roxmltree::Node;
 use std::collections::BTreeSet;
 use wall_core::{
-    Bloom, COLOURS, Clear, Coarse, Colour, Fit, Grain, MaskBy, Move, Of, Paint, Shadow, Vignette,
+    Bloom, COLOURS, Clear, Coarse, Colour, Fit, Grain, MaskBy, Move, Of, Paint, Shadow, Sweep,
+    Vignette,
 };
 
 /// The most that a number of a look can be.
@@ -356,6 +357,18 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
                 at: seen.lay.framed(),
             });
         }
+        "Radar" => {
+            // It goes round in its frame, and ours on the picture, which may be turned in there.
+            let turn = read("Angle", 0.0).times(360.0);
+            paint.sweep = Some(Sweep {
+                at: turn.rest() - seen.lay.place().turn,
+                trail: of("Trail Length", 0.75).clamp(0.0, 1.0),
+                least: of("Fade", 0.1).clamp(0.0, 1.0),
+                around: seen.lay.middle(),
+            });
+            seen.moves
+                .extend(turn.moves(Of::SweepTurn, |to| to - turn.rest()));
+        }
         "SolidColorEffect" => {
             only_all = false;
             let ink = Ink::read(node, "Color", [255, 0, 0]);
@@ -397,7 +410,6 @@ fn is_white(paint: &Paint, effect: &Effect, share: &Value) -> bool {
 /// What people call the effects that are not taken over.
 fn unknown(kind: &str) -> &'static str {
     match kind {
-        "Radar" => "má efekt Radar, je bez neho",
         "WaveWarp" => "má efekt Wave Warp, je bez neho",
         "MetaShape" => "má efekt Shaper, je bez neho",
         "WireEffect" => "má efekt Wire, je bez neho",

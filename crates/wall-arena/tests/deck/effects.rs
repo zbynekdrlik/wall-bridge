@@ -3,7 +3,7 @@
 use crate::arena::*;
 use wall_core::{
     Across, Bloom, Coarse, Colour, Down, Element, Fit, Flip, Grain, How, Mask, MaskBy, Move, Of,
-    Outline, Paint, Place, Shadow, Source, Vignette,
+    Outline, Paint, Place, Shadow, Source, Sweep, Vignette,
 };
 
 const RED: u32 = 0xff00_00ff;
@@ -418,6 +418,57 @@ fn the_edge_of_a_dark_picture_stays_where_its_frame_was() {
 }
 
 #[test]
+fn a_light_goes_round_the_middle_of_its_frame() {
+    let radar = |settings: &[String]| effect("Radar", 1.0, settings);
+    let (element, notes) = with(&[radar(&[])]);
+    assert!(notes.is_empty() && element.moves.is_empty());
+    let usual = Sweep {
+        at: 0.0,
+        trail: 0.75,
+        least: 0.1,
+        around: Sweep::MIDDLE,
+    };
+    assert_eq!(element.paint.sweep, Some(usual));
+    // All around, when nothing is said of from where to where.
+    let goes = moving("Angle", [0.0, 0.0], 5.0);
+    let (begin, _) = goes.split_once("<ValueRange").unwrap();
+    let goes = format!("{begin}</ParamRange>");
+    let goes = radar(&[goes, set("Trail Length", 0.9), set("Fade", 0.5)]);
+    let (element, notes) = with(&[goes]);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(element.moves, [way(Of::SweepTurn, 0.0, 360.0, 5.0)]);
+    let other = Sweep {
+        trail: 0.9,
+        least: 0.5,
+        ..usual
+    };
+    assert_eq!(element.paint.sweep, Some(other));
+    let sweep = |effects: &[String]| painted(effects).sweep.unwrap();
+    assert_eq!(sweep(&[radar(&[set("Angle", 0.25)])]).at, 90.0);
+    // What is cut after that is a part of it, and what is cut before is not of its frame either.
+    let right_half = || effect("Crop", 1.0, &[set("Left", 100)]);
+    let after = sweep(&[radar(&[]), right_half()]);
+    assert_eq!((after.at, after.around), (0.0, [0.0, 0.5]));
+    assert_eq!(sweep(&[right_half(), radar(&[])]).around, [0.0, 0.5]);
+    // A picture that is turned in the frame has the edge where the frame has it.
+    let turned = pass(
+        "TransformEffect",
+        &[set("Rotation Z", 30), set("Position X", 100)],
+    );
+    let inside = sweep(&[turned.clone(), radar(&[])]);
+    is_near(inside.at, -30.0);
+    is_near(
+        inside.around[0],
+        0.5 - 100.0 * 30_f32.to_radians().cos() / 200.0,
+    );
+    is_near(
+        inside.around[1],
+        0.5 + 100.0 * 30_f32.to_radians().sin() / 100.0,
+    );
+    assert_eq!(sweep(&[radar(&[]), turned]), usual);
+}
+
+#[test]
 fn a_shadow_falls_where_it_did() {
     let of = |settings: &[String]| {
         let all = [&[set("Color", 0xff00_0000_u32)], settings].concat();
@@ -641,7 +692,6 @@ fn a_mask_is_taken_over_when_it_lies_over_all_of_its_picture() {
 #[test]
 fn each_effect_that_is_not_taken_over_has_its_name() {
     for (kind, name) in [
-        ("Radar", "má efekt Radar, je bez neho"),
         ("WaveWarp", "má efekt Wave Warp, je bez neho"),
         ("MetaShape", "má efekt Shaper, je bez neho"),
         ("WireEffect", "má efekt Wire, je bez neho"),

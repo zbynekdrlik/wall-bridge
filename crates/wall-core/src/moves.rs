@@ -1,6 +1,6 @@
 //! What of an element changes by itself as long as it is there.
 
-use crate::{Bloom, Colour, Gradient, Paint, Place, Shadow};
+use crate::{Bloom, Colour, Gradient, Paint, Place, Shadow, Sweep};
 use serde::{Deserialize, Serialize};
 
 /// A move that is faster than this can only flicker, in seconds.
@@ -71,6 +71,8 @@ pub enum Of {
     TintHue,
     /// The way that its gradient goes, by so many degrees.
     GradientTurn,
+    /// The edge of the light that goes round, by so many degrees.
+    SweepTurn,
     /// The shadow goes around it, by so many degrees.
     ShadowTurn,
     /// Of the colour of its shadow, by so many degrees.
@@ -99,7 +101,7 @@ fn is_usual(how: &How) -> bool {
 
 impl Of {
     /// As the page offers them.
-    pub const ALL: [Of; 18] = [
+    pub const ALL: [Of; 19] = [
         Of::Share,
         Of::Size,
         Of::Right,
@@ -115,6 +117,7 @@ impl Of {
         Of::BloomFrom,
         Of::TintHue,
         Of::GradientTurn,
+        Of::SweepTurn,
         Of::ShadowTurn,
         Of::ShadowHue,
         Of::SecondShadowHue,
@@ -235,6 +238,10 @@ impl Moved {
                 from: (bloom.from + self.get(Of::BloomFrom)).clamp(0.0, 1.0),
                 share: bloom.share * self.get(Of::Bloom),
                 ..bloom
+            }),
+            sweep: paint.sweep.map(|sweep| Sweep {
+                at: sweep.at + self.get(Of::SweepTurn),
+                ..sweep
             }),
             second_shadow: paint.second_shadow.map(|shadow| Shadow {
                 colour: shadow.colour.turned(self.get(Of::SecondShadowHue)),
@@ -412,6 +419,12 @@ mod tests {
                 share: 2.0,
             }),
             second_shadow: Some(shadow),
+            sweep: Some(Sweep {
+                at: 30.0,
+                trail: 0.5,
+                least: 0.25,
+                around: Sweep::MIDDLE,
+            }),
             ..Paint::default()
         };
         let place = Place {
@@ -456,6 +469,7 @@ mod tests {
                 bloom.from,
                 f32::from(tint[1]),
                 moved.gradient(&gradient).turn,
+                paint.sweep.unwrap().at,
                 round(shadow.down),
                 f32::from(colour[1]),
                 f32::from(paint.second_shadow.unwrap().colour.0[1]),
@@ -469,10 +483,10 @@ mod tests {
         };
         let usual = all(Moved::default());
         let first = [
-            1.0, 1.0, 1.0, 2.0, 5.0, 10.0, 0.1, 0.5, 0.5, 0.5, 3.0, 2.0, 0.25, 0.0, 90.0, 0.0, 0.0,
-            0.0,
+            1.0, 1.0, 1.0, 2.0, 5.0, 10.0, 0.1, 0.5, 0.5, 0.5, 3.0, 2.0, 0.25, 0.0, 90.0, 30.0,
+            0.0, 0.0, 0.0,
         ];
-        assert_eq!(usual[..18], first);
+        assert_eq!(usual[..19], first);
         for (at, of) in Of::ALL.into_iter().enumerate() {
             let by = match of {
                 Of::Invert | Of::BloomFrom => 0.25,

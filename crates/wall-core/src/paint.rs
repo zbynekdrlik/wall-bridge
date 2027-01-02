@@ -62,6 +62,8 @@ pub struct Paint {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vignette: Option<Vignette>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub sweep: Option<Sweep>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub shadow: Option<Shadow>,
     /// Under it and its shadow, of both of them together.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,6 +90,7 @@ impl Default for Paint {
             coarse: None,
             grain: None,
             vignette: None,
+            sweep: None,
             shadow: None,
             second_shadow: None,
         }
@@ -177,6 +180,39 @@ impl Vignette {
     pub const SIDES: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 }
 
+/// It is seen behind an edge that goes round like the hand of a clock, and less and less behind that. What
+/// is not seen is black.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Sweep {
+    /// Where the edge is, in degrees with the clock: 0 is to the right of the middle. A move lets it go round.
+    #[serde(default, skip_serializing_if = "is_usual")]
+    pub at: f32,
+    /// How long it is seen after the edge has passed: 0 is nearly nothing, and 1 nearly all the way round.
+    pub trail: f32,
+    /// So much of its light is added to that everywhere, from 0 to 1.
+    #[serde(default, skip_serializing_if = "is_usual")]
+    pub least: f32,
+    /// What the edge goes around, in parts of what is seen of the picture, from its left and its top. It lies
+    /// beyond it when the picture was larger and is cut.
+    #[serde(default = "middle", skip_serializing_if = "is_its_middle")]
+    pub around: [f32; 2],
+}
+
+impl Sweep {
+    /// That of the picture itself.
+    pub const MIDDLE: [f32; 2] = [0.5, 0.5];
+}
+
+fn middle() -> [f32; 2] {
+    Sweep::MIDDLE
+}
+
+fn is_its_middle(around: &[f32; 2]) -> bool {
+    *around == Sweep::MIDDLE
+}
+
 fn sides() -> [f32; 4] {
     Vignette::SIDES
 }
@@ -206,6 +242,7 @@ impl Paint {
             coarse,
             grain,
             vignette,
+            sweep,
             shadow,
             second_shadow,
         } = self;
@@ -235,6 +272,12 @@ impl Paint {
                 all(&[one.from, one.to], least, BRIGHTEST)
                     && times(&[one.share, one.corners])
                     && all(&one.at, -BRIGHTEST, BRIGHTEST)
+            })
+            && sweep.is_none_or(|one| {
+                one.at.is_finite()
+                    && part(one.trail)
+                    && part(one.least)
+                    && all(&one.around, -BRIGHTEST, BRIGHTEST)
             })
             && shadow.iter().chain(second_shadow).all(|one| {
                 let way = [one.right, one.down];

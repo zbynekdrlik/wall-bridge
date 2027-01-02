@@ -28,7 +28,7 @@ pub use layout::{
 pub use look::{Across, Colour, Down, Look, Outline, Shadow, Style};
 pub use mix::Mix;
 pub use moves::{How, Move, Moved, Of};
-pub use paint::{Bloom, COLOURS, Clear, Coarse, Grain, Paint, Vignette};
+pub use paint::{Bloom, COLOURS, Clear, Coarse, Grain, Paint, Sweep, Vignette};
 pub use pattern::shade;
 pub use play::{End, Play, Way};
 pub use prepared::{Chosen, Days, Prepared};

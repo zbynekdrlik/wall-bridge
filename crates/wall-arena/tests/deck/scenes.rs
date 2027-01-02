@@ -732,7 +732,7 @@ fn a_note_names_only_some_of_those_it_is_about() {
         .enumerate()
         .map(|(column, name)| {
             let mut clip = film([0, column], name);
-            clip.effects = vec![effect("Radar", 1.0, &[])];
+            clip.effects = vec![effect("WaveWarp", 1.0, &[])];
             if column > 3 {
                 clip.effects.push(effect("Snow", 1.0, &[]));
             }
@@ -743,7 +743,7 @@ fn a_note_names_only_some_of_those_it_is_about() {
     assert_eq!(
         read.notes,
         [
-            "má efekt Radar, je bez neho: „a“ v scéne „a“, „b“ v scéne „b“, „c“ v scéne „c“, \
+            "má efekt Wave Warp, je bez neho: „a“ v scéne „a“, „b“ v scéne „b“, „c“ v scéne „c“, \
              „d“ v scéne „d“ a ešte 2",
             "má zriedkavý efekt, je bez neho: „e“ v scéne „e“, „f“ v scéne „f“",
         ]

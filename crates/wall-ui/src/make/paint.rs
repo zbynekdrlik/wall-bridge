@@ -4,10 +4,12 @@ use super::change::cropped;
 use super::effect::{BlendOf, FlipOf, MaskOf};
 use super::element::{One, PART};
 use super::letters::ShadowOf;
+use super::moves::usual;
 use crate::field::{Choose, Four, Number, Pick, Slide, Tick, within};
 use leptos::prelude::*;
 use wall_core::{
-    Bloom, COLOURS, Clear, Coarse, Colour, Fit, Grain, Paint as Painted, Source, Vignette,
+    Bloom, COLOURS, Clear, Coarse, Colour, Element, Fit, Grain, Of, Paint as Painted, Source,
+    Sweep, Vignette,
 };
 
 /// A number of something that an element can have or not.
@@ -186,6 +188,7 @@ fn Effects(one: One) -> impl IntoView {
     let blur = one.of(|one| one.paint.blur);
     let goes_along = one.of(|one| one.paint.vignette.is_some_and(|it| it.corners > 0.0));
     let spills = one.of(|one| one.paint.spills);
+    let sweeps = one.of(|one| one.paint.sweep.is_some());
     let is_spread = one.of(|one| {
         let paint = &one.paint;
         let is_spread = paint.blur > 0.0 || paint.bloom.is_some() || paint.coarse.is_some();
@@ -311,7 +314,29 @@ fn Effects(one: One) -> impl IntoView {
                 />
             },
         )}
+        <Tick
+            name="Svetlo obieha dookola"
+            value=sweeps
+            set=move |on| one.change(|one| sweep(one, on))
+        />
+        <Show when=move || sweeps.get()>
+            {percent(one, "Stopa za hranou", 100.0, |it| it.sweep.as_mut().map(|it| &mut it.trail))}
+            {percent(one, "Svetla aj mimo stopy", 100.0, |it| it.sweep.as_mut().map(|it| &mut it.least))}
+            <p class="hint">"Ako rýchlo a kadiaľ obieha, je v pohyboch."</p>
+        </Show>
     }
+}
+
+/// Lets a light go round on it, or takes it away with its movement. One that stands nobody means.
+fn sweep(one: &mut Element, is: bool) {
+    one.paint.sweep = is.then_some(Sweep {
+        at: 0.0,
+        trail: 0.75,
+        least: 0.1,
+        around: Sweep::MIDDLE,
+    });
+    one.moves.retain(|way| way.of != Of::SweepTurn);
+    one.moves.extend(is.then(|| usual(Of::SweepTurn)));
 }
 
 /// Lets the dark go along the sides or in an oval. Each of them has its usual numbers.

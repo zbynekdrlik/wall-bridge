@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use wall_core::{
     Bloom, Change, Clear, Coarse, Colour, Days, Element, Gradient, Grain, Layer, Layout, Look,
-    OfLayer, Outline, Paint, Prepared, Scene, Shadow, Shape, Show, Source, Style, Swap, Vignette,
-    Words, Wrong, behind, in_order, is_key, key_for,
+    OfLayer, Outline, Paint, Prepared, Scene, Shadow, Shape, Show, Source, Style, Swap, Sweep,
+    Vignette, Words, Wrong, behind, in_order, is_key, key_for,
 };
 
 const LOOK: &str = "[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
@@ -261,6 +261,25 @@ fn a_number_that_nobody_can_draw_with_is_wrong() {
             is_wrong(along(corners, from, left)),
             "{corners} {from} {left}"
         );
+    }
+    let light = |at: f32, [trail, least]: [f32; 2], left: f32| Paint {
+        sweep: Some(Sweep {
+            at,
+            trail,
+            least,
+            around: [left, 0.5],
+        }),
+        ..plain.clone()
+    };
+    assert!(!is_wrong(light(-720.0, [0.0, 1.0], -3.0)));
+    for paint in [
+        light(f32::INFINITY, [0.5, 0.5], 0.5),
+        light(0.0, [1.1, 0.5], 0.5),
+        light(0.0, [0.5, -0.1], 0.5),
+        light(0.0, [0.5, 0.5], f32::NAN),
+        light(0.0, [0.5, 0.5], 2_000.0),
+    ] {
+        assert!(is_wrong(paint.clone()), "{paint:?}");
     }
     for bad in [-20_000.0, f32::NAN, 20_000.0] {
         for (right, down) in [(bad, 0.0), (0.0, bad)] {

@@ -210,6 +210,28 @@ test("edges become clear or dark, what is blurred goes beyond them, and a shadow
   await takeAway(page, "Okraje");
 });
 
+test("a light goes round on a picture, and goes with its movement", async ({ page }) => {
+  await colourOverFilm(page, "Obieha", "#ff0000");
+  const look = part(page, "Vzhľad prvku");
+  const slide = (name: string, to: string) => look.getByRole("slider", { name, exact: true }).fill(to);
+  await look.getByLabel("Svetlo obieha dookola").check();
+  await expect(page.getByLabel("Čo sa hýbe").locator("option:checked")).toHaveText("Obiehanie svetla");
+  await slide("Stopa za hranou", "50");
+  await slide("Svetla aj mimo stopy", "20");
+  // At the beginning the edge is to the right: just before it is the end of its trail, and behind it all is seen.
+  await expectColour(page, under(page), [51, 0, 0], [0.75, 0.55]);
+  await expect.poll(async () => (await colour(page, await under(page)(), [0.95, 0.47]))[0]).toBeGreaterThan(200);
+  await save(page);
+  const one = (await saved(page, "Obieha"))[1];
+  expect(one.paint).toEqual({ sweep: { trail: 0.5, least: 0.2 } });
+  expect(one.move).toEqual([{ of: "sweep_turn", from: 0, to: 360, time: 10 }]);
+  await look.getByLabel("Svetlo obieha dookola").uncheck();
+  await expectColour(page, under(page), RED, [0.75, 0.55]);
+  await save(page);
+  expect((await saved(page, "Obieha"))[1].move).toBeUndefined();
+  await takeAway(page, "Obieha");
+});
+
 test("a shape has its form, its colour and its outline, and something of it is always seen", async ({ page }) => {
   await colourOverFilm(page, "Tvary", "#ff0000");
   await press(page, "+ Tvar");

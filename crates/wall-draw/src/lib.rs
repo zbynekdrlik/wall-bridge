@@ -911,6 +911,13 @@ fn painted(paint: &Paint, seed: u32) -> layers::Look {
             light: [1.0 + grain.light, 1.0 + 2.0 * grain.light],
             seed,
         }),
+        // As Radar of Arena has it, measured there.
+        sweep: paint.sweep.map(|sweep| layers::Sweep {
+            angle: sweep.at,
+            power: 30.0 * (1.0 - sweep.trail).max(0.01),
+            least: sweep.least,
+            middle: sweep.around,
+        }),
         vignette: paint.vignette.map(|dark| layers::Vignette {
             rim: match dark.corners > 0.0 {
                 true => Rim::Corners {

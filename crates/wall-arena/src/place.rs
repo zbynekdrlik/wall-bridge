@@ -489,19 +489,25 @@ impl Lay {
             return Vignette::SIDES;
         }
         let [left, top, right, bottom] = around(self.frame);
-        let own = |corner: [f32; 2]| {
-            let corner = pairs(corner, self.middle, |side, by| side - by);
-            let corner = turned(corner, -self.turn);
-            [0, 1].map(|side| {
-                let [first, last] = [self.crop[side], self.crop[side + 2]];
-                let part = corner[side] / self.size[side];
-                let part = 0.5 + if self.flip[side] { -part } else { part };
-                first + part * (1.0 - first - last)
-            })
-        };
-        let (one, other) = (own([left, top]), own([right, bottom]));
+        let (one, other) = (self.own([left, top]), self.own([right, bottom]));
         let [first, last] = [pairs(one, other, f32::min), pairs(one, other, f32::max)];
         [first[0], first[1], last[0], last[1]]
+    }
+
+    /// Where the middle of its frame is on its own picture, in parts of all of it.
+    pub fn middle(&self) -> [f32; 2] {
+        self.own([0.0; 2])
+    }
+
+    /// Where a point of its frame is on its own picture, in parts of all of it.
+    fn own(&self, at: [f32; 2]) -> [f32; 2] {
+        let at = turned(pairs(at, self.middle, |side, by| side - by), -self.turn);
+        [0, 1].map(|side| {
+            let [first, last] = [self.crop[side], self.crop[side + 2]];
+            let part = at[side] / self.size[side];
+            let part = 0.5 + if self.flip[side] { -part } else { part };
+            first + part * (1.0 - first - last)
+        })
     }
 
     /// The same sides on what is left of the picture, as it is seen.

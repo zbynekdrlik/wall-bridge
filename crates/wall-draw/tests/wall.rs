@@ -10,8 +10,8 @@ use tempfile::TempDir;
 use wall_core::{
     Backdrop, Blend, Bloom, Clear, Coarse, Colour, Element, End, Fit, Flip, Form, Gradient, Grain,
     How, Layer, Layout, Look, Mask, MaskBy, Mix, Move, Of, OfLayer, Outline, Output, Paint, Panel,
-    Place, Play, Said, Scene, Shadow, Shape, Source, Stage, Step, Style, To, Tone, Turn, Vignette,
-    Words, steps,
+    Place, Play, Said, Scene, Shadow, Shape, Source, Stage, Step, Style, Sweep, To, Tone, Turn,
+    Vignette, Words, steps,
 };
 use wall_draw::{Alone, FORMAT, Newest, Stills, Wall};
 
@@ -457,6 +457,49 @@ fn a_vignette_along_the_sides_is_that_of_arena_also_of_a_picture_that_is_cut() {
             let across = (x as f32 + 0.5 - left) / wide * 2.0 - 1.0;
             let down = (y as f32 + 0.5) / 180.0 - 1.0;
             let wanted = (255.0 * left_by_arena(across, down)).round() as u8;
+            near(still.pixel(x, y), [wanted, 0, 0, 255], 2);
+        }
+    }
+}
+
+/// Measured in Arena: so much is left of a picture by its Radar, at this angle from its edge.
+fn left_by_radar(degrees: f32, trail: f32, fade: f32) -> f32 {
+    let way = (degrees / 360.0).rem_euclid(1.0);
+    (way.powf(30.0 * (1.0 - trail).max(0.01)) + fade).clamp(0.0, 1.0)
+}
+
+#[test]
+fn a_light_goes_round_on_a_picture_as_in_arena() {
+    let mut red = element(
+        "a",
+        Source::Colour(Colour([255, 0, 0])),
+        [1000.0, 0.0, 400.0, 360.0],
+    );
+    let under = element("b", Source::Colour(Colour([0, 255, 0])), ALL);
+    // Around its own middle, and around that of a picture of which it is the right half.
+    for (at, trail, least, middle, around) in [
+        (0.0, 0.75, 0.1, 1200.0, Sweep::MIDDLE),
+        (200.0, 0.9, 0.5, 1200.0, Sweep::MIDDLE),
+        (90.0, 1.0, 0.0, 1000.0, [0.0, 0.5]),
+    ] {
+        red.paint.sweep = Some(Sweep {
+            at,
+            trail,
+            least,
+            around,
+        });
+        let (still, _) = still(&[under.clone(), red.clone()]);
+        for (x, y) in [
+            (1390, 150),
+            (1210, 350),
+            (1020, 200),
+            (1100, 20),
+            (1300, 40),
+        ] {
+            let (across, down) = (x as f32 + 0.5 - middle, y as f32 + 0.5 - 180.0);
+            let left = left_by_radar(down.atan2(across).to_degrees() - at, trail, least);
+            // Where nothing of it is seen it is black, and what is under it stays hidden.
+            let wanted = (255.0 * left).round() as u8;
             near(still.pixel(x, y), [wanted, 0, 0, 255], 2);
         }
     }

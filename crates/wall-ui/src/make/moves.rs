@@ -31,6 +31,7 @@ fn name(of: Of) -> &'static str {
         Of::Blur => "Rozmazanie",
         Of::TintHue => "Odtieň farby, ktorou je zafarbený",
         Of::GradientTurn => "Smer prechodu farieb",
+        Of::SweepTurn => "Obiehanie svetla",
         Of::ShadowTurn => "Smer tieňa",
         Of::ShadowHue => "Odtieň tieňa",
         Of::SecondShadowHue => "Odtieň druhého tieňa",
@@ -52,7 +53,7 @@ fn means(of: Of) -> &'static str {
 }
 
 /// How one begins that somebody has just added.
-fn usual(of: Of) -> Move {
+pub fn usual(of: Of) -> Move {
     let (from, to, how) = match of {
         Of::Share => (0.3, 1.0, How::Back),
         Of::Size => (1.0, 1.1, How::Back),
@@ -66,6 +67,7 @@ fn usual(of: Of) -> Move {
         | Of::Hue
         | Of::TintHue
         | Of::GradientTurn
+        | Of::SweepTurn
         | Of::ShadowTurn
         | Of::ShadowHue
         | Of::SecondShadowHue => (0.0, 360.0, How::Again),
@@ -89,6 +91,7 @@ fn can(element: &Element, of: Of) -> bool {
         Of::TintHue => element.paint.tint.is_some(),
         Of::GradientTurn => matches!(element.source, Source::Gradient(_)),
         Of::ShadowTurn | Of::ShadowHue => element.paint.shadow.is_some() || has_letters,
+        Of::SweepTurn => element.paint.sweep.is_some(),
         Of::SecondShadowHue => element.paint.second_shadow.is_some(),
         Of::Bloom | Of::BloomFrom => element.paint.bloom.is_some(),
         _ => true,
@@ -317,7 +320,7 @@ fn Path(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wall_core::{Colour, Gradient, Look, Place, Scene, Shadow};
+    use wall_core::{Colour, Gradient, Look, Place, Scene, Shadow, Sweep};
 
     #[test]
     fn only_what_can_be_seen_is_offered() {
@@ -338,6 +341,15 @@ mod tests {
             round: false,
         });
         assert_eq!(offered(&one), [Of::GradientTurn]);
+        one.source = Source::Colour(Colour([0; 3]));
+        one.paint.sweep = Some(Sweep {
+            at: 0.0,
+            trail: 0.5,
+            least: 0.0,
+            around: Sweep::MIDDLE,
+        });
+        assert_eq!(offered(&one), [Of::SweepTurn]);
+        one.paint.sweep = None;
         one.source = Source::Text("a".into());
         assert_eq!(offered(&one), [Of::ShadowTurn, Of::ShadowHue]);
         one.source = Source::Colour(Colour([0; 3]));

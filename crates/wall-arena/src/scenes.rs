@@ -630,6 +630,12 @@ impl Reading<'_> {
             let on = lay.on_what_is_left(dark.at);
             dark.at = on.map(part);
         }
+        if let Some(light) = &mut element.paint.sweep {
+            let [x, y] = light.around;
+            let [x, y, ..] = lay.on_what_is_left([x, y, x, y]);
+            light.around = [x, y].map(part);
+            light.at = rounded(light.at);
+        }
         // Somebody pulls it up when it is needed.
         element.waits = most <= 0.0;
         if most > 0.0 {
