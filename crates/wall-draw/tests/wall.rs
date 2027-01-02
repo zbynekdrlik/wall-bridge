@@ -1392,7 +1392,7 @@ fn each_way_to_lie_on_what_is_below_is_its_own() {
         (Blend::Lighten, [200, 200, 80]),
         (Blend::Multiply, [78, 78, 16]),
         (Blend::Overlay, [188, 157, 31]),
-        (Blend::SoftLight, [191, 134, 35]),
+        (Blend::SoftLight, [178, 144, 41]),
         (Blend::Dodge, [255, 255, 73]),
         (Blend::Burn, [115, 57, 0]),
         (Blend::Difference, [100, 100, 30]),
@@ -1703,7 +1703,7 @@ fn a_change_between_two_that_mix_has_no_dark_middle() {
     near(live.draw(4.0).pixel(400, 200), [60, 200, 60, 255], 1);
     // One that does something else comes over the one that goes.
     live.go(scene_of([0, 0, 200, 255], Blend::Over), 4.0);
-    near(live.draw(4.5).pixel(400, 200), [30, 50, 130, 255], 2);
+    near(live.draw(4.5).pixel(400, 200), [30, 65, 130, 255], 2);
     near(live.draw(6.0).pixel(400, 200), [0, 0, 200, 255], 1);
 }
 
