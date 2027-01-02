@@ -102,8 +102,8 @@ mod tests {
     #[test]
     fn a_colour_goes_round_from_where_it_is() {
         let moving = |colour: u32| {
-            let hue = r#"<ParamRange name="Hue" value="0.5"><PhaseSourceTimeline><Params>
-                <ParamRange name="Max Distance" value="5"/></Params></PhaseSourceTimeline>
+            let hue = r#"<ParamRange name="Hue" value="0.5"><DurationSource userDuration="5"/>
+                <PhaseSourceTimeline><Params><ParamRange name="Max Distance" value="4"/></Params></PhaseSourceTimeline>
                 <ValueRange name="startStop" min="0.5" max="0.75"/></ParamRange>"#;
             ink(&format!(
                 r#"<ParamColor name="Color" value="{colour}"><Params>{hue}</Params></ParamColor>"#

@@ -1,11 +1,13 @@
 //! A number of a composition, and how it goes by itself.
 
-use crate::xml::{child, children, said, setting};
+use crate::xml::{child, children, number, said, setting};
 use roxmltree::Node;
 use wall_core::{How, Move, Moved, Of, Place};
 
 /// A part of a movement that is not straight becomes so many straight ones.
 const LEGS: usize = 8;
+/// So many seconds a movement takes in a composition of an older Arena, which did not write it.
+const OLD: f32 = 2.6;
 /// Arena keeps times that were meant to be the same with so much beside them.
 const SAME: f32 = 1e-3;
 
@@ -214,27 +216,29 @@ fn same(one: f32, other: f32) -> bool {
     (-SAME..=SAME).contains(&(one - other))
 }
 
-/// How long the whole way takes, in seconds. Arena writes it twice, and that one counts which is not as it
-/// was from the beginning. Where both were changed and the first one is in parts of a range, it is the one
-/// beside it.
+/// How long the whole way takes, in seconds. Recorded in Arena (#77): only what stands beside the movement
+/// counts, and `Max Distance`, where the page of Arena shows a time too, does not.
 fn long(one: Node, timeline: Node) -> Option<f32> {
-    let time = setting(timeline, "Max Distance")?;
-    let number = |one: Node, name| one.attribute(name)?.parse::<f32>().ok();
-    let source = child(one, "DurationSource");
-    let beside = |name| number(source?, name);
-    let usual = number(time, "default");
-    let said = number(time, "value").or(usual)?;
-    let Some(own) = beside("userDuration") else {
-        return Some(said);
+    let most = setting(timeline, "Max Distance")?;
+    let Some(source) = child(one, "DurationSource") else {
+        return Some(OLD);
     };
-    let scale = beside("scale").unwrap_or(1.0);
-    let is_said_in_parts = (0.99..=1.01).contains(&(own * scale / said));
-    let is_set = said > 0.0 && usual.is_some_and(|usual| usual != own);
-    let is_part = scale != 1.0 && (is_said_in_parts || is_set);
-    Some(match is_part || usual == Some(said) {
-        true => own,
-        false => said,
+    let usual = source.attribute("defaultDuration");
+    let beats = usual.and_then(|usual| usual.strip_suffix('b'));
+    let own = source.attribute("userDuration").or(beats);
+    let own = own.and_then(|own| own.parse().ok());
+    let long = own.or_else(|| Some(between(most, "minMax")?[1]))?;
+    Some(match beats {
+        Some(_) => long * 60.0 / tempo(one),
+        None => long,
     })
+}
+
+/// Beats in a minute, of the whole composition.
+fn tempo(one: Node) -> f32 {
+    let all = one.document().root_element();
+    let tempo = child(all, "TempoController").and_then(|one| number(one, "Tempo"));
+    tempo.unwrap_or(120.0)
 }
 
 /// From where to where.
