@@ -147,12 +147,8 @@ pub fn deck(
                 continue;
             }
             only_once(&mut elements);
-            let fade = commonest(ones.iter().map(|clip| layers[clip.layer].fade));
-            for element in &mut elements {
-                element.fade = element.fade.filter(|own| *own != fade);
-            }
             let scene = Scene {
-                fade,
+                fade: commonest(ones.iter().map(|clip| layers[clip.layer].fade)),
                 order: (column + 1) as u16,
                 layer: lane.layer.key.clone(),
                 elements,
@@ -162,6 +158,17 @@ pub fn deck(
             };
             let key = key_for(&scene.name, |key| show.scenes.contains_key(key));
             show.scenes.insert(key, scene);
+        }
+        // What goes takes the time of its layer. The scene that it goes for says it only when all of them have
+        // the same.
+        let is_its = |scene: &&mut Scene| scene.layer == lane.layer.key;
+        let fades = show.scenes.values_mut().filter(is_its).map(|one| one.fade);
+        let fades: Vec<f32> = fades.collect();
+        if fades.iter().all(|one| *one == fades[0]) {
+            let its = show.scenes.values_mut().filter(is_its);
+            for element in its.flat_map(|scene| &mut scene.elements) {
+                element.fade = element.fade.filter(|own| *own != fades[0]);
+            }
         }
     }
     // Arena puts a group together before it lays it over the rest. Where one is several layers here, those in

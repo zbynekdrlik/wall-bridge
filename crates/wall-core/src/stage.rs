@@ -336,10 +336,9 @@ impl Stage {
         // What the new scene does not have goes where it was: above the one that it lay on.
         for mut one in old {
             if !one.is_leaving() {
-                let time = if one.laid.element.swells {
-                    one.time
-                } else {
-                    scene.fade
+                let time = match one.laid.element.swells {
+                    true => one.time,
+                    false => one.laid.element.fade.unwrap_or(scene.fade),
                 };
                 one.leave(at, time, one.laid.element.swells);
             }

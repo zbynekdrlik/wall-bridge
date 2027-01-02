@@ -379,7 +379,7 @@ pub fn text(
     let wide = if is_plain {
         frame[0]
     } else {
-        of("Line Width", 1920.0)
+        of("Line Width", canvas[0])
     };
     let mut lay = Lay::letters([wide.max(1.0), frame[1]], beside, frame, canvas);
     let turn = of("Rotation", 0.0).to_degrees();
