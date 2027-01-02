@@ -1,7 +1,10 @@
 //! How an element lies on what is under it, and what is done with its picture.
 
-use crate::{Colour, Fit};
+use crate::{Colour, Fit, Outline};
 use serde::{Deserialize, Serialize};
+
+/// Nothing of a shape is wider than so many points.
+const WIDEST: f32 = 10_000.0;
 
 /// What an element does with what is under it. At a share of 1 it does so with all of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -125,6 +128,50 @@ pub struct Gradient {
     /// From the middle to all sides instead.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub round: bool,
+}
+
+/// What a shape is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum Form {
+    #[default]
+    Box,
+    /// A circle in a place that is as wide as high.
+    Ellipse,
+    /// With a corner on the left and one on the right. All its sides are the same in a place that is 1.155
+    /// times as wide as high.
+    Hexagon,
+}
+
+/// A shape as large as its place.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Shape {
+    pub form: Form,
+    /// What is in it. Without one only its outline is seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<Colour>,
+    /// How round the corners of a box are, in points.
+    #[serde(default, skip_serializing_if = "is_usual")]
+    pub round: f32,
+    /// Along the inner side of its edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Outline>,
+    /// Its edge is as if scratched: along strokes it goes in by up to so many points, and always another way.
+    #[serde(default, skip_serializing_if = "is_usual")]
+    pub rough: f32,
+}
+
+impl Shape {
+    /// Something of it is seen, and its numbers can be drawn.
+    pub(crate) fn can_be_drawn(&self) -> bool {
+        let is_size = |one: f32| (0.0..=WIDEST).contains(&one);
+        let width = self.outline.map_or(0.0, |one| one.width);
+        let is_seen = self.colour.is_some() || width > 0.0;
+        is_seen && [self.round, self.rough, width].into_iter().all(is_size)
+    }
 }
 
 /// The picture of a layer that lies behind, once more: all that is in it now, as much of it as its fader

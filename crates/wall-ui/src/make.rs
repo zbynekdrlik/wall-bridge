@@ -9,6 +9,7 @@ mod letters;
 mod live;
 mod moves;
 mod paint;
+mod shape;
 
 use crate::board::{self, Board, Hands, Part, Under, Wide};
 use crate::edit::Edit;
@@ -180,6 +181,7 @@ fn kind(source: &Source) -> &'static str {
         Source::Text(_) => "text",
         Source::Colour(_) => "farba",
         Source::Gradient(_) => "prechod farieb",
+        Source::Shape(_) => "tvar",
         Source::Layer(_) => "obraz vrstvy",
         Source::Live(_) | Source::Ndi(_) => "živý obraz",
         Source::Words(_) => "živé slová",
@@ -499,6 +501,7 @@ fn Elements() -> impl IntoView {
                 {add("+ Film", Kind::Film)}
                 {add("+ Text", Kind::Text)}
                 {add("+ Farba", Kind::Colour)}
+                {add("+ Tvar", Kind::Shape)}
                 {add("+ Živý obraz", Kind::Live)}
                 {add("+ Živé slová", Kind::Words)}
                 <Show when=move || has_behind.get()>{add("+ Obraz vrstvy", Kind::Layer)}</Show>

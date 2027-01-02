@@ -384,13 +384,17 @@ impl Reading<'_> {
         all.extend(source::of(clip, self.canvas, &mut troubles).map(|shown| (shown, 0)));
         let mut frame = size;
         for (at, effect) in of.effects.iter().enumerate() {
+            let mut note = |what| {
+                troubles.insert(what);
+            };
             match effect.kind {
                 "TextBlock" => {
-                    let mut note = |what| {
-                        troubles.insert(what);
-                    };
                     let text = source::text(clip.name, effect.node, frame, self.canvas, &mut note);
                     all.extend(text.map(|shown| (shown, at + 1)));
+                }
+                "Shaper" => {
+                    let shape = source::shape(effect.node, frame, self.canvas, &mut note);
+                    all.extend(shape.map(|shown| (shown, at + 1)));
                 }
                 "TransformEffect" if effect.share.is_none() => frame = self.canvas,
                 _ => {}
@@ -473,6 +477,7 @@ impl Reading<'_> {
             }
             What::Colour(colour) => Source::Colour(*colour),
             What::Gradient(gradient) => Source::Gradient(*gradient),
+            What::Shape(shape) => Source::Shape(*shape),
             What::Text(text, _) => Source::Text(text.clone()),
             What::Words(words, _) => Source::Words(*words),
             What::Router(from) => return self.routed(of, *from, troubles),
@@ -586,6 +591,7 @@ impl Reading<'_> {
                 What::Words(words, _) => said(*words),
                 What::Colour(_) => "farba",
                 What::Gradient(_) => "prechod farieb",
+                What::Shape(_) => "tvar",
                 _ => "obraz",
             }
             .into()
@@ -632,6 +638,12 @@ impl Reading<'_> {
         });
         if let What::Text(_, letters) | What::Words(_, letters) = &shown.what {
             element.style = Some(self.style(letters, lay.long * by));
+        }
+        if let Source::Shape(shape) = &mut element.source {
+            let outline = shape.outline.iter_mut().map(|one| &mut one.width);
+            for one in outline.chain([&mut shape.rough]) {
+                *one = rounded(*one * lay.long * by);
+            }
         }
         shape(&mut element, shown, lay);
         if let Some(slice) = lay.slice.filter(|_| !is_aside) {
@@ -790,13 +802,15 @@ fn shape(element: &mut Element, shown: &Shown, lay: &Lay) {
         lay.size()[1] / (1.0 - top - bottom),
     ];
     let lean = (whole[0] / whole[1]) / (own[0] / own[1]);
-    if !(0.99..=1.01).contains(&lean) {
+    // A shape is as wide and as high as its place anyway.
+    let is_shape = matches!(element.source, Source::Shape(_));
+    if !(0.99..=1.01).contains(&lean) && !is_shape {
         element.fit = Fit::Stretch;
     }
     let is_even = (left - right).abs() < 0.004 && (top - bottom).abs() < 0.004;
     let is_one = left.max(right) < 0.004 || top.max(bottom) < 0.004;
     // So it is cut anyway when it fills its place.
-    if element.fit == Fit::Cover && is_even && is_one {
+    if element.fit == Fit::Cover && is_even && is_one && !is_shape {
         return;
     }
     element.crop = crop.map(|side| (side * 10_000.0).round() / 10_000.0);

@@ -5,6 +5,7 @@ use super::effect::ColourOf;
 use super::live::Live;
 use super::moves::Moves;
 use super::paint::Paint;
+use super::shape::ShapeOf;
 use super::{Here, kind};
 use crate::draft::Spot;
 use crate::field::{Choose, Four, Number, Select, Slide, TextField, Tick, text};
@@ -155,6 +156,7 @@ fn What(one: One) -> impl IntoView {
             Source::File(_) | Source::FilmOf(_) => Some(view! { <Film one /> }.into_any()),
             Source::Text(_) => Some(view! { <Text one /> }.into_any()),
             Source::Colour(_) | Source::Gradient(_) => Some(view! { <ColourOf one /> }.into_any()),
+            Source::Shape(_) => Some(view! { <ShapeOf one /> }.into_any()),
             Source::Live(_) | Source::Ndi(_) => Some(view! { <Live one /> }.into_any()),
             Source::Layer(_) => Some(view! { <LayerOf one /> }.into_any()),
             Source::Words(_) => Some(view! { <Spoken one /> }.into_any()),

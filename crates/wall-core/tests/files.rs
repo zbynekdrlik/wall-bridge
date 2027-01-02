@@ -1,8 +1,8 @@
 //! Scenes, the look and the days as people write them.
 
 use wall_core::{
-    Across, CANVAS, Colour, Day, Days, Down, Element, Fit, Gradient, How, Layer, Layout, Look, Of,
-    OfLayer, Place, Prepared, Scene, Shadow, Source, Style, Words, Wrong,
+    Across, CANVAS, Colour, Day, Days, Down, Element, Fit, Form, Gradient, How, Layer, Layout,
+    Look, Of, OfLayer, Outline, Place, Prepared, Scene, Shadow, Shape, Source, Style, Words, Wrong,
 };
 
 const KAZEN: &str = r##"
@@ -281,6 +281,43 @@ fn a_gradient_is_written_with_its_two_colours() {
         ..wanted
     };
     assert_eq!(turned, Source::Gradient(wanted));
+}
+
+#[test]
+fn a_shape_is_written_with_no_more_than_it_has() {
+    let of = |shape: &str| {
+        let text = format!(
+            "name = \"A\"\n[[element]]\nname = \"a\"\nplace = [0, 0, 9, 9]\nshape = {shape}"
+        );
+        let scene: Scene = toml::from_str(&text).unwrap();
+        let written = toml::to_string(&scene).unwrap();
+        assert_eq!(toml::from_str::<Scene>(&written).unwrap(), scene);
+        (scene.elements[0].source.clone(), written)
+    };
+    let (plain, written) = of("{ form = \"ellipse\", colour = \"#ffffff\" }");
+    let wanted = Shape {
+        form: Form::Ellipse,
+        colour: Some(Colour([255; 3])),
+        ..Shape::default()
+    };
+    assert_eq!(plain, Source::Shape(wanted));
+    let more = ["round", "outline", "rough"];
+    assert!(!more.iter().any(|one| written.contains(one)), "{written}");
+    let (rough, written) = of(
+        "{ form = \"hexagon\", round = 4, rough = 90, outline = { width = 58, colour = \"#1cffff\" } }",
+    );
+    let wanted = Shape {
+        form: Form::Hexagon,
+        colour: None,
+        round: 4.0,
+        outline: Some(Outline {
+            width: 58.0,
+            colour: Colour([28, 255, 255]),
+        }),
+        rough: 90.0,
+    };
+    assert_eq!(rough, Source::Shape(wanted));
+    assert_eq!(written.matches("colour").count(), 1, "{written}");
 }
 
 #[test]

@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use wall_core::{
     Bloom, Change, Clear, Coarse, Colour, Days, Element, Gradient, Grain, Layer, Layout, Look,
-    OfLayer, Paint, Prepared, Scene, Shadow, Show, Source, Style, Swap, Vignette, Words, Wrong,
-    behind, in_order, is_key, key_for,
+    OfLayer, Outline, Paint, Prepared, Scene, Shadow, Shape, Show, Source, Style, Swap, Vignette,
+    Words, Wrong, behind, in_order, is_key, key_for,
 };
 
 const LOOK: &str = "[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
@@ -403,6 +403,40 @@ fn a_gradient_that_goes_nowhere_is_named() {
     };
     assert_eq!(is_right(-500.0), []);
     assert_eq!(is_right(f32::INFINITY), [Wrong::Paint("prechod".into())]);
+}
+
+#[test]
+fn a_shape_that_nobody_would_see_is_named() {
+    let is_right = |shape: Shape| {
+        let element = element("tvar", Source::Shape(shape));
+        let look: Look = toml::from_str(LOOK).unwrap();
+        let wrong = scene("x", vec![element]).check(&look, &Layout::default());
+        assert!(wrong.is_empty() || wrong == [Wrong::Paint("tvar".into())]);
+        wrong.is_empty()
+    };
+    let colour = Colour([1, 2, 3]);
+    let full = Shape {
+        colour: Some(colour),
+        ..Shape::default()
+    };
+    let edge = |width| Shape {
+        outline: Some(Outline { width, colour }),
+        ..Shape::default()
+    };
+    assert!(is_right(full) && is_right(edge(0.5)));
+    assert!(!is_right(Shape::default()) && !is_right(edge(0.0)));
+    for odd in [-1.0, f32::NAN, 10_001.0] {
+        assert!(!is_right(Shape { round: odd, ..full }), "{odd}");
+        assert!(!is_right(Shape { rough: odd, ..full }), "{odd}");
+        let outline = edge(odd).outline;
+        assert!(!is_right(Shape { outline, ..full }), "{odd}");
+    }
+    let (round, rough) = (10_000.0, 10_000.0);
+    assert!(is_right(Shape {
+        round,
+        rough,
+        ..full
+    }));
 }
 
 #[test]

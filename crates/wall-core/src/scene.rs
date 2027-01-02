@@ -1,7 +1,7 @@
 //! A scene: a name, and what is on the wall in it.
 
 use crate::effect::is_usual;
-use crate::{Blend, Colour, Flip, Gradient, Layout, Look, Mask, Move, OfLayer, Paint, Turn};
+use crate::{Blend, Colour, Flip, Gradient, Layout, Look, Mask, Move, OfLayer, Paint, Shape, Turn};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
@@ -133,6 +133,7 @@ pub enum Source {
     Text(String),
     Colour(Colour),
     Gradient(Gradient),
+    Shape(Shape),
     /// What is in another layer.
     Layer(OfLayer),
     /// The picture of another program, by the name that it has here.
@@ -278,6 +279,8 @@ struct Written {
     #[serde(skip_serializing_if = "Option::is_none")]
     gradient: Option<Gradient>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    shape: Option<Shape>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     layer: Option<OfLayer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     live: Option<String>,
@@ -344,6 +347,7 @@ impl TryFrom<Written> for Element {
             is.text.map(|text| ("text", Source::Text(text))),
             is.colour.map(|colour| ("colour", Source::Colour(colour))),
             (is.gradient).map(|gradient| ("gradient", Source::Gradient(gradient))),
+            is.shape.map(|shape| ("shape", Source::Shape(shape))),
             is.layer.map(|of| ("layer", Source::Layer(of))),
             is.live.map(|live| ("live", Source::Live(live))),
             is.ndi.map(|name| ("ndi", Source::Ndi(name))),
@@ -353,7 +357,8 @@ impl TryFrom<Written> for Element {
         let source = match found.len() {
             1 => found.remove(0).1,
             0 => {
-                let choice = "file, film_of, text, colour, gradient, layer, live, ndi, words";
+                let choice =
+                    "file, film_of, text, colour, gradient, shape, layer, live, ndi, words";
                 return Err(format!("prvku „{}“ chýba jedno z: {choice}", is.name));
             }
             _ => {
@@ -412,6 +417,7 @@ impl From<Element> for Written {
             text: None,
             colour: None,
             gradient: None,
+            shape: None,
             layer: None,
             live: None,
             ndi: None,
@@ -442,6 +448,7 @@ impl From<Element> for Written {
             Source::Text(text) => written.text = Some(text),
             Source::Colour(colour) => written.colour = Some(colour),
             Source::Gradient(gradient) => written.gradient = Some(gradient),
+            Source::Shape(shape) => written.shape = Some(shape),
             Source::Layer(of) => written.layer = Some(of),
             Source::Live(live) => written.live = Some(live),
             Source::Ndi(name) => written.ndi = Some(name),
@@ -624,6 +631,7 @@ impl Scene {
             }
             let is_askew = match &element.source {
                 Source::Gradient(one) => !one.turn.is_finite(),
+                Source::Shape(one) => !one.can_be_drawn(),
                 Source::Layer(OfLayer { part, .. }) => {
                     part.is_some_and(|part| !Place::from(part).has_size())
                 }

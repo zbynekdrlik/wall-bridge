@@ -3,6 +3,7 @@
 //! Whoever draws waits for nobody: films are read and letters are painted on threads of their own.
 //! Before a scene comes, [`Wall::get_ready`] says whether all of it is there.
 
+mod form;
 mod gradient;
 mod letters;
 mod lines;
@@ -10,10 +11,12 @@ mod live;
 mod reels;
 mod seen;
 mod shape;
+
 mod still;
 mod toned;
 mod upright;
 
+use form::Forms;
 use gpu_card::Card;
 use gradient::Gradients;
 use layers::{Blend, Composer, Cut, Form, Ground, Layer, LayerError, Picture, Share, Window};
@@ -55,6 +58,7 @@ pub struct Wall {
     reels: Reels,
     letters: Letters,
     gradients: Gradients,
+    forms: Forms,
     live: Sources,
     /// As large as the picture of all outputs: in each of them something is put together before it goes
     /// there, the elements of a change, or a layer that others show.
@@ -102,6 +106,7 @@ impl Wall {
             reels: Reels::new(card, media),
             letters: Letters::new(card, fonts),
             gradients: Gradients::new(card),
+            forms: Forms::new(card),
             live: Sources::default(),
             rooms: Vec::new(),
         })
@@ -169,7 +174,11 @@ impl Wall {
                 Source::Words(which) => said.get(*which),
                 Source::Live(name) => return self.live.is_ready(Origin::Program, name) && has_mask,
                 Source::Ndi(name) => return self.live.is_ready(Origin::Ndi, name) && has_mask,
-                Source::Colour(_) | Source::Gradient(_) | Source::Layer(_) | Source::FilmOf(_) => {
+                Source::Colour(_)
+                | Source::Gradient(_)
+                | Source::Shape(_)
+                | Source::Layer(_)
+                | Source::FilmOf(_) => {
                     return has_mask;
                 }
             };
@@ -278,6 +287,7 @@ impl Wall {
     ) -> Vec<Trouble> {
         let mut troubles = Vec::new();
         self.gradients.begin();
+        self.forms.begin();
         let mut seen = Seen::of(&self.layout, shown);
         let mut rooms = 0;
         let mut groups: Groups = Vec::with_capacity(shown.len());
@@ -514,6 +524,14 @@ impl Wall {
                 let picture = self.gradients.next(moved.gradient(gradient), shape);
                 let picture = picture.map_err(|why| why.to_string())?;
                 (picture, all, Cut::default())
+            }
+            Source::Shape(shape) => {
+                let size = points(&self.layout, laid);
+                let grain = self.layout.grain(laid);
+                let picture = self.forms.next(shape, size, grain, chance(now));
+                let picture = picture.map_err(|why| why.to_string())?;
+                let (place, cut) = cropped(element, &all, size);
+                (picture, place, cut)
             }
             Source::Layer(of) => {
                 let Some((picture, its)) = seen.picture(&self.layout, of) else {

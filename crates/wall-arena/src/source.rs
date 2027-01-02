@@ -7,12 +7,15 @@ use crate::place::{Lay, Shift};
 use crate::value::Value;
 use crate::xml::{child, number, param, said};
 use roxmltree::Node;
-use wall_core::{Across, Colour, Down, Gradient, Move, Of, Outline, Words};
+use wall_core::{Across, Colour, Down, Form, Gradient, Move, Of, Outline, Shape, Words};
 
 /// The size of a font for letters of size 1, in points.
 const LETTER: f32 = 128.0;
 /// The outline of a letter of size 1, in points.
 const OUTLINE: f32 = 6.0;
+/// How far the edge of a shape goes in at the most, in parts of how far its sides are from its middle, when
+/// all of the noise counts.
+const ROUGH: f32 = 0.31;
 
 #[derive(Debug, Clone)]
 pub struct Shown {
@@ -35,6 +38,7 @@ pub enum What {
     Router(Router),
     Colour(Colour),
     Gradient(Gradient),
+    Shape(Shape),
     Text(String, Letters),
     Words(Words, Letters),
 }
@@ -150,10 +154,7 @@ pub fn of(clip: &Clip, canvas: [f32; 2], troubles: &mut Troubles) -> Option<Show
                 }
                 // Nothing of its own: an effect writes into it.
                 "Blank" => None,
-                "ShaperGenerator" => {
-                    note("kreslí tvar (Shaper), nie je prevzatý");
-                    None
-                }
+                "ShaperGenerator" => shape(node, frame, canvas, &mut note),
                 _ => {
                     note("kreslí vzor Areny (čiary, drôty), nie je prevzatý");
                     None
@@ -182,6 +183,70 @@ fn router(input: &str) -> Option<Router> {
         "3" => Some(Router::Layer(at)),
         _ => None,
     }
+}
+
+/// The shape of a clip, or of an effect that draws it over the picture. It lies in the middle of its frame.
+pub fn shape(
+    node: Node,
+    frame: [f32; 2],
+    canvas: [f32; 2],
+    note: &mut dyn FnMut(&'static str),
+) -> Option<Shown> {
+    let of = |name, usual: f32| number(node, name).unwrap_or(usual);
+    let form = match of("Type", 0.0) as u32 {
+        0 => Form::Ellipse,
+        2 => Form::Hexagon,
+        3 => Form::Box,
+        _ => {
+            note("má tvar, ktorý tu nie je (prstenec, hviezda, šípka), je bez neho");
+            return None;
+        }
+    };
+    // So far its sides are from its middle.
+    let reach = of("Size", 0.25) * frame[0] * of("Scale", 1.0);
+    let full = Ink::read(node, "Color", [255; 3]);
+    let edge = Ink::read(node, "Outline Color", [29, 208, 255]);
+    let width = reach * of("Outline", 0.1);
+    let has_outline = width > 0.1 && edge.alpha > 0.0;
+    let hue = full.hue(Of::Hue).or_else(|| edge.hue(Of::Hue));
+    let shown = |what, size, shape, share| Shown {
+        what,
+        lay: Lay::new(size, [0.0; 2], frame, canvas),
+        shape,
+        share,
+        moves: hue.into_iter().collect(),
+    };
+    // Nothing but the colour of a box that is larger than its frame is seen.
+    let is_all = form == Form::Box && !has_outline && frame.iter().all(|side| 2.0 * reach >= *side);
+    if is_all {
+        return Some(shown(What::Colour(full.colour), frame, None, full.alpha));
+    }
+    let size = match form {
+        Form::Hexagon => [reach * 4.0 / 3.0_f32.sqrt(), reach * 2.0],
+        _ => [reach * 2.0; 2],
+    };
+    let shape = Shape {
+        form,
+        colour: (full.alpha > 0.0).then_some(full.colour),
+        round: 0.0,
+        outline: has_outline.then_some(Outline {
+            width,
+            colour: edge.colour,
+        }),
+        rough: ROUGH * of("Noise Amount", 0.0).abs() * reach,
+    };
+    let share = match has_outline {
+        true => full.alpha.max(edge.alpha),
+        false => full.alpha,
+    };
+    let mut shown = shown(What::Shape(shape), size, Some(size), share);
+    let [right, bottom] = frame.map(|side| side / 2.0);
+    shown
+        .lay
+        .cut([-right, -bottom, right, bottom])
+        .err()
+        .map(note);
+    (reach > 0.0).then_some(shown)
 }
 
 /// What a name says about who writes the text.

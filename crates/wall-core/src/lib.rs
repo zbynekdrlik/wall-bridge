@@ -20,7 +20,7 @@ mod tone;
 
 pub use arrangement::{Arrangement, Part};
 pub use day::{Day, NoDay};
-pub use effect::{Blend, Flip, Gradient, Mask, MaskBy, OfLayer};
+pub use effect::{Blend, Flip, Form, Gradient, Mask, MaskBy, OfLayer, Shape};
 pub use layout::{
     Backdrop, LARGEST, Laid, Layout, Lies, Output, Panel, Spot, To, Turn, Unfit, Window,
 };

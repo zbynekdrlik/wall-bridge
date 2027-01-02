@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_core::{
-    Backdrop, Blend, Bloom, Clear, Coarse, Colour, Element, Fit, Flip, Gradient, Grain, How, Layer,
-    Layout, Look, Mask, MaskBy, Mix, Move, Of, OfLayer, Output, Paint, Panel, Place, Said, Scene,
-    Shadow, Source, Stage, Step, Style, To, Tone, Turn, Vignette, Words, steps,
+    Backdrop, Blend, Bloom, Clear, Coarse, Colour, Element, Fit, Flip, Form, Gradient, Grain, How,
+    Layer, Layout, Look, Mask, MaskBy, Mix, Move, Of, OfLayer, Outline, Output, Paint, Panel,
+    Place, Said, Scene, Shadow, Shape, Source, Stage, Step, Style, To, Tone, Turn, Vignette, Words,
+    steps,
 };
 use wall_draw::{Alone, FORMAT, Newest, Stills, Wall};
 
@@ -1929,6 +1930,162 @@ fn a_gradient_goes_from_one_colour_to_the_other() {
     near(round.pixel(430, 180), [255, 0, 0, 255], 3);
     near(round.pixel(645, 180), [128, 0, 128, 255], 2);
     near(round.pixel(855, 180), [3, 0, 252, 255], 3);
+}
+
+/// One shape alone, 400 x 200 in the middle of the first 860 points.
+fn shape(shape: Shape) -> Still {
+    let one = element("tvar", Source::Shape(shape), [230.0, 80.0, 400.0, 200.0]);
+    let (still, troubles) = still(&[colour("dole", GREEN, ALL), one]);
+    assert!(troubles.is_empty(), "{troubles:?}");
+    still
+}
+
+/// From which to which point a row has this colour.
+fn from_to(still: &Still, row: u32, colour: [u8; 4]) -> [u32; 2] {
+    let its: Vec<u32> = (0..860)
+        .filter(|x| still.pixel(*x, row) == colour)
+        .collect();
+    assert_eq!(its.len() as u32, its[its.len() - 1] - its[0] + 1);
+    [its[0], its[its.len() - 1]]
+}
+
+#[test]
+fn a_shape_fills_its_place() {
+    let red = |form, round| {
+        shape(Shape {
+            form,
+            colour: Some(Colour([255, 0, 0])),
+            round,
+            ..Shape::default()
+        })
+    };
+    let near = |found: [u32; 2], wanted: [u32; 2]| {
+        let is_near = (0..2).all(|at| found[at].abs_diff(wanted[at]) <= 1);
+        assert!(is_near, "{found:?}, wanted {wanted:?}");
+    };
+    let plain = red(Form::Box, 0.0);
+    for row in [80, 180, 279] {
+        assert_eq!(from_to(&plain, row, RED), [230, 629]);
+    }
+    assert_eq!([plain.pixel(430, 79), plain.pixel(430, 280)], [GREEN; 2]);
+    // 50.5 above the middle of its corner it is 31.2 of 60 to the side.
+    let round = red(Form::Box, 60.0);
+    near(from_to(&round, 89, RED), [259, 600]);
+    assert_eq!(from_to(&round, 180, RED), [230, 629]);
+    // Half as high as it can be: 0.866 of its half.
+    let ellipse = red(Form::Ellipse, 0.0);
+    near(from_to(&ellipse, 130, RED), [257, 602]);
+    near(from_to(&ellipse, 180, RED), [230, 629]);
+    assert_eq!(ellipse.pixel(430, 180), RED);
+    // Its sides go from the corners to half of its width.
+    let hexagon = red(Form::Hexagon, 0.0);
+    near(from_to(&hexagon, 180, RED), [230, 629]);
+    near(from_to(&hexagon, 130, RED), [280, 579]);
+    near(from_to(&hexagon, 81, RED), [329, 530]);
+}
+
+#[test]
+fn an_outline_lies_along_the_inner_side_of_the_edge() {
+    let outlined = |form, colour| {
+        shape(Shape {
+            form,
+            colour,
+            outline: Some(Outline {
+                width: 20.0,
+                colour: Colour([0, 0, 255]),
+            }),
+            ..Shape::default()
+        })
+    };
+    let red = Some(Colour([255, 0, 0]));
+    for form in [Form::Box, Form::Ellipse, Form::Hexagon] {
+        let still = outlined(form, red);
+        // Down through the middle it is as wide for all of them.
+        let down = [85, 95, 104, 110, 250, 262, 275].map(|row| still.pixel(430, row));
+        assert_eq!(down, [BLUE, BLUE, RED, RED, RED, BLUE, BLUE], "{form:?}");
+        let clear = outlined(form, None);
+        let down = [79, 85, 95, 104, 180, 262].map(|row| clear.pixel(430, row));
+        assert_eq!(down, [GREEN, BLUE, BLUE, GREEN, GREEN, BLUE], "{form:?}");
+    }
+    let still = outlined(Form::Box, red);
+    let across = [229, 230, 249, 250, 609, 610, 629, 630].map(|x| still.pixel(x, 180));
+    let wanted = [GREEN, BLUE, BLUE, RED, RED, BLUE, BLUE, GREEN];
+    assert_eq!(across, wanted);
+}
+
+#[test]
+fn a_rough_edge_goes_in_along_strokes_and_is_never_the_same() {
+    let rough = Shape {
+        colour: Some(Colour([255, 0, 0])),
+        rough: 40.0,
+        ..Shape::default()
+    };
+    let one = element("tvar", Source::Shape(rough), [230.0, 80.0, 400.0, 200.0]);
+    let (_one, card) = card();
+    let media = media();
+    let mut live = Live::new(&card, media.path());
+    live.go(scene(&[one]), 0.0);
+    let mut at = |now| {
+        let still = live.draw(now);
+        // Which points of its left side are red, by how far in they are.
+        let of_row = |row| (0..60).map(move |x| (x, row));
+        let points = (140..220).flat_map(of_row);
+        points
+            .map(|(x, row)| (x, still.pixel(230 + x, row) == RED))
+            .collect::<Vec<_>>()
+    };
+    let first = at(2.0);
+    let of = |is_red| first.iter().filter(move |one| one.1 == is_red);
+    let least = of(true).map(|one| one.0).min().unwrap();
+    let most = of(false).map(|one| one.0).max().unwrap();
+    assert!(least < 5 && (35..=40).contains(&most), "{least} to {most}");
+    assert_eq!(at(2.0), first);
+    assert_ne!(at(2.02), first);
+}
+
+/// Each is another one in the next picture, and what is cut off takes its part of it.
+#[test]
+fn several_shapes_do_not_take_each_other_s_looks() {
+    let one = |name: &str, form, colour, place, crop| Element {
+        crop,
+        ..element(
+            name,
+            Source::Shape(Shape {
+                form,
+                colour: Some(Colour(colour)),
+                ..Shape::default()
+            }),
+            place,
+        )
+    };
+    let (left, right) = ([0.0, 0.0, 200.0, 200.0], [430.0, 0.0, 200.0, 200.0]);
+    let (red, blue) = ([255, 0, 0], [0, 0, 255]);
+    let (_one, card) = card();
+    let media = media();
+    let mut stills = Stills::new(&card, &hall(), media.path(), &fonts()).unwrap();
+    let mut take = |elements: &[Element]| {
+        let (still, troubles) = stills.take(&scene(elements), &look()).unwrap();
+        assert!(troubles.is_empty(), "{troubles:?}");
+        // The middle and a corner of each.
+        [(100, 100), (4, 4), (530, 100), (434, 4)].map(|(x, y)| still.pixel(x, y))
+    };
+    let whole = [0.0; 4];
+    let first = take(&[
+        one("a", Form::Box, red, left, whole),
+        one("b", Form::Ellipse, blue, right, whole),
+    ]);
+    assert_eq!(first, [RED, RED, BLUE, BLACK]);
+    let second = take(&[
+        one("a", Form::Ellipse, blue, left, whole),
+        one("b", Form::Box, red, right, whole),
+    ]);
+    assert_eq!(second, [BLUE, BLACK, RED, RED]);
+    // Of the second only the quarter at the bottom on the right is left, and it is as large as the first.
+    let third = take(&[
+        one("a", Form::Ellipse, blue, left, whole),
+        one("b", Form::Ellipse, red, right, [0.5, 0.5, 0.0, 0.0]),
+    ]);
+    assert_eq!(third, [BLUE, BLACK, RED, RED]);
 }
 
 /// Two of the same shape, one after the other and both at once: each has its own colours.

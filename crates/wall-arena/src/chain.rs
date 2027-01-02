@@ -312,8 +312,8 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
                 clears: true,
             });
         }
-        // The text of it is an element of its own.
-        "TextBlock" => only_all = false,
+        // What they write or draw is an element of its own.
+        "TextBlock" | "Shaper" => only_all = false,
         kind => {
             only_all = false;
             note(troubles, unknown(kind));
@@ -330,7 +330,7 @@ fn unknown(kind: &str) -> &'static str {
     match kind {
         "Radar" => "má efekt Radar, je bez neho",
         "WaveWarp" => "má efekt Wave Warp, je bez neho",
-        "Shaper" | "MetaShape" => "má efekt Shaper, je bez neho",
+        "MetaShape" => "má efekt Shaper, je bez neho",
         "WireEffect" => "má efekt Wire, je bez neho",
         "Vibrance" => "má efekt Vibrance, je bez neho",
         "SolidColorEffect" => "má efekt Solid Color, je bez neho",

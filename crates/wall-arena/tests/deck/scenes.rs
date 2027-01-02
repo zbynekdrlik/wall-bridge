@@ -2,7 +2,10 @@
 
 use crate::arena::*;
 use wall_arena::{ArenaError, Slices, deck, decks};
-use wall_core::{Blend, Colour, Element, Fit, Flip, How, Move, Of, OfLayer, Place, Source, Words};
+use wall_core::{
+    Blend, Colour, Element, Fit, Flip, Form, How, Move, Of, OfLayer, Outline, Place, Shape, Source,
+    Words,
+};
 
 const RED: u32 = 0xff00_00ff;
 
@@ -456,8 +459,8 @@ fn each_source_is_taken_over_or_told() {
             "ukazuje kameru alebo počítač cez kartu, treba ho pridať ručne",
         ),
         (
-            draws("ShaperGenerator", &[]),
-            "kreslí tvar (Shaper), nie je prevzatý",
+            draws("ShaperGenerator", &[set("Type", 8)]),
+            "má tvar, ktorý tu nie je (prstenec, hviezda, šípka), je bez neho",
         ),
         (
             draws("LineScape", &[]),
@@ -700,6 +703,111 @@ fn an_effect_that_writes_is_a_text_of_its_own() {
     let place = self::scenes(&[clip]).0[0].elements[1].place.unwrap();
     assert_eq!((place.width, place.height), (300.0, 100.0));
     assert_eq!(read.letters[style].size, 64.0);
+}
+
+/// The numbers were measured in Arena, see #76.
+#[test]
+fn a_shape_is_as_large_as_the_width_of_its_clip_says() {
+    let of = |settings: &[String], effects: &[String]| {
+        let mut clip = Clip::new([0, 0], "", draws("ShaperGenerator", settings));
+        clip.size = [400.0, 300.0];
+        clip.effects = effects.to_vec();
+        let (element, deck) = element(clip);
+        assert!(deck.notes.is_empty(), "{:?}", deck.notes);
+        element
+    };
+    // A quarter of the width is as far as a circle goes from its middle.
+    let usual = of(&[], &[]);
+    let circle = Shape {
+        form: Form::Ellipse,
+        colour: Some(Colour([255; 3])),
+        outline: Some(Outline {
+            width: 10.0,
+            colour: Colour([29, 208, 255]),
+        }),
+        ..Shape::default()
+    };
+    assert_eq!(usual.source, Source::Shape(circle));
+    assert_eq!(usual.place, Some(Place::from([400.0, 100.0, 200.0, 200.0])));
+    assert_eq!((usual.name.as_str(), usual.paint.share), ("tvar", 1.0));
+    // What is beyond the clip goes, and all lengths go with the size.
+    let clear = set("Outline Color", 0x00ff_ffff_u32);
+    let half = set("Color", 0x8000_00ff_u32);
+    let settings = [clear.clone(), half, set("Scale", 2), set("Outline", 0.2)];
+    let small = pass("TransformEffect", &[set("Scale", 50)]);
+    let cut = of(&settings, std::slice::from_ref(&small));
+    let Source::Shape(shape) = cut.source else {
+        panic!("{cut:?}");
+    };
+    assert_eq!(
+        (shape.colour, shape.outline),
+        (Some(Colour([255, 0, 0])), None)
+    );
+    assert_eq!(cut.place, Some(Place::from([400.0, 125.0, 200.0, 150.0])));
+    assert_eq!((cut.crop, cut.fit), ([0.0, 0.125, 0.0, 0.125], Fit::Cover));
+    assert!((cut.paint.share - 0.502).abs() < 0.001);
+    let edge = [set("Type", 2), set("Color", 0), set("Noise Amount", -0.5)];
+    let hexagon = of(&edge, &[small]);
+    let shape = Shape {
+        form: Form::Hexagon,
+        colour: None,
+        outline: Some(Outline {
+            width: 5.0,
+            colour: Colour([29, 208, 255]),
+        }),
+        // Half of 0.31 of 50.
+        rough: 7.8,
+        ..Shape::default()
+    };
+    assert_eq!(hexagon.source, Source::Shape(shape));
+    assert_eq!(
+        hexagon.place,
+        Some(Place::from([442.3, 150.0, 115.5, 100.0]))
+    );
+    assert_eq!((hexagon.crop, hexagon.paint.share), ([0.0; 4], 1.0));
+}
+
+#[test]
+fn a_box_that_is_larger_than_its_clip_is_a_colour() {
+    let of = |settings: &[String]| {
+        let settings = [&[set("Type", 3), set("Color", 0xffaa_bbcc_u32)], settings].concat();
+        let mut clip = Clip::new([0, 0], "", draws("ShaperGenerator", &settings));
+        clip.size = [400.0, 300.0];
+        element(clip).0
+    };
+    let bare = set("Outline Color", 0x00ff_ffff_u32);
+    let all = of(&[bare.clone(), set("Size", 0.5)]);
+    assert_eq!(all.source, Source::Colour(Colour([0xcc, 0xbb, 0xaa])));
+    assert_eq!(all.place, Some(Place::from([300.0, 50.0, 400.0, 300.0])));
+    // A little less of it, or an outline, and it is seen that it is a box.
+    let less = of(&[bare.clone(), set("Size", 0.49)]);
+    assert!(matches!(less.source, Source::Shape(one) if one.form == Form::Box));
+    assert!(matches!(of(&[set("Size", 0.5)]).source, Source::Shape(_)));
+    let thin = of(&[set("Size", 0.5), set("Outline", 0)]);
+    assert!(matches!(thin.source, Source::Colour(_)));
+}
+
+#[test]
+fn an_effect_that_draws_a_shape_lays_it_over_the_picture() {
+    let mut clip = film([0, 0], "a");
+    let moved = |by: f32| pass("TransformEffect", &[set("Position X", by)]);
+    let shape = [set("Type", 2), set("Color", 0), set("Scale", 2)];
+    clip.effects = vec![effect("Shaper", 1.0, &shape), moved(100.0)];
+    let (scenes, read) = scenes(&[clip]);
+    let [film, shape] = &scenes[0].elements[..] else {
+        panic!("{scenes:?}");
+    };
+    assert_eq!(film.place, Some(Place::from([500.0, 150.0, 200.0, 100.0])));
+    assert!(matches!(shape.source, Source::Shape(one) if one.form == Form::Hexagon));
+    // It is twice as high as the clip: 100 to each side, and half of that is seen.
+    assert_eq!(shape.place, Some(Place::from([500.0, 150.0, 200.0, 100.0])));
+    assert_eq!(shape.crop, [0.067, 0.25, 0.067, 0.25]);
+    assert_eq!((shape.name.as_str(), read.notes.len()), ("a 2", 0));
+    // One that Arena knows and we do not is named, and the picture stays.
+    let mut clip = self::film([0, 0], "a");
+    clip.effects = vec![effect("Shaper", 1.0, &[set("Type", 1)])];
+    let (scenes, read) = self::scenes(&[clip]);
+    assert_eq!((scenes[0].elements.len(), read.notes.len()), (1, 1));
 }
 
 #[test]

@@ -1,5 +1,5 @@
 import { expect, Page } from "@playwright/test";
-import { Colour, GREEN, RED, colour, expectColour, standAsInTheHall, state, test } from "./tools";
+import { BLUE, Colour, GREEN, RED, colour, expectColour, standAsInTheHall, state, test } from "./tools";
 
 // What an element does with what is under it, and what is done with its picture.
 
@@ -203,6 +203,38 @@ test("edges become clear or dark, what is blurred goes beyond them, and a shadow
     second_shadow: { down: 30 },
   });
   await takeAway(page, "Okraje");
+});
+
+test("a shape has its form, its colour and its outline, and something of it is always seen", async ({ page }) => {
+  await colourOverFilm(page, "Tvary", "#ff0000");
+  await press(page, "+ Tvar");
+  const one = part(page, "Prvok");
+  await one.getByLabel("Farba", { exact: true }).fill("#0000ff");
+  await press(page, "Cez celé");
+  const CORNER: [number, number] = [0.01, 0.05];
+  await expectColour(page, under(page), BLUE, CORNER);
+  await one.getByRole("button", { name: "Kruh alebo elipsa", exact: true }).click();
+  await expectColour(page, under(page), RED, CORNER);
+  await expectColour(page, under(page), BLUE, [0.5, 0.5]);
+
+  // Without its colour it gets an outline, because nobody would see it.
+  await expect(one.getByLabel("Farba obrysu", { exact: true })).toHaveCount(0);
+  await one.getByLabel("Vyplnený farbou").uncheck();
+  await expectColour(page, under(page), RED, [0.5, 0.5]);
+  await one.getByLabel("Farba obrysu", { exact: true }).fill("#00ff00");
+  await write(page, "Prvok", "Hrúbka obrysu", "100");
+  await expectColour(page, under(page), GREEN, [0.5, 0.15]);
+  await expectColour(page, under(page), RED, [0.5, 0.5]);
+
+  const round = one.getByLabel("Zaoblenie rohov", { exact: true });
+  await expect(round).toHaveCount(0);
+  await one.getByRole("button", { name: "Obdĺžnik", exact: true }).click();
+  await write(page, "Prvok", "Zaoblenie rohov", "40");
+  await write(page, "Prvok", "Rozstrapkaný okraj", "12");
+  await save(page);
+  const outline = { width: 100, colour: "#00ff00" };
+  expect((await saved(page, "Tvary"))[2].shape).toEqual({ form: "box", round: 40, rough: 12, outline });
+  await takeAway(page, "Tvary");
 });
 
 test("a mask that covers all of it hides nothing", async ({ page }) => {

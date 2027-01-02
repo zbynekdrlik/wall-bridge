@@ -8,8 +8,8 @@ use crate::words::free;
 use std::collections::{BTreeMap, BTreeSet};
 use wall_api::{Command, State};
 use wall_core::{
-    CROPPED, Change, Colour, Days, Element, Layer, Layout, OfLayer, Place, Scene, Show, Source,
-    Style, Words, behind, in_order, key_for,
+    CROPPED, Change, Colour, Days, Element, Layer, Layout, OfLayer, Place, Scene, Shape, Show,
+    Source, Style, Words, behind, in_order, key_for,
 };
 
 /// From one scene to the next, when they get their order anew.
@@ -59,6 +59,7 @@ pub enum Kind {
     Film,
     Text,
     Colour,
+    Shape,
     Live,
     Words,
     /// The picture of another layer.
@@ -438,6 +439,13 @@ impl Making {
                 Source::Colour(Colour([42, 75, 208])),
                 middle(stage),
             ),
+            Kind::Shape => {
+                let shape = Shape {
+                    colour: Some(Colour([42, 75, 208])),
+                    ..Shape::default()
+                };
+                ("tvar", Source::Shape(shape), within(middle(stage)))
+            }
             Kind::Text => ("text", Source::Text("Text".into()), within(middle(stage))),
             Kind::Layer => {
                 let nearest = self.layers_behind(key).into_iter().next();
@@ -1203,19 +1211,18 @@ mod tests {
         assert_eq!(add(&mut now, Kind::Film), 2);
         assert_eq!(add(&mut now, Kind::Words), 4);
         assert_eq!(add(&mut now, Kind::Live), 3);
-        assert_eq!(
-            names(&now, "b"),
-            ["film", "farba", "film 2", "obraz", "text", "verš"]
-        );
+        assert_eq!(add(&mut now, Kind::Shape), 4);
+        let all = ["film", "farba", "film 2", "obraz", "tvar", "text", "verš"];
+        assert_eq!(names(&now, "b"), all);
         assert_eq!(now.wrong(&was, &state), [""; 0]);
         let source = |at| now.element("b", at).unwrap().source.clone();
         assert_eq!(source(2), Source::File("more.mov".into()));
         let place = |at| four(now.element("b", at).unwrap().place);
         assert_eq!(place(1), Some([860.0, 0.0, 860.0, 360.0]));
         // Its rim is a sixteenth of the lower side.
-        assert_eq!(place(4), Some([883.0, 23.0, 814.0, 314.0]));
+        assert_eq!([place(4), place(5)], [Some([883.0, 23.0, 814.0, 314.0]); 2]);
         assert_eq!(
-            now.element("b", 4).unwrap().style.as_deref(),
+            now.element("b", 5).unwrap().style.as_deref(),
             Some("nadpis")
         );
         assert_eq!(now.users("nadpis"), ["B"]);
