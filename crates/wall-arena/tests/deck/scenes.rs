@@ -4,7 +4,7 @@ use crate::arena::*;
 use wall_arena::{ArenaError, Slices, deck, decks};
 use wall_core::{
     Blend, Colour, Element, End, Fit, Flip, Form, How, Move, Of, OfLayer, Outline, Place, Play,
-    Shape, Source, Way, Words,
+    Scene, Shape, Source, Way, Words,
 };
 
 const RED: u32 = 0xff00_00ff;
@@ -478,6 +478,27 @@ fn a_text_of_another_program_is_seen_although_its_fader_was_down() {
     assert_eq!((title.paint.share, title.waits), (1.0, false));
     assert!(title.gives_way);
     assert!(!of("NAZOV").gives_way && of("NAZOV").waits);
+}
+
+/// It goes in this time too, and the scene that comes then can have another one.
+#[test]
+fn everything_keeps_the_time_of_its_layer_when_the_scenes_have_others() {
+    let layers = [0.5, 2.0, 2.0].map(|fade| Layer {
+        fade,
+        ..Layer::new("a", Some(0))
+    });
+    let all = [[0, 0], [1, 0], [2, 0], [0, 1]].map(|at| film(at, "a"));
+    let times = |clips: &[Clip]| -> Vec<Vec<_>> {
+        let groups = [group("Skupina", 1.0, &[])];
+        let (scenes, _) = sorted(read(&composition(&groups, &layers, &[], clips)));
+        let of = |scene: &Scene| scene.elements.iter().map(|one| one.fade).collect();
+        scenes.iter().map(of).collect()
+    };
+    let [quick, slow] = [Some(0.5), Some(2.0)];
+    assert_eq!(times(&all), [vec![quick, slow, slow], vec![quick]]);
+    // Both scenes come in two seconds: it is enough to name the other time.
+    let same = [[0, 0], [1, 0], [2, 0], [1, 1]].map(|at| film(at, "a"));
+    assert_eq!(times(&same), [vec![quick, None, None], vec![None]]);
 }
 
 #[test]

@@ -844,7 +844,8 @@ fn letters_have_their_size_their_colours_and_their_place() {
     assert!(notes.is_empty());
     assert_eq!(usual.source, Source::Text("Ahoj\nsvet".into()));
     assert_eq!(usual.name, "nápis");
-    assert_eq!(usual.place, Some(Place::from([-460.0, 0.0, 1920.0, 400.0])));
+    // As wide as the composition.
+    assert_eq!(usual.place, Some(Place::from([0.0, 0.0, 1000.0, 400.0])));
     assert_eq!(usual.style.as_deref(), Some("Arial Bold 128"));
     assert_eq!(
         (letters.font.as_str(), letters.face.as_str()),

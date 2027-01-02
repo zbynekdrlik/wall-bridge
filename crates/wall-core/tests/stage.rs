@@ -452,6 +452,20 @@ fn words_that_change_in_the_middle_of_a_change_begin_where_they_are() {
     is(&stage, 12.5, &[("line:b", 1.0, false)]);
 }
 
+/// As a layer of Arena: it has its time for what comes into it and for what leaves it.
+#[test]
+fn what_has_a_time_of_its_own_goes_in_it_too() {
+    let mut quick = colour("quick");
+    quick.fade = Some(0.5);
+    let mut stage = Stage::default();
+    go(&mut stage, scene(1.0, &[quick, colour("slow")]), 0.0);
+    go(&mut stage, scene(4.0, &[]), 10.0);
+    let both = [("quick", 0.5, false), ("slow", 0.9375, false)];
+    is(&stage, 10.25, &both);
+    is(&stage, 10.5, &[("slow", 0.875, false)]);
+    is(&stage, 14.0, &[]);
+}
+
 /// As SongPlayer writes them in Arena: a line stands there at once, however slowly its scene came.
 #[test]
 fn a_line_of_a_song_changes_at_once_and_its_title_in_a_second() {
