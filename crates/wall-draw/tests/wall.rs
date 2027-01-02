@@ -1636,9 +1636,10 @@ fn each_way_to_lie_on_what_is_below_is_its_own() {
         let is_near = found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 1);
         assert!(is_near, "{blend:?}: {found:?} and not {wanted:?}");
     }
-    // With half of its share it does half of it.
+    // With half of its share it goes half of the way, as it does in Arena: to a sum that is white at most
+    // (measured, #77).
     let half = |one: &mut Element| (one.blend, one.paint.share) = (Blend::Add, 0.5);
-    near(mixed(below, above, half), [250, 200, 90, 255], 1);
+    near(mixed(below, above, half), [228, 178, 90, 255], 1);
 }
 
 #[test]
