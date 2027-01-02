@@ -620,8 +620,8 @@ fn an_effect_that_writes_is_a_text_of_its_own() {
     // Its box has the height of the whole composition, which is its frame by then.
     assert_eq!(text.place, Some(Place::from([320.0, 0.0, 300.0, 400.0])));
     let style = text.style.as_deref().unwrap();
-    assert_eq!(style, "Arial Bold 72");
-    assert_eq!(read.letters[style].height, 72.0);
+    assert_eq!(style, "Arial Bold 64");
+    assert_eq!(read.letters[style].height, 64.0);
 }
 
 #[test]

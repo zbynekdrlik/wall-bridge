@@ -367,21 +367,44 @@ mod tests {
         let both = names(&[("roboto", "black"), ("roboto black", "")], "");
         assert!(both.are("Roboto", "Black") && both.are("Roboto Black", "Book"));
         assert!(!both.are("Roboto", "") && !both.are("Roboto", "Bold"));
+        // One that has only a face of today, in the place of its number.
+        let mut font = anton();
+        let (at, _) = table(&font, b"name");
+        let count = usize::from(u16::from_be_bytes([font[at + 2], font[at + 3]]));
+        for record in (0..count).map(|number| at + 6 + 12 * number) {
+            if font[record + 6..record + 8] == [0, 3] {
+                font[record + 7] = 17;
+            }
+        }
+        let today = Names::of(&FontRef::new(&font).unwrap());
+        let of_anton = |pairs: &[(String, String)]| {
+            let mut faces: Vec<String> = { pairs.iter() }
+                .filter(|(family, _)| family == "anton")
+                .map(|(_, face)| face.clone())
+                .collect();
+            faces.dedup();
+            faces
+        };
+        let [face, regular] = &of_anton(&today.pairs)[..] else {
+            panic!("{:?}", today.pairs);
+        };
+        assert!(face.contains("anton") && regular == "regular", "{face}");
+        assert!(today.are("Anton", face) && today.are("Anton", "Regular"));
         let whole = Names::of(&FontRef::new(&anton()).unwrap());
         assert_eq!(whole.whole, "anton regular");
         assert!(whole.pairs.contains(&("anton".into(), "regular".into())));
     }
 
     #[test]
-    fn a_line_is_as_high_as_windows_says() {
+    fn a_line_is_as_high_as_in_arena() {
         let of = |font: &[u8]| {
             let (above, below, between) = heights(&FontRef::new(font).unwrap()).unwrap();
             [above, below, between].map(|one| one * UNITS)
         };
         assert_eq!(of(&anton()), [2409.0, 674.0, 0.0]);
         assert_eq!(of(&with_heights(true)), [1800.0, 500.0, 100.0]);
-        // Of the gap only that is left which the letters do not fill.
-        assert_eq!(of(&with_heights(false)), [2876.0, 674.0, 50.0]);
+        // What Windows would take of it does not count: Roboto has lines of 1.172 in Arena, and not of 1.2.
+        assert_eq!(of(&with_heights(false)), [2000.0, 600.0, 1000.0]);
         let mut old = with_heights(true);
         let (_, said) = table(&old, b"OS/2");
         old[said..said + 4].copy_from_slice(b"HHHH");

@@ -552,12 +552,12 @@ fn letters_have_their_size_their_colours_and_their_place() {
     assert_eq!(usual.source, Source::Text("Ahoj\nsvet".into()));
     assert_eq!(usual.name, "nápis");
     assert_eq!(usual.place, Some(Place::from([-460.0, 0.0, 1920.0, 400.0])));
-    assert_eq!(usual.style.as_deref(), Some("Arial Bold 144"));
+    assert_eq!(usual.style.as_deref(), Some("Arial Bold 128"));
     assert_eq!(
         (letters.font.as_str(), letters.face.as_str()),
         ("Arial", "Bold")
     );
-    assert_eq!((letters.height, letters.gap), (144.0, 0.0));
+    assert_eq!((letters.height, letters.gap), (128.0, 0.0));
     assert_eq!((letters.colour, letters.outline), (Colour([255; 3]), None));
     assert_eq!(
         (letters.across, letters.down),
@@ -593,7 +593,7 @@ fn letters_have_their_size_their_colours_and_their_place() {
         (letters.font.as_str(), letters.face.as_str()),
         ("Anton", "Regular")
     );
-    assert_eq!((letters.height, letters.gap), (144.0, 0.2));
+    assert_eq!((letters.height, letters.gap), (128.0, 0.2));
     assert_eq!(
         (letters.colour, letters.outline),
         (Colour([0, 255, 0]), Some(red))
@@ -632,31 +632,12 @@ fn letters_have_their_size_their_colours_and_their_place() {
 }
 
 #[test]
-fn empty_lines_move_the_others_away_from_them() {
-    let pitch = 144.0 * 1.05;
-    let down = |text_of: &str, at: u32| {
-        let all = [set("Text", text_of), set("AlignmentVertically", at)];
-        let (element, _, _) = text("a", "BlockTextGenerator", &all);
-        assert_eq!(element.source, Source::Text("A".into()));
-        element.place.unwrap().top
-    };
-    // At the top, in the middle and at the bottom. The last empty line is none.
-    for (written, by) in [
-        ("A", [0.0, 0.0, 0.0]),
-        ("A\n", [0.0, 0.0, 0.0]),
-        ("\n\nA", [2.0, 1.0, 0.0]),
-        ("A\n\n\n", [0.0, -1.0, -2.0]),
-        ("\nA\n\n", [1.0, 0.0, -1.0]),
-    ] {
-        for (at, by) in by.into_iter().enumerate() {
-            let found = down(written, at as u32);
-            assert!(
-                (found - by * pitch).abs() < 0.11,
-                "{written:?} {at}: {found}"
-            );
-        }
+fn a_text_keeps_its_empty_lines() {
+    for written in ["A", "\n\nA", "A\n\n", "  A\n B  "] {
+        let (element, _, _) = text("a", "BlockTextGenerator", &[set("Text", written)]);
+        assert_eq!(element.source, Source::Text(written.into()));
+        assert_eq!(element.place.unwrap().top, 0.0);
     }
-    // A program writes its words without them.
     let all = [set("Text", "\n\nA")];
     let (element, _, _) = text("#timer", "BlockTextGenerator", &all);
     assert_eq!(element.place.unwrap().top, 0.0);

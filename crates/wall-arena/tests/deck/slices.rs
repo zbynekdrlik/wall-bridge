@@ -243,7 +243,7 @@ fn what_is_only_there_for_others_is_as_large_as_the_stage() {
     let letters = &read.letters[text.style.as_ref().unwrap()];
     assert_eq!(
         (letters.height, letters.outline.unwrap().width),
-        (36.0, 1.5)
+        (32.0, 1.5)
     );
     let boxed = of("obraz");
     assert_eq!((boxed.on.len(), boxed.mapped), (0, false));
