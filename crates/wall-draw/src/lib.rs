@@ -29,8 +29,8 @@ use std::path::Path;
 use std::sync::Arc;
 pub use still::{Alone, Stills};
 use wall_core::{
-    Colour, Element, Fit, Flip, LARGEST, Laid, Layout, Lies, Look, MaskBy, Paint, Place, Said,
-    Shadow, Shown, Source, Style,
+    Colour, Element, Fit, Flip, LARGEST, Laid, Layout, Lies, Look, MaskBy, Paint, Place, Play,
+    Said, Shadow, Shown, Source, Style,
 };
 
 /// What the wall is drawn into.
@@ -157,8 +157,9 @@ impl Wall {
         said: &Said,
     ) -> bool {
         let mut is_ready = |(laid, look): (&Laid, &Look)| {
-            let mut is_read = |file: &str| {
-                let which = Which { file, since: None };
+            let mut is_read = |file: &str, play: Play| {
+                let since = None;
+                let which = Which { file, play, since };
                 let now = self.reels.at(which, points(&self.layout, laid), 0.0);
                 now.frame.is_some() || now.trouble.is_some()
             };
@@ -167,9 +168,9 @@ impl Wall {
                 .element
                 .mask
                 .as_ref()
-                .is_none_or(|one| is_read(&one.file));
+                .is_none_or(|one| is_read(&one.file, Play::default()));
             let text = match &laid.element.source {
-                Source::File(file) => return is_read(file) && has_mask,
+                Source::File(file) => return is_read(file, laid.element.play) && has_mask,
                 Source::Text(text) => text,
                 Source::Words(which) => said.get(*which),
                 Source::Live(name) => return self.live.is_ready(Origin::Program, name) && has_mask,
@@ -202,6 +203,7 @@ impl Wall {
         let size = photo_size(&self.layout)?;
         let which = Which {
             file: &self.layout.backdrop.as_ref()?.file,
+            play: Play::default(),
             since: Some(0.0),
         };
         let Now { frame, trouble } = self.reels.at(which, size, 0.0);
@@ -250,16 +252,18 @@ impl Wall {
         let (mut programs, mut network): (Vec<&str>, Vec<&str>) = Default::default();
         for one in shown {
             let element = &one.laid.element;
-            let mut files = Vec::from_iter(element.mask.as_ref().map(|mask| &mask.file));
+            let mask = element.mask.as_ref();
+            let mut files = Vec::from_iter(mask.map(|mask| (&mask.file, Play::default())));
             match &element.source {
-                Source::File(file) => files.push(file),
+                Source::File(file) => files.push((file, element.play)),
                 Source::Live(name) => programs.push(name),
                 Source::Ndi(name) => network.push(name),
                 _ => {}
             }
-            for file in files {
+            for (file, play) in files {
                 let which = Which {
                     file,
+                    play,
                     since: Some(one.since),
                 };
                 // What is wrong with it is told when it is drawn.
@@ -480,6 +484,7 @@ impl Wall {
             Source::File(file) => {
                 let which = Which {
                     file,
+                    play: element.play,
                     since: Some(one.since),
                 };
                 let points = points(&self.layout, laid);
@@ -607,6 +612,7 @@ impl Wall {
     ) -> Option<(Picture, Place, &'a wall_core::Mask)> {
         let which = Which {
             file: &mask.file,
+            play: Play::default(),
             since: Some(one.since),
         };
         let points = points(&self.layout, one.laid);

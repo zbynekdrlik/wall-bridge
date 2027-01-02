@@ -144,7 +144,10 @@ test("what is done with a picture is seen at once, each effect with its own numb
   await write(page, "Vzhľad prvku", "Sila žiary", "0");
   await expectColour(page, under(page), BLACK, BESIDE);
   await tick("Svetlé žiari").uncheck();
+  // Each point of it is the mean of as many others as there are steps, which takes long without a real card.
   await tick("Rozmazať do hrubých bodov").check();
+  await write(page, "Vzhľad prvku", "Vzdialenosť bodov", "20");
+  await write(page, "Vzhľad prvku", "Body hore a dolu", "0");
   await write(page, "Vzhľad prvku", "Body do strán", "200");
   await expect.poll(light).toBeGreaterThan(50);
   await write(page, "Vzhľad prvku", "Body do strán", "0");
@@ -403,6 +406,43 @@ test("of a picture that is cropped the rest fills its place", async ({ page }) =
   const [element] = await saved(page, "Orezanie");
   expect(element.crop.map((side: number) => Math.round(side * 100))).toEqual([0, 0, 60, 0]);
   await takeAway(page, "Orezanie");
+});
+
+test("a film plays as somebody wants it, and goes when it has ended", async ({ page }) => {
+  await page.goto("/");
+  await press(page, "Scény");
+  await press(page, "+ Nová scéna");
+  await write(page, "Scéna", "Meno scény", "Prehrávanie");
+  await write(page, "Scéna", "Prechod (sekundy)", "0");
+  await press(page, "+ Film");
+  const film = part(page, "Prvok");
+  // A picture does not play.
+  await film.getByRole("button", { name: "maska", exact: true }).click();
+  await expect(film.getByLabel("Rýchlosť (%)")).toHaveCount(0);
+  await film.getByRole("button", { name: "green", exact: true }).click();
+  await press(page, "Cez celé");
+  await write(page, "Prvok", "Rýchlosť (%)", "0");
+  await expect(film.getByText("Stojí na prvom obrázku.")).toBeVisible();
+  await write(page, "Prvok", "Rýchlosť (%)", "2000");
+  await expect(film.getByLabel("Rýchlosť (%)")).toHaveValue("1000");
+  await film.getByLabel("Hrá z neho len časť").check();
+  // Its end never comes before its beginning.
+  await write(page, "Prvok", "Od (sekundy)", "7");
+  await expect(film.getByLabel("Do (sekundy)")).toHaveValue("7");
+  await film.getByLabel("Hrá z neho len časť").uncheck();
+  await press(page, "Tam a späť");
+  await press(page, "Zmizne");
+  await expectColour(page, under(page), GREEN, RIGHT);
+  await save(page);
+  const [element] = await saved(page, "Prehrávanie");
+  expect(element.play).toEqual({ speed: 10, way: "there_and_back", end: "goes" });
+
+  await press(page, "Naživo");
+  await page.getByRole("button", { name: /^Prehrávanie/ }).click();
+  await expectColour(page, async () => `/api/v1/wall.jpg?at=${Date.now()}`, [0, 0, 0], RIGHT);
+  await expect.poll(async () => (await state(page)).on).toBeTruthy();
+  await clear(page);
+  await takeAway(page, "Prehrávanie");
 });
 
 test("a move that is not wanted any more goes away", async ({ page }) => {

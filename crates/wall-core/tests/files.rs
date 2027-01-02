@@ -1,8 +1,9 @@
 //! Scenes, the look and the days as people write them.
 
 use wall_core::{
-    Across, CANVAS, Colour, Day, Days, Down, Element, Fit, Form, Gradient, How, Layer, Layout,
-    Look, Of, OfLayer, Outline, Place, Prepared, Scene, Shadow, Shape, Source, Style, Words, Wrong,
+    Across, CANVAS, Colour, Day, Days, Down, Element, End, Fit, Form, Gradient, How, Layer, Layout,
+    Look, Of, OfLayer, Outline, Place, Play, Prepared, Scene, Shadow, Shape, Source, Style, Way,
+    Words, Wrong,
 };
 
 const KAZEN: &str = r##"
@@ -250,6 +251,44 @@ time = 60.0
     assert_eq!(
         wrong[0].to_string(),
         "prvok „a“ má pohyb, ktorý sa nedá nakresliť"
+    );
+}
+
+#[test]
+fn how_a_film_plays_is_written_when_it_is_not_as_usual() {
+    let text = r##"name = "A"
+fade = 1.5
+order = 65535
+
+[[element]]
+name = "a"
+file = "a.mov"
+place = [0.0, 1.0, 2.0, 3.0]
+
+[element.play]
+speed = 0.5
+from = 1.5
+to = 3.0
+way = "there_and_back"
+end = "stays"
+"##;
+    let mut scene: Scene = toml::from_str(text).unwrap();
+    assert_eq!(toml::to_string(&scene).unwrap(), text);
+    let play = Play {
+        speed: 0.5,
+        from: 1.5,
+        to: Some(3.0),
+        way: Way::ThereAndBack,
+        end: End::Stays,
+    };
+    assert_eq!(scene.elements[0].play, play);
+    assert_eq!(scene.check(&look(), &Layout::default()), []);
+    scene.elements[0].play.speed = -1.0;
+    let wrong = scene.check(&look(), &Layout::default());
+    assert_eq!(wrong, [Wrong::Play("a".into())]);
+    assert_eq!(
+        wrong[0].to_string(),
+        "prvok „a“ má prehrávanie, aké film nemôže mať"
     );
 }
 
@@ -568,6 +607,26 @@ fn the_film_of_another_element_is_the_one_that_was_chosen_for_it() {
     // Nothing was chosen: the one that the scene has.
     let scene = days().resolve(day("2026-01-01"), "kazen", &twice);
     assert_eq!(scene.elements[1].source, kazen().elements[0].source);
+}
+
+/// The seconds of one film mean nothing in another one.
+#[test]
+fn a_film_that_was_chosen_plays_whole_and_the_one_of_the_scene_as_it_says() {
+    let mut scene = kazen();
+    let play = Play {
+        speed: 0.5,
+        from: 1.0,
+        to: Some(2.0),
+        ..Play::default()
+    };
+    scene.elements[0].play = play;
+    scene.elements[1].source = Source::FilmOf("pozadie".into());
+    let of = |day_: &str| {
+        let is = days().resolve(day(day_), "kazen", &scene);
+        [is.elements[0].play, is.elements[1].play]
+    };
+    assert_eq!(of("2027-01-03"), [play.of_another(); 2]);
+    assert_eq!(of("2026-01-01"), [play; 2]);
 }
 
 #[test]

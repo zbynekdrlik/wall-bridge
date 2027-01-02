@@ -687,6 +687,28 @@ fn another_way_to_mix_comes_as_a_change_and_the_film_goes_on() {
     }
 }
 
+/// At another speed it would jump to another place of it.
+#[test]
+fn a_film_that_plays_in_another_way_begins_anew() {
+    let plain = file("film", "a.mov");
+    let mut slow = plain.clone();
+    slow.play.speed = 0.5;
+    let look = Look::default();
+    assert!(!is_alike(&plain, &look, &slow, &look));
+    let mut stage = Stage::default();
+    go(&mut stage, scene(1.0, &[plain]), 5.0);
+    go(&mut stage, scene(1.0, std::slice::from_ref(&slow)), 10.0);
+    let since = |stage: &Stage, at| -> Vec<f64> {
+        let all = stage.at(at);
+        all.iter().map(|one| one.since).collect()
+    };
+    assert_eq!(since(&stage, 10.5), [5.0, 10.0]);
+    // And goes on when it plays the same way, in another place.
+    slow.flip = Flip::Down;
+    go(&mut stage, scene(1.0, &[slow]), 20.0);
+    assert_eq!(since(&stage, 20.5), [10.0, 10.0]);
+}
+
 fn moving(of: Of, [from, to]: [f32; 2]) -> Move {
     Move {
         of,

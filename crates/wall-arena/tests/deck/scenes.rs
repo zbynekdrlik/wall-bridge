@@ -3,8 +3,8 @@
 use crate::arena::*;
 use wall_arena::{ArenaError, Slices, deck, decks};
 use wall_core::{
-    Blend, Colour, Element, Fit, Flip, Form, How, Move, Of, OfLayer, Outline, Place, Shape, Source,
-    Words,
+    Blend, Colour, Element, End, Fit, Flip, Form, How, Move, Of, OfLayer, Outline, Place, Play,
+    Shape, Source, Way, Words,
 };
 
 const RED: u32 = 0xff00_00ff;
@@ -629,40 +629,64 @@ fn a_picture_of_another_shape_is_stretched_and_cropped_as_it_was() {
     );
 }
 
+/// The names of the ways to play are those that Arena 7 says itself: Loop, Bounce, Random, Play Once & Clear,
+/// Play Once & Hold.
 #[test]
-fn a_film_that_does_not_simply_go_on_is_told() {
-    let of = |path: &str, settings: &[String]| {
+fn a_film_plays_as_it_did_in_arena() {
+    let of = |path: &str, settings: &[String], part: Option<[u32; 2]>| {
         let all = params(settings);
+        let part = part.map(|[from, to]| {
+            format!("<ValueRange name=\"startStop\" min=\"{from}\" max=\"{to}\"/>")
+        });
         let mut clip = Clip::new([0, 0], "a", file(path, [200, 100]));
-        clip.transport =
-            format!("<A><PhaseSourceTransportTimeline>{all}</PhaseSourceTransportTimeline></A>");
-        let notes = element(clip).1.notes;
-        let what = notes
-            .iter()
-            .map(|one| one.split(':').next().unwrap().to_owned());
-        what.collect::<Vec<_>>()
+        clip.transport = format!(
+            "<Params><ParamRange name=\"Position\" value=\"1500.4\"><PhaseSourceTransportTimeline>{all}\
+             </PhaseSourceTransportTimeline>{}</ParamRange></Params>",
+            part.unwrap_or_default()
+        );
+        let (element, deck) = element(clip);
+        assert!(deck.notes.is_empty(), "{:?}", deck.notes);
+        element.play
     };
-    let none: [String; 0] = [];
-    assert_eq!(of("a.mov", &[]), none);
-    assert_eq!(of("a.mov", &[set("Speed", 1.01), set("PlayMode", 0)]), none);
-    assert_eq!(
-        of("a.MOV", &[set("PlayMode", 3)]),
-        ["hral v Arene raz a zastal, tu sa opakuje"]
-    );
-    assert_eq!(
-        of("a.mp4", &[set("PlayDirection", 0)]),
-        ["hral v Arene odzadu, tu hrá dopredu"]
-    );
-    assert_eq!(
-        of("a.avi", &[set("PlayDirection", 1)]),
-        ["v Arene stál, tu hrá"]
-    );
-    assert_eq!(
-        of("a.mov", &[set("Speed", 0.9)]),
-        ["hral v Arene inou rýchlosťou"]
-    );
+    let plain = Play::default();
+    let way = |way| Play { way, ..plain };
+    let end = |end| Play { end, ..plain };
+    assert_eq!(of("a.mov", &[], None), plain);
+    let as_made = [set("Speed", 0.999_999), set("PlayMode", 0)];
+    assert_eq!(of("a.mov", &as_made, None), plain);
+    let mode = |mode: u32| of("a.MOV", &[set("PlayMode", mode)], None);
+    assert_eq!(mode(1), way(Way::ThereAndBack));
+    assert_eq!([mode(3), mode(4)], [end(End::Goes), end(End::Stays)]);
+    let back = |more: &[String]| {
+        let mut all = vec![set("PlayDirection", 0)];
+        all.extend_from_slice(more);
+        of("a.mp4", &all, None)
+    };
+    assert_eq!(back(&[]), way(Way::Backward));
+    // It was on its way back when the composition was saved.
+    assert_eq!(back(&[set("PlayMode", 1)]), way(Way::ThereAndBack));
+    let once = Play {
+        end: End::Stays,
+        ..way(Way::Backward)
+    };
+    assert_eq!(back(&[set("PlayMode", 4)]), once);
+    let slow = Play {
+        speed: 0.4,
+        from: 1.0,
+        to: Some(2.092),
+        ..plain
+    };
+    let part = of("a.avi", &[set("Speed", 0.399_999)], Some([1000, 2092]));
+    assert_eq!(part, slow);
+    let stands = Play {
+        speed: 0.0,
+        from: 1.5,
+        ..plain
+    };
+    let found = of("a.avi", &[set("PlayDirection", 1)], Some([1000, 2092]));
+    assert_eq!(found, stands);
     // A still does not go on.
-    assert_eq!(of("a.png", &[set("PlayMode", 3)]), none);
+    assert_eq!(of("a.png", &[set("PlayMode", 3)], None), plain);
 }
 
 #[test]

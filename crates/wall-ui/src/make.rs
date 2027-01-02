@@ -9,6 +9,7 @@ mod letters;
 mod live;
 mod moves;
 mod paint;
+mod play;
 mod shape;
 
 use crate::board::{self, Board, Hands, Part, Under, Wide};

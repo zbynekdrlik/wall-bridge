@@ -5,14 +5,16 @@ use film_source::{Facts, Kind, Player, is_photo};
 use gpu_card::Card;
 use layers::{Form, Picture};
 use std::path::{Path, PathBuf};
+use wall_core::Play;
 
 /// A still that is shown larger than this many points is not read finer.
 const FINEST: f32 = 4096.0;
 
-/// Which film, and when it began. Before it is on the wall it has no beginning.
+/// Which film, how it plays, and when it began. Before it is on the wall it has no beginning.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Which<'a> {
     pub file: &'a str,
+    pub play: Play,
     pub since: Option<f64>,
 }
 
@@ -33,6 +35,7 @@ pub struct Frame {
 
 struct Reel {
     file: String,
+    play: Play,
     since: Option<f64>,
     /// As large as this a still was read.
     size: [u32; 2],
@@ -65,7 +68,7 @@ impl Reels {
         let is_film = !is_photo(Path::new(which.file));
         let is_it = |reel: &Reel, since: Option<f64>| {
             let is_fine = is_film || (reel.size[0] >= size[0] && reel.size[1] >= size[1]);
-            reel.file == which.file && reel.since == since && is_fine
+            (&*reel.file, reel.play, reel.since) == (which.file, which.play, since) && is_fine
         };
         let here = |since| self.reels.iter().position(|reel| is_it(reel, since));
         // The one that waits for this beginning is there as well.
@@ -74,9 +77,10 @@ impl Reels {
             let path = inside(&self.folder, which.file);
             self.reels.push(Reel {
                 file: which.file.into(),
+                play: which.play,
                 since: which.since,
                 size,
-                film: path.and_then(|path| Film::open(&path, size)),
+                film: path.and_then(|path| Film::open(&path, size, which.play)),
                 is_used: true,
             });
             self.reels.len() - 1
@@ -91,7 +95,7 @@ impl Reels {
                 trouble: Some(why.clone()),
             },
         };
-        if it.frame.is_none() && which.since.is_some() {
+        if it.frame.is_none() && which.since.is_some() && !is_film {
             it.frame = self.coarse(&which);
         }
         it
@@ -134,19 +138,29 @@ pub fn inside(folder: &Path, name: &str) -> Result<PathBuf, String> {
 
 struct Film {
     player: Player,
+    play: Play,
     shown: Option<(wgpu::Texture, Facts, Frame)>,
 }
 
 impl Film {
-    fn open(path: &Path, canvas: [u32; 2]) -> Result<Film, String> {
+    fn open(path: &Path, canvas: [u32; 2], play: Play) -> Result<Film, String> {
         Ok(Film {
             player: Player::open(path, canvas)?,
+            play,
             shown: None,
         })
     }
 
-    fn at(&mut self, card: &Card, seconds: f64) -> Now {
-        let is_new = self.player.go(seconds);
+    /// So many seconds after it began.
+    fn at(&mut self, card: &Card, passed: f64) -> Now {
+        let facts = self.player.facts();
+        let time = facts.map_or(Some(0.0), |facts| {
+            self.play.time(passed, facts.last(), facts.seconds)
+        });
+        let Some(time) = time else {
+            return Now::default();
+        };
+        let is_new = self.player.go(time);
         let trouble = self.player.trouble().map(String::from);
         match self.frame(card, is_new) {
             Ok(frame) => Now { frame, trouble },
@@ -225,8 +239,8 @@ mod tests {
         let card = Card::with(wgpu::Features::empty()).expect("a card");
         let mut reels = Reels::new(&card, Path::new("nowhere"));
         let mut ask = |since, size: [f32; 2]| {
-            let file = "a.mov";
-            reels.at(Which { file, since }, size, 2.0);
+            let (file, play) = ("a.mov", Play::default());
+            reels.at(Which { file, play, since }, size, 2.0);
             reels.reels.len()
         };
         assert_eq!(ask(None, [100.0, 50.0]), 1);
@@ -254,6 +268,7 @@ mod tests {
         let mut reels = Reels::new(&card, folder.path());
         let which = Which {
             file: photo,
+            play: Play::default(),
             since: Some(1.0),
         };
         let mut ask = |size: [f32; 2]| {
@@ -285,8 +300,8 @@ mod tests {
         }
         let mut reels = Reels::new(&card, folder.path());
         let mut ask = |file: &str, side: f32| {
-            let since = Some(1.0);
-            let now = reels.at(Which { file, since }, [side; 2], 2.0);
+            let (play, since) = (Play::default(), Some(1.0));
+            let now = reels.at(Which { file, play, since }, [side; 2], 2.0);
             now.frame.map(|frame| frame.size[0])
         };
         let mut until = |file: &str, side: f32| {
@@ -322,6 +337,7 @@ mod tests {
         let ask = |reels: &mut Reels, file: &str| {
             let which = Which {
                 file,
+                play: Play::default(),
                 since: Some(1.0),
             };
             // It is not there, which is told when it was looked for.

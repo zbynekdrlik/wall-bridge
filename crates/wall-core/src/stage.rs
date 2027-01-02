@@ -142,7 +142,7 @@ impl One {
 /// Nobody can see a difference between the two, each in its look.
 pub fn is_alike(one: &Element, its: &Look, other: &Element, look: &Look) -> bool {
     let place = |one: &Element| (one.place, one.mapped, one.each, one.fit);
-    (one.source == other.source && place(one) == place(other))
+    ((&one.source, one.play) == (&other.source, other.play) && place(one) == place(other))
         && (&one.on, &one.arranged) == (&other.on, &other.arranged)
         && (one.flip, one.blend, &one.mask) == (other.flip, other.blend, &other.mask)
         && (&one.paint, &one.moves) == (&other.paint, &other.moves)
@@ -151,8 +151,8 @@ pub fn is_alike(one: &Element, its: &Look, other: &Element, look: &Look) -> bool
 
 /// Both show this film for one element, and the second one comes after the first, or beside it.
 fn runs_on(one: &Laid, other: &Laid) -> bool {
-    let [its, source] = [one, other].map(|one| &one.element.source);
-    matches!(its, Source::File(_)) && its == source && one.of == other.of
+    let [its, plays] = [one, other].map(|one| (&one.element.source, one.element.play));
+    matches!(its.0, Source::File(_)) && its == plays && one.of == other.of
 }
 
 /// How the letters of an element are written, when it has some.

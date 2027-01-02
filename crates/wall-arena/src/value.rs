@@ -236,7 +236,7 @@ fn long(one: Node, timeline: Node) -> Option<f32> {
 }
 
 /// From where to where.
-fn between(one: Node, name: &str) -> Option<[f32; 2]> {
+pub fn between(one: Node, name: &str) -> Option<[f32; 2]> {
     let range = children(one, "ValueRange").find(|one| one.attribute("name") == Some(name))?;
     let side = |side| range.attribute(side)?.parse().ok();
     Some([side("min")?, side("max")?])

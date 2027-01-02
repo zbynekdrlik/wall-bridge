@@ -57,8 +57,11 @@ impl Days {
             let (Source::File(is) | Source::Text(is)) = &mut element.source else {
                 continue;
             };
-            if let Some(chosen) = self.chosen(day, key, &element.name) {
+            if let Some(chosen) = self.chosen(day, key, &element.name)
+                && chosen.value != is
+            {
                 *is = chosen.value.into();
+                element.play = element.play.of_another();
             }
         }
         scene
@@ -71,7 +74,8 @@ impl Days {
             if let Source::FilmOf(name) = &scene.elements[index].source
                 && let Some(film) = scene.film(name)
             {
-                scene.elements[index].source = film.clone();
+                let (source, play) = (film.source.clone(), film.play);
+                (scene.elements[index].source, scene.elements[index].play) = (source, play);
             }
         }
         scene

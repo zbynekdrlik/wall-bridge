@@ -1,7 +1,9 @@
 //! A scene: a name, and what is on the wall in it.
 
 use crate::effect::is_usual;
-use crate::{Blend, Colour, Flip, Gradient, Layout, Look, Mask, Move, OfLayer, Paint, Shape, Turn};
+use crate::{
+    Blend, Colour, Flip, Gradient, Layout, Look, Mask, Move, OfLayer, Paint, Play, Shape, Turn,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
@@ -60,6 +62,8 @@ pub struct Element {
     /// turns into the other, and goes on as it is when nothing about it is different.
     pub name: String,
     pub source: Source,
+    /// When it is a film.
+    pub play: Play,
     /// On the stage. Without one it fills the box around what it is on.
     pub place: Option<Place>,
     /// Its place is in the map of films, see [`crate::Panel::map`].
@@ -102,6 +106,7 @@ impl Element {
         Element {
             name: name.into(),
             source,
+            play: Play::default(),
             place: Some(place),
             mapped: false,
             on: Vec::new(),
@@ -332,6 +337,9 @@ struct Written {
     paint: Paint,
     #[serde(skip_serializing_if = "Option::is_none")]
     mask: Option<Mask>,
+    /// How its film plays.
+    #[serde(default, skip_serializing_if = "is_usual")]
+    play: Play,
     /// What of it changes by itself as long as it is there.
     #[serde(default, rename = "move", skip_serializing_if = "Vec::is_empty")]
     moves: Vec<Move>,
@@ -386,6 +394,7 @@ impl TryFrom<Written> for Element {
         Ok(Element {
             name: is.name,
             source,
+            play: is.play,
             place: is.place.map(turned),
             mapped: is.mapped,
             on: is.on,
@@ -440,6 +449,7 @@ impl From<Element> for Written {
             swells: is.swells,
             paint: is.paint,
             mask: is.mask,
+            play: is.play,
             moves: is.moves,
         };
         match is.source {
@@ -494,6 +504,8 @@ pub enum Wrong {
     Paint(String),
     /// One of its moves has such a number.
     Move(String),
+    /// Its film is to play as none can.
+    Play(String),
 }
 
 impl fmt::Display for Wrong {
@@ -562,6 +574,9 @@ impl fmt::Display for Wrong {
             Wrong::Move(name) => {
                 write!(f, "prvok „{name}“ má pohyb, ktorý sa nedá nakresliť")
             }
+            Wrong::Play(name) => {
+                write!(f, "prvok „{name}“ má prehrávanie, aké film nemôže mať")
+            }
         }
     }
 }
@@ -569,12 +584,10 @@ impl fmt::Display for Wrong {
 impl std::error::Error for Wrong {}
 
 impl Scene {
-    /// The film or still of the element of this name.
-    pub(crate) fn film(&self, name: &str) -> Option<&Source> {
-        let mut sources = (self.elements.iter())
-            .filter(|element| element.name == name)
-            .map(|element| &element.source);
-        sources.find(|source| matches!(source, Source::File(_)))
+    /// The element of this name, when it has a film or a still of its own.
+    pub(crate) fn film(&self, name: &str) -> Option<&Element> {
+        let mut elements = self.elements.iter();
+        elements.find(|one| one.name == name && matches!(one.source, Source::File(_)))
     }
 
     /// All that cannot be right in it.
@@ -653,6 +666,9 @@ impl Scene {
             }
             if !element.moves.iter().all(Move::can_be_drawn) {
                 wrong.push(Wrong::Move(name()));
+            }
+            if !element.play.can_be_played() {
+                wrong.push(Wrong::Play(name()));
             }
         }
         wrong

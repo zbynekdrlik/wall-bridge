@@ -10,12 +10,13 @@ use crate::deck::{self, Clip, Effect, Group};
 use crate::place::{Lay, Shift};
 use crate::preset::Slices;
 use crate::source::{self, Letters, Router, Shown, What};
-use crate::value::Value;
+use crate::value::{Value, between};
 use crate::xml::{child, children, number};
 use roxmltree::{Document, Node};
 use std::collections::{BTreeMap, BTreeSet};
 use wall_core::{
-    Blend, Element, Fit, Layer, Layout, Mask, Of, OfLayer, Place, Scene, Show, Source, key_for,
+    Blend, Element, End, Fit, Layer, Layout, Mask, Of, OfLayer, Place, Play, Scene, Show, Source,
+    Way, key_for,
 };
 
 /// Two that are so near to each other are at the same place, in points.
@@ -388,7 +389,6 @@ impl Reading<'_> {
             return Vec::new();
         };
         let mut troubles = Troubles::new();
-        plays(clip, &mut troubles);
         let mut all: Vec<(Shown, usize)> = Vec::new();
         all.extend(source::of(clip, self.canvas, &mut troubles).map(|shown| (shown, 0)));
         let mut frame = size;
@@ -613,6 +613,9 @@ impl Reading<'_> {
         };
         let mut element = Element::new(name, source, place);
         element.mapped = self.is_mapped() && !is_aside;
+        if matches!(element.source, Source::File(_)) {
+            element.play = plays(of.clip);
+        }
         element.flip = lay.flip();
         element.blend = blend(of.clip.mode.or(of.layer.mode));
         element.fade = Some(of.layer.fade.clamp(0.0, 10.0));
@@ -862,28 +865,49 @@ fn mixed(from: [u8; 3], to: [u8; 3], part: f32) -> [u8; 3] {
     [mix(0), mix(1), mix(2)]
 }
 
-/// Films go on and on here, as fast as they were made.
-fn plays(clip: &Clip, troubles: &mut Troubles) {
+/// How the film of a clip plays.
+fn plays(clip: &Clip) -> Play {
     let position = clip.transport.into_iter().flat_map(|one| one.descendants());
-    let mut lines = position.filter(|one| one.has_tag_name("PhaseSourceTransportTimeline"));
-    let Some(line) = lines.next().filter(|_| is_film(clip)) else {
-        return;
-    };
-    let mut note = |what| {
-        troubles.insert(what);
+    let mut positions = position.filter(|one| one.attribute("name") == Some("Position"));
+    let found = positions.next().filter(|_| is_film(clip));
+    let line = found.and_then(|one| child(one, "PhaseSourceTransportTimeline"));
+    let (Some(position), Some(line)) = (found, line) else {
+        return Play::default();
     };
     let of = |name, usual: f32| number(line, name).unwrap_or(usual);
-    if of("PlayMode", 0.0) == 3.0 {
-        note("hral v Arene raz a zastal, tu sa opakuje");
-    }
-    match of("PlayDirection", 2.0) as u32 {
-        0 => note("hral v Arene odzadu, tu hrá dopredu"),
-        1 => note("v Arene stál, tu hrá"),
-        _ => {}
-    }
-    if !(0.98..=1.02).contains(&of("Speed", 1.0)) {
-        note("hral v Arene inou rýchlosťou");
-    }
+    let at = position.attribute("value").and_then(|at| at.parse().ok());
+    let [from, to] = between(position, "startStop").unwrap_or_default();
+    // They are in thousandths of a second.
+    let part = Play {
+        speed: thousandths(of("Speed", 1.0)),
+        from: thousandths(from / 1000.0),
+        to: (to > from).then(|| thousandths(to / 1000.0)),
+        ..Play::default()
+    };
+    let way = |is_back| match is_back {
+        true => Way::Backward,
+        false => Way::Forward,
+    };
+    let (way, end) = match (of("PlayMode", 0.0) as u32, of("PlayDirection", 2.0) as u32) {
+        // It stands at the picture that it was left at.
+        (_, 1) => {
+            return Play {
+                speed: 0.0,
+                from: thousandths(at.unwrap_or(0.0) / 1000.0),
+                ..Play::default()
+            };
+        }
+        // Which way it went at that moment says nothing.
+        (1, _) => (Way::ThereAndBack, End::Again),
+        (3, goes) => (way(goes == 0), End::Goes),
+        (4, goes) => (way(goes == 0), End::Stays),
+        (_, goes) => (way(goes == 0), End::Again),
+    };
+    Play { way, end, ..part }
+}
+
+fn thousandths(number: f32) -> f32 {
+    (number * 1000.0).round() / 1000.0
 }
 
 fn is_film(clip: &Clip) -> bool {

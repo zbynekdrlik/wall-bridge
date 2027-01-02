@@ -5,6 +5,7 @@ use super::effect::ColourOf;
 use super::live::Live;
 use super::moves::Moves;
 use super::paint::Paint;
+use super::play::Plays;
 use super::shape::ShapeOf;
 use super::{Here, kind};
 use crate::draft::Spot;
@@ -261,6 +262,7 @@ fn Film(one: One) -> impl IntoView {
         </Show>
         <Show when=move || of.with(String::is_empty)>
             <div class="field">{films}</div>
+            <Plays one />
         </Show>
     }
 }

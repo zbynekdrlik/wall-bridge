@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_core::{
-    Backdrop, Blend, Bloom, Clear, Coarse, Colour, Element, Fit, Flip, Form, Gradient, Grain, How,
-    Layer, Layout, Look, Mask, MaskBy, Mix, Move, Of, OfLayer, Outline, Output, Paint, Panel,
-    Place, Said, Scene, Shadow, Shape, Source, Stage, Step, Style, To, Tone, Turn, Vignette, Words,
-    steps,
+    Backdrop, Blend, Bloom, Clear, Coarse, Colour, Element, End, Fit, Flip, Form, Gradient, Grain,
+    How, Layer, Layout, Look, Mask, MaskBy, Mix, Move, Of, OfLayer, Outline, Output, Paint, Panel,
+    Place, Play, Said, Scene, Shadow, Shape, Source, Stage, Step, Style, To, Tone, Turn, Vignette,
+    Words, steps,
 };
 use wall_draw::{Alone, FORMAT, Newest, Stills, Wall};
 
@@ -619,6 +619,37 @@ fn a_film_runs_since_it_came_and_goes_on_in_the_next_scene() {
     );
     near(live.draw(12.4).pixel(2000, 300), BLUE, 0);
     near(colour(&mut live, 13.1), RED, 0);
+}
+
+/// The film is red for a second and blue for the next one.
+#[test]
+fn a_film_plays_as_fast_as_it_is_told_and_ends_as_it_is_told() {
+    let (_one, card) = card();
+    let media = media();
+    let plain = Play::default();
+    let [stays, goes] = [End::Stays, End::Goes].map(|end| Play { end, ..plain });
+    let speed = |speed| Play { speed, ..plain };
+    for (play, seen) in [
+        (plain, [RED, BLUE, RED, BLUE]),
+        (speed(0.5), [RED, RED, BLUE, BLUE]),
+        (speed(0.0), [RED; 4]),
+        (stays, [RED, BLUE, BLUE, BLUE]),
+        (goes, [RED, BLUE, BLACK, BLACK]),
+    ] {
+        let mut live = Live::new(&card, media.path());
+        let mut one = film("film", "turns.mov", ALL);
+        (one.play, one.fade) = (play, Some(0.0));
+        live.go(scene(&[one]), 9.0);
+        for (at, wanted) in [9.5, 10.5, 11.5, 12.5].iter().zip(&seen) {
+            // Its pictures are read ahead of the time; here the time jumps.
+            let end = Instant::now() + Duration::from_secs(20);
+            while live.draw(*at).pixel(2000, 300) != *wanted {
+                let is = live.draw(*at).pixel(2000, 300);
+                assert!(Instant::now() < end, "{play:?} at {at}: {is:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
 }
 
 #[test]
