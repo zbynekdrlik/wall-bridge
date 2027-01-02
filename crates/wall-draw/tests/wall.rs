@@ -2359,16 +2359,38 @@ fn a_layer_can_show_one_that_shows_another_one() {
     assert_eq!(seen, [BLACK, BLACK, BLACK, BLACK, BLUE, WHITE]);
 }
 
+/// It is drawn before those who show it, and still lies where it lies.
 #[test]
-fn a_layer_that_does_not_lie_behind_is_not_shown() {
+fn a_layer_shows_also_one_that_lies_in_front() {
+    let (_one, card) = card();
+    let media = media();
+    let mut wall = Layered::new(&card, &hall(), media.path(), &["a", "b", "-c"]);
+    let ground = colour("podklad", GREEN, [0.0, 0.0, 1720.0, 360.0]);
+    wall.go("a", &[ground, of("z b", "b", Some(FIRST), SECOND)], 0.0);
+    let mut turned = of("z c", "c", Some(THIRD), FIRST);
+    turned.flip = Flip::Across;
+    wall.go("b", &[turned], 0.0);
+    wall.go("c", &[film("film", "still.png", THIRD)], 0.0);
+    let seen = screens(&wall.draw(9.0));
+    assert_eq!(seen, [BLUE, WHITE, BLUE, WHITE, BLACK, BLACK]);
+}
+
+#[test]
+fn a_layer_that_shows_itself_or_is_not_there_is_not_shown() {
     let (_one, card) = card();
     let media = media();
     let mut wall = Layered::new(&card, &hall(), media.path(), &["dole", "hore"]);
-    let ones = ["dole", "hore", "niet"].map(|key| of(key, key, Some(THIRD), FIRST));
+    let ones = ["dole", "niet"].map(|key| of(key, key, Some(THIRD), FIRST));
     wall.go("dole", &ones, 0.0);
-    wall.go("hore", &[colour("farba", GREEN, THIRD)], 0.0);
+    // And two that show each other: what else is in them is seen.
+    let back = of("späť", "dole", Some(FIRST), SECOND);
+    wall.go("hore", &[colour("farba", GREEN, THIRD), back], 0.0);
     let seen = screens(&wall.draw(9.0));
     assert_eq!(seen, [BLACK, BLACK, BLACK, BLACK, GREEN, GREEN]);
+    let there = of("tam", "hore", Some(THIRD), SECOND);
+    wall.go("dole", &[there, colour("modrá", BLUE, FIRST)], 9.0);
+    let seen = screens(&wall.draw(20.0));
+    assert_eq!(seen, [BLUE, BLUE, BLUE, BLUE, GREEN, GREEN]);
 }
 
 #[test]

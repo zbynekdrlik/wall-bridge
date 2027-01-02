@@ -316,10 +316,10 @@ fn LayerOf(one: One) -> impl IntoView {
         });
     };
     let all = Memo::new(move |_| {
-        let behind = |key: &String| one.here.edit.with(|now| now.layers_behind(key));
-        let behind = one.scene.try_with_value(behind).unwrap_or_default();
-        let behind = behind.into_iter().map(|one| (one.key, one.name));
-        behind.collect::<Vec<_>>()
+        let beside = |key: &String| one.here.edit.with(|now| now.layers_beside(key));
+        let beside = one.scene.try_with_value(beside).unwrap_or_default();
+        let beside = beside.into_iter().map(|one| (one.key, one.name));
+        beside.collect::<Vec<_>>()
     });
     let key = Signal::derive(move || of.get().map(|of| of.key).unwrap_or_default());
     let part = Signal::derive(move || of.get().and_then(|of| of.part));

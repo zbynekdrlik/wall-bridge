@@ -174,7 +174,7 @@ impl Shape {
     }
 }
 
-/// The picture of a layer that lies behind, once more: all that is in it now, as much of it as its fader
+/// The picture of another layer, once more: all that is in it now, as much of it as its fader
 /// lets through.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

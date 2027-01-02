@@ -88,12 +88,16 @@ pub fn deck(
     let layers = deck::layers(composition);
     let clips = deck::clips(node);
     let mut notes = Notes::default();
-    let lanes = lanes(&groups, &layers, &clips, &mut notes);
+    let shown = clips.iter();
+    let shown = shown.filter_map(|clip| Some((clip.layer, routers(clip)?)));
+    let shown: Vec<(usize, Router)> = shown.collect();
+    let lanes = lanes(&groups, &layers, &clips, &shown, &mut notes);
     let mut reading = Reading {
         canvas,
         slices,
         stage,
         lanes: &lanes,
+        sights: sights(&lanes, &shown),
         letters: BTreeMap::new(),
         films: BTreeMap::new(),
         pictures: BTreeSet::new(),
@@ -178,6 +182,15 @@ struct Lane {
     of: Vec<usize>,
 }
 
+impl Lane {
+    fn is_of(&self, from: Router) -> bool {
+        match from {
+            Router::Group(at) => self.group == Some(at),
+            Router::Layer(at) => self.of.contains(&at),
+        }
+    }
+}
+
 /// A clip with all that is around it.
 struct Of1<'s, 'a, 'i> {
     clip: &'s Clip<'a, 'i>,
@@ -222,11 +235,13 @@ fn routers(clip: &Clip) -> Option<Router> {
     }
 }
 
-fn lanes(groups: &[Group], layers: &[deck::Layer], clips: &[Clip], notes: &mut Notes) -> Vec<Lane> {
-    let shown: Vec<(usize, Router)> = clips
-        .iter()
-        .filter_map(|clip| Some((clip.layer, routers(clip)?)))
-        .collect();
+fn lanes(
+    groups: &[Group],
+    layers: &[deck::Layer],
+    clips: &[Clip],
+    shown: &[(usize, Router)],
+    notes: &mut Notes,
+) -> Vec<Lane> {
     let is_shown = |from: Router| shown.iter().any(|(_, one)| *one == from);
     let has_clips = |at: &usize| clips.iter().any(|clip| clip.layer == *at);
     let group_of = |at: usize| layers[at].group.filter(|at| groups.get(*at).is_some());
@@ -283,33 +298,25 @@ fn lanes(groups: &[Group], layers: &[deck::Layer], clips: &[Clip], notes: &mut N
         notes.say(what, format!("vrstva „{}“", lane.layer.name));
     }
     lanes.retain(|lane| !is_lost(lane));
-    in_depth(lanes, &shown)
+    lanes
 }
 
-/// Those that others show come before them. Only what no panel shows can go behind: the others lie as
-/// they did.
-fn in_depth(lanes: Vec<Lane>, shown: &[(usize, Router)]) -> Vec<Lane> {
-    let needs = |lane: &Lane, other: &Lane| {
-        let of_lane = shown.iter().filter(|(at, _)| lane.of.contains(at));
-        of_lane.into_iter().any(|(_, from)| match from {
-            Router::Group(at) => other.group == Some(*at),
-            Router::Layer(at) => other.of.contains(at),
-        })
+/// Which of these show something of which others, also through those that they show. Each shows itself.
+fn sights(lanes: &[Lane], shown: &[(usize, Router)]) -> Vec<BTreeSet<usize>> {
+    let shows = |lane: &Lane, other: &Lane| {
+        let mut its = shown.iter().filter(|(at, _)| lane.of.contains(at));
+        its.any(|(_, from)| other.is_of(*from))
     };
-    let (mut aside, seen): (Vec<Lane>, Vec<Lane>) =
-        lanes.into_iter().partition(|lane| lane.layer.aside);
-    let mut sorted: Vec<Lane> = Vec::new();
-    while !aside.is_empty() {
-        let is_ready = |lane: &Lane| {
-            let mut others = aside.iter();
-            !others.any(|other| other.of != lane.of && needs(lane, other))
-        };
-        // Two that show each other are in no order.
-        let next = aside.iter().position(is_ready).unwrap_or(0);
-        sorted.push(aside.remove(next));
-    }
-    sorted.extend(seen);
-    sorted
+    let of = |lane: usize| {
+        let (mut open, mut seen) = (vec![lane], BTreeSet::new());
+        while let Some(at) = open.pop() {
+            if seen.insert(at) {
+                open.extend((0..lanes.len()).filter(|other| shows(&lanes[at], &lanes[*other])));
+            }
+        }
+        seen
+    };
+    (0..lanes.len()).map(of).collect()
 }
 
 /// A name without the signs that Arena puts before those of layers and groups.
@@ -365,6 +372,8 @@ struct Reading<'s> {
     slices: &'s Slices,
     stage: Option<&'s Layout>,
     lanes: &'s [Lane],
+    /// See [`sights`].
+    sights: Vec<BTreeSet<usize>>,
     letters: BTreeMap<String, Letters>,
     films: BTreeMap<String, String>,
     pictures: BTreeSet<String>,
@@ -491,24 +500,20 @@ impl Reading<'_> {
         from: Router,
         troubles: &mut Troubles,
     ) -> Vec<(Source, Option<String>)> {
-        let is_it = |lane: &&Lane| match from {
-            Router::Group(at) => lane.group == Some(at),
-            Router::Layer(at) => lane.of.contains(&at),
-        };
         let mut note = |what| {
             troubles.insert(what);
         };
         let own = self.lanes.iter().position(|lane| lane.of == of.lane.of);
         let found: Vec<(usize, &Lane)> = { self.lanes.iter().enumerate() }
-            .filter(|(_, lane)| is_it(lane))
+            .filter(|(_, lane)| lane.is_of(from))
             .collect();
         if found.is_empty() {
             note("ukazuje vrstvu, v ktorej v tomto decku nič nie je");
         }
         let mut sources = Vec::new();
         for (at, lane) in found {
-            if Some(at) >= own {
-                note("ukazuje vrstvu, ktorá leží pred ním, nie je prevzatý");
+            if own.is_some_and(|own| self.sights[at].contains(&own)) {
+                note("ukazuje vrstvu, v ktorej je vidno aj tú jeho, nie je prevzatý");
                 continue;
             }
             if !lane.layer.aside && self.is_mapped() {

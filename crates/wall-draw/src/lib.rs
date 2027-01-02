@@ -290,10 +290,12 @@ impl Wall {
         self.forms.begin();
         let mut seen = Seen::of(&self.layout, shown);
         let mut rooms = 0;
-        let mut groups: Groups = Vec::with_capacity(shown.len());
-        for lane in shown.chunk_by(|one, other| one.layer == other.layer) {
+        let lanes = shown.chunk_by(|one, other| one.layer == other.layer);
+        let lanes: Vec<&[Shown]> = lanes.collect();
+        let mut drawn: Vec<Groups> = lanes.iter().map(|_| Vec::new()).collect();
+        for at in seen::order(&lanes) {
+            let lane = lanes[at];
             let its = self.groups(lane, &seen, now, &mut troubles);
-            // Those who show it lie before it, so its picture is there when they are drawn.
             let is_its = |view: &&mut View| Some(view.key) == lane[0].layer;
             for view in seen.views.iter_mut().filter(is_its) {
                 let (from, to) = (view.from, view.to);
@@ -314,17 +316,18 @@ impl Wall {
                     let onto = Onto::Outputs;
                     let pieces = self.flat(encoder, its, onto, &mut rooms, &mut troubles);
                     match self.put(encoder, onto, &pieces, &mut rooms) {
-                        Ok(picture) => groups.push((Blend::Over, vec![Piece::put(picture)])),
+                        Ok(picture) => drawn[at] = vec![(Blend::Over, vec![Piece::put(picture)])],
                         Err(why) => troubles.push(Trouble {
                             element: String::new(),
                             what: why.to_string(),
                         }),
                     }
                 }
-                _ => groups.extend(its),
+                _ => drawn[at] = its,
             }
         }
         self.letters.forget();
+        let groups = drawn.into_iter().flatten().collect();
         let pieces = self.flat(encoder, groups, Onto::Outputs, &mut rooms, &mut troubles);
         let mut views = self.under(&mut |what| {
             troubles.push(Trouble {

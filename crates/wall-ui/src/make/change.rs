@@ -370,15 +370,18 @@ impl Making {
         }
     }
 
-    /// The layers that this scene can show, the nearest first: those behind its own, and last the scenes
-    /// that are in none.
-    pub fn layers_behind(&self, scene: &str) -> Vec<Layer> {
-        let layers = &self.show.layers;
+    /// The layers that this scene can show: those behind its own, the nearest first, then the scenes that are
+    /// in none, and those in front. Not those that show its own.
+    pub fn layers_beside(&self, scene: &str) -> Vec<Layer> {
         let Some(scene) = self.scene(scene) else {
             return Vec::new();
         };
+        let layers = &self.show.layers;
         let own = layers.iter().position(|one| one.key == scene.layer);
-        own.map_or_else(Vec::new, |own| lanes(&layers[..own]))
+        let (behind, front) = layers.split_at(own.unwrap_or(0));
+        let all = lanes(behind).into_iter().chain(front.iter().cloned());
+        let key = own.map_or("", |_| &scene.layer);
+        all.filter(|one| !self.show.shows(&one.key, key)).collect()
     }
 
     /// See [`wall_core::behind`].
@@ -448,7 +451,7 @@ impl Making {
             }
             Kind::Text => ("text", Source::Text("Text".into()), within(middle(stage))),
             Kind::Layer => {
-                let nearest = self.layers_behind(key).into_iter().next();
+                let nearest = self.layers_beside(key).into_iter().next();
                 let key = nearest.map(|one| one.key).unwrap_or_default();
                 ("vrstva", Source::Layer(OfLayer { key, part: None }), whole)
             }
@@ -976,7 +979,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_shows_the_picture_of_a_layer_behind_its_own() {
+    fn a_scene_shows_the_picture_of_another_layer() {
         let was = making();
         let mut now = was.clone();
         let mut marks = mark();
@@ -990,14 +993,14 @@ mod tests {
         let aside: Vec<bool> = now.show.layers.iter().map(|one| one.aside).collect();
         assert_eq!(aside, [true, false, false]);
         let of = |now: &Making, scene: &str| -> Vec<String> {
-            let behind = now.layers_behind(scene).into_iter();
-            behind.map(|one| one.name).collect()
+            let beside = now.layers_beside(scene).into_iter();
+            beside.map(|one| one.name).collect()
         };
-        assert_eq!(of(&now, "a"), [""; 0]);
+        assert_eq!(of(&now, "a"), ["Zdroj", "Stred", "Vpredu"]);
         now.show.scenes.get_mut("a").unwrap().layer = "vrstva-3".into();
         assert_eq!(of(&now, "a"), ["Stred", "Zdroj", GROUND]);
         now.show.scenes.get_mut("b").unwrap().layer = "vrstva-1".into();
-        assert_eq!(of(&now, "b"), [GROUND]);
+        assert_eq!(of(&now, "b"), [GROUND, "Stred", "Vpredu"]);
 
         // The nearest one first, over all of the stage and under the letters.
         let at = now.add("a", Kind::Layer, &state());
@@ -1023,12 +1026,25 @@ mod tests {
             part: None,
         });
         assert_eq!(behind(&now), ["b"]);
-        // It is told before it is saved that the layer is gone, or lies before the one that shows it.
+        // That one cannot show this one any more, and it does not matter which of them is in front.
+        assert_eq!(of(&now, "b"), [GROUND, "Stred"]);
         now.raise_layer("vrstva-3", false);
         now.raise_layer("vrstva-3", false);
-        assert_eq!(now.wrong(&was, &state()).len(), 1);
-        now.raise_layer("vrstva-3", true);
+        assert_eq!(of(&now, "a"), [GROUND, "Zdroj", "Stred"]);
         assert_eq!(now.wrong(&was, &state()), [""; 0]);
+        // It is told before it is saved that they would show each other, or that the layer is gone.
+        let mut round = now.clone();
+        let back = OfLayer {
+            key: "vrstva-3".into(),
+            part: None,
+        };
+        let back = Element::new(
+            "späť",
+            Source::Layer(back),
+            Place::from([0.0, 0.0, 9.0, 9.0]),
+        );
+        round.show.scenes.get_mut("b").unwrap().elements.push(back);
+        assert_eq!(round.wrong(&was, &state()).len(), 2);
         now.remove_layer("vrstva-1");
         assert_eq!(now.wrong(&was, &state()).len(), 1);
     }

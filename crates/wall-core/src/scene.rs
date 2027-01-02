@@ -465,8 +465,10 @@ pub enum Wrong {
     NoName,
     /// It is in this layer, which is not there.
     Layer(String),
-    /// It is to show what is in this layer, which is not there or does not lie behind its own.
-    Behind(String, String),
+    /// It is to show what is in this layer, which is not there.
+    Unknown(String, String),
+    /// It is to show what is in this layer, and that is its own or shows its own.
+    Round(String, String),
     Nameless,
     Twice(String),
     /// It has no size, or something in it is no number.
@@ -499,9 +501,14 @@ impl fmt::Display for Wrong {
         match self {
             Wrong::NoName => write!(f, "scéna nemá meno"),
             Wrong::Layer(key) => write!(f, "scéna je vo vrstve „{key}“, ktorá nie je"),
-            Wrong::Behind(name, layer) => write!(
+            Wrong::Unknown(name, layer) => write!(
                 f,
-                "prvok „{name}“ má ukazovať vrstvu „{layer}“, ktorá neleží pod jeho vrstvou"
+                "prvok „{name}“ má ukazovať vrstvu „{layer}“, ktorá nie je"
+            ),
+            Wrong::Round(name, layer) => write!(
+                f,
+                "prvok „{name}“ má ukazovať vrstvu „{layer}“, v ktorej je vidno aj tú jeho: šlo by to \
+                 dookola"
             ),
             Wrong::Nameless => write!(f, "jeden z prvkov nemá meno"),
             Wrong::Twice(name) => write!(f, "dva prvky sa volajú „{name}“"),

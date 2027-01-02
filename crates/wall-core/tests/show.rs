@@ -646,25 +646,40 @@ fn of_layer(name: &str, key: &str) -> Element {
 }
 
 #[test]
-fn a_scene_can_show_only_layers_that_lie_behind_its_own() {
+fn a_scene_can_show_all_layers_but_those_that_show_its_own() {
     let mut is = show();
     let layout = Layout::default();
     is.layers = vec![layer("dole", "Dole"), layer("hore", "Hore")];
-    let wrong = |own: &str, shown: &str| {
-        let scene = Scene {
-            layer: own.into(),
-            ..scene("Mená", vec![of_layer("kópia", shown)])
-        };
-        is.check(&scene, &layout)
+    let shows = |own: &str, shown: &str| Scene {
+        layer: own.into(),
+        ..scene("Mená", vec![of_layer("kópia", shown)])
     };
-    let behind = |layer: &str| vec![Wrong::Behind("kópia".into(), layer.into())];
-    assert_eq!(wrong("hore", "dole"), []);
-    assert_eq!(wrong("hore", ""), []);
-    assert_eq!(wrong("dole", ""), []);
-    assert_eq!(wrong("hore", "hore"), behind("Hore"));
-    assert_eq!(wrong("dole", "hore"), behind("Hore"));
-    assert_eq!(wrong("", ""), behind(""));
-    assert_eq!(wrong("hore", "iná"), behind("iná"));
+    let wrong = |is: &Show, own: &str, shown: &str| is.check(&shows(own, shown), &layout);
+    let round = |layer: &str| vec![Wrong::Round("kópia".into(), layer.into())];
+    for (own, shown) in [
+        ("hore", "dole"),
+        ("hore", ""),
+        ("dole", "hore"),
+        ("", "hore"),
+    ] {
+        assert_eq!(wrong(&is, own, shown), [], "{own} {shown}");
+    }
+    assert_eq!(wrong(&is, "hore", "hore"), round("Hore"));
+    assert_eq!(wrong(&is, "", ""), round(""));
+    let unknown = [Wrong::Unknown("kópia".into(), "iná".into())];
+    assert_eq!(wrong(&is, "hore", "iná"), unknown);
+    // Another scene shows it, and now it would go round, also over one between them.
+    is.scenes.insert("a".into(), shows("hore", ""));
+    assert_eq!(wrong(&is, "", "hore"), round("Hore"));
+    assert_eq!(wrong(&is, "dole", "hore"), []);
+    is.scenes.insert("b".into(), shows("dole", "hore"));
+    assert_eq!(wrong(&is, "", "dole"), round("Dole"));
+    assert_eq!(wrong(&is, "hore", "dole"), round("Dole"));
+    // A scene whose layer is gone is in none.
+    is.scenes.insert("b".into(), shows("niet", "dole"));
+    assert_eq!(wrong(&is, "dole", "hore"), round("Hore"));
+    assert!(is.shows("hore", "dole") && is.shows("dole", "dole"));
+    assert!(!is.shows("dole", "hore") && !is.shows("hore", "iná") && !is.shows("iná", "iná"));
 }
 
 #[test]
@@ -698,8 +713,12 @@ fn for_its_picture_a_scene_needs_the_first_scene_of_each_layer_that_it_shows() {
     // Also what is shown in those, from back to front. A scene whose layer is gone is in none.
     assert_eq!(needs("c", &["b", "a", "b"]), "lost first other");
     assert_eq!(needs("b", &["a"]), "lost first");
-    // What it cannot show is not needed.
+    // Also of one that lies in front.
+    assert_eq!(needs("", &["b"]), "other");
+    assert_eq!(needs("a", &["b", ""]), "lost other");
+    // What it cannot show is not needed, and where it has no scene there is nothing.
     assert_eq!(needs("b", &["b", "c", "niet"]), "");
+    assert_eq!(needs("", &["a"]), "first");
     assert_eq!(needs("", &[""]), "");
 }
 

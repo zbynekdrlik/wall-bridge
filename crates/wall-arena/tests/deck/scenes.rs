@@ -225,11 +225,11 @@ fn what_others_show_or_what_goes_on_alone_is_a_layer_of_its_own() {
     assert_eq!(
         found.collect::<Vec<_>>(),
         [
-            ("e", true, None),
-            ("Bokom", true, None),
             ("Skupina", false, None),
             ("b", false, Some(1)),
             ("c", false, None),
+            ("e", true, None),
+            ("Bokom", true, None),
             ("h", false, None),
         ]
     );
@@ -259,25 +259,36 @@ fn what_others_show_or_what_goes_on_alone_is_a_layer_of_its_own() {
 }
 
 #[test]
-fn what_lies_in_front_or_has_nothing_in_it_cannot_be_shown() {
-    let layers = ["a", "b", "c"].map(|name| Layer::new(name, None));
+fn what_shows_itself_or_has_nothing_in_it_cannot_be_shown() {
+    let names = ["a", "b", "c", "d", "e"];
+    let layers = names.map(|name| Layer::new(name, None));
     let clips = [
+        // It lies in front.
         Clip::new([0, 0], "dopredu", router("3:3")),
         Clip::new([0, 1], "do seba", router("3:1")),
-        Clip::new([1, 2], "prázdna", router("3:2")),
+        Clip::new([1, 2], "sama", router("3:2")),
         Clip::new([1, 3], "prázdna", router("3:9")),
         film([2, 0], "film"),
+        // Two that show each other.
+        Clip::new([3, 4], "tam", router("3:5")),
+        Clip::new([4, 5], "späť", router("3:4")),
+        film([4, 6], "druhý"),
     ];
     let read = read(&composition(&[], &layers, &[], &clips));
-    assert_eq!(read.show.scenes.len(), 1);
     // A layer in which nothing is left is none.
     let names = read.show.layers.iter().map(|one| one.name.as_str());
-    assert_eq!(names.collect::<Vec<_>>(), ["c"]);
+    assert_eq!(names.collect::<Vec<_>>(), ["a", "c", "e"]);
+    let front = read.show.scenes.values().find(|one| one.layer == "a");
+    let front = &front.unwrap().elements[0].source;
+    assert!(
+        matches!(front, Source::Layer(of) if of.key == "c"),
+        "{front:?}"
+    );
     assert_eq!(
         read.notes,
         [
-            "ukazuje vrstvu, ktorá leží pred ním, nie je prevzatý: „do seba“ v scéne „do seba“, \
-             „dopredu“ v scéne „dopredu“, „prázdna“ v scéne „prázdna“",
+            "ukazuje vrstvu, v ktorej je vidno aj tú jeho, nie je prevzatý: „do seba“ v scéne \
+             „do seba“, „sama“ v scéne „sama“, „späť“ v scéne „späť“, „tam“ v scéne „tam“",
             "ukazuje vrstvu, v ktorej v tomto decku nič nie je: „prázdna“ v scéne „prázdna“",
         ]
     );

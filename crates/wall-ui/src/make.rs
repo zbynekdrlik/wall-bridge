@@ -455,9 +455,9 @@ fn Elements() -> impl IntoView {
         };
         view! { <button type="button" class="ws-button" on:click=press>{words}</button> }
     };
-    let has_behind = Memo::new(move |_| {
+    let has_beside = Memo::new(move |_| {
         let scene = here.scene.get();
-        scene.is_some_and(|key| here.edit.with(|now| !now.layers_behind(&key).is_empty()))
+        scene.is_some_and(|key| here.edit.with(|now| !now.layers_beside(&key).is_empty()))
     });
     let many = Memo::new(move |_| rows.with(Vec::len));
     let go = move |is_up: bool| {
@@ -504,7 +504,7 @@ fn Elements() -> impl IntoView {
                 {add("+ Tvar", Kind::Shape)}
                 {add("+ Živý obraz", Kind::Live)}
                 {add("+ Živé slová", Kind::Words)}
-                <Show when=move || has_behind.get()>{add("+ Obraz vrstvy", Kind::Layer)}</Show>
+                <Show when=move || has_beside.get()>{add("+ Obraz vrstvy", Kind::Layer)}</Show>
             </div>
         </section>
     }

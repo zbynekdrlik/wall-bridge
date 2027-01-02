@@ -56,6 +56,14 @@ fn depth(layers: &[Layer], key: &str) -> Option<usize> {
     at.map(|at| at + 1)
 }
 
+/// The layers that a scene shows, by where they are among these.
+fn shown<'a>(scene: &'a Scene, layers: &'a [Layer]) -> impl Iterator<Item = usize> + 'a {
+    scene.elements.iter().filter_map(|one| match &one.source {
+        Source::Layer(of) => depth(layers, &of.key),
+        _ => None,
+    })
+}
+
 /// What has to be drawn for the picture of this scene alone: of each layer that is shown in it, and in
 /// those, the first of these scenes. From back to front.
 pub fn behind<'a>(
@@ -65,18 +73,12 @@ pub fn behind<'a>(
 ) -> Vec<(&'a str, &'a Scene)> {
     let mut found: BTreeMap<usize, (&str, &Scene)> = BTreeMap::new();
     let depth_of = |scene: &Scene| depth(layers, Layer::of(layers, scene)).unwrap_or(0);
+    let own = depth_of(scene);
     let mut open = vec![scene];
     while let Some(scene) = open.pop() {
-        for element in &scene.elements {
-            let Source::Layer(of) = &element.source else {
-                continue;
-            };
-            let at = depth(layers, &of.key).filter(|at| *at < depth_of(scene));
-            let Some(at) = at.filter(|at| !found.contains_key(at)) else {
-                continue;
-            };
+        for at in shown(scene, layers).filter(|at| *at != own) {
             let first = scenes.iter().find(|(_, scene)| depth_of(scene) == at);
-            if let Some((key, scene)) = first {
+            if let Some((key, scene)) = first.filter(|_| !found.contains_key(&at)) {
                 found.insert(at, (key, scene));
                 open.push(scene);
             }
@@ -234,19 +236,41 @@ impl Show {
         if Layer::of(&self.layers, scene) != scene.layer {
             wrong.push(Wrong::Layer(scene.layer.clone()));
         }
-        let own = depth(&self.layers, Layer::of(&self.layers, scene));
         for element in &scene.elements {
             let Source::Layer(of) = &element.source else {
                 continue;
             };
-            let at = depth(&self.layers, &of.key);
-            if at.is_none() || at >= own {
-                let named = self.layers.iter().find(|one| one.key == of.key);
-                let layer = named.map_or(&of.key, |one| &one.name);
-                wrong.push(Wrong::Behind(element.name.clone(), layer.clone()));
+            let named = self.layers.iter().find(|one| one.key == of.key);
+            let layer = named.map_or(&of.key, |one| &one.name).clone();
+            let name = element.name.clone();
+            if depth(&self.layers, &of.key).is_none() {
+                wrong.push(Wrong::Unknown(name, layer));
+            } else if self.shows(&of.key, Layer::of(&self.layers, scene)) {
+                wrong.push(Wrong::Round(name, layer));
             }
         }
         wrong
+    }
+
+    /// Whether something of `other` is seen in the layer `key`, also through those that it shows. Every layer
+    /// shows itself.
+    pub fn shows(&self, key: &str, other: &str) -> bool {
+        let [Some(from), Some(to)] = [key, other].map(|key| depth(&self.layers, key)) else {
+            return false;
+        };
+        let depth_of = |scene: &Scene| depth(&self.layers, Layer::of(&self.layers, scene));
+        let (mut open, mut seen) = (vec![from], BTreeSet::new());
+        while let Some(at) = open.pop() {
+            if at == to {
+                return true;
+            }
+            if seen.insert(at) {
+                let its = self.scenes.values();
+                let its = its.filter(|scene| depth_of(scene) == Some(at));
+                open.extend(its.flat_map(|scene| shown(scene, &self.layers)));
+            }
+        }
+        false
     }
 
     /// What is wrong in its scenes and was not wrong before, each with the key of the scene.

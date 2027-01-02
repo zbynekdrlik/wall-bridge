@@ -86,7 +86,7 @@ impl<'a> Seen<'a> {
         seen
     }
 
-    /// None when nothing is in that layer, and when it is not one that lies behind.
+    /// None when nothing is in that layer, and when it is not drawn yet.
     pub fn picture(&self, layout: &Layout, of: &OfLayer) -> Option<(Picture, Its)> {
         let from = part(layout, of);
         let is_it = |view: &&View| view.key == of.key && view.from == from;
@@ -98,6 +98,23 @@ impl<'a> Seen<'a> {
         };
         Some((view.picture.clone()?, its))
     }
+}
+
+/// The order in which these layers are drawn: what others show is there before them. Where some show each
+/// other, the one at the back is the first, and finds nothing there.
+pub fn order(lanes: &[&[Shown]]) -> Vec<usize> {
+    let mut rest: Vec<usize> = (0..lanes.len()).collect();
+    let mut order = Vec::with_capacity(lanes.len());
+    while !rest.is_empty() {
+        let is_coming = |key: &str| rest.iter().any(|at| lanes[*at][0].layer == Some(key));
+        let waits = |at: &usize| {
+            let mut all = lanes[*at].iter().map(|one| &one.laid.element.source);
+            all.any(|source| matches!(source, Source::Layer(of) if is_coming(&of.key)))
+        };
+        let next = rest.iter().position(|at| !waits(at)).unwrap_or(0);
+        order.push(rest.remove(next));
+    }
+    order
 }
 
 /// What is seen of these in a part of the stage, from back to front. What is on some panels only, or laid
