@@ -1628,6 +1628,20 @@ fn a_colour_without_life_is_grey_and_as_light_as_before() {
 }
 
 #[test]
+fn a_picture_has_the_light_and_the_contrast_that_somebody_gives_it() {
+    let of = |change: fn(&mut Paint)| {
+        let change = |one: &mut Element| change(&mut one.paint);
+        mixed(BLACK, [200, 100, 50, 255], change)
+    };
+    near(of(|paint| paint.brightness = 0.5), [100, 50, 25, 255], 1);
+    // Away from the middle of all light, or nearer to it.
+    near(of(|paint| paint.contrast = 0.5), [164, 114, 89, 255], 1);
+    near(of(|paint| paint.contrast = 1.5), [236, 86, 11, 255], 1);
+    near(of(|paint| paint.saturation = 0.0), [125, 125, 125, 255], 1);
+    near(of(|paint| paint.saturation = 0.5), [162, 112, 87, 255], 1);
+}
+
+#[test]
 fn what_is_dark_in_a_picture_can_be_clear() {
     let of = |from, to| {
         quarters(&painted("half.png", |paint| {
