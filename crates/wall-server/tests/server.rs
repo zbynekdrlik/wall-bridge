@@ -1652,3 +1652,68 @@ fn a_preset_of_arena_is_read_and_changes_nothing() {
     assert_eq!(server.state()["stage"], before["stage"]);
     server.end();
 }
+
+/// The stage of the hall, and a television beside it that has an output of its own.
+fn with_a_television() -> Value {
+    let screen = |name: &str, left: u32| {
+        let at = [left, 0, 860, 360];
+        json!({"name": name, "place": at, "to": [{"output": "stena", "at": at}]})
+    };
+    json!({
+        "size": [2580, 360],
+        "output": [{"name": "televízor", "size": [960, 1080]}, {"name": "stena", "size": [2580, 360]}],
+        "panel": [screen("vľavo", 0), screen("stred", 860), screen("vpravo", 1720)],
+    })
+}
+
+/// The output `stena` before and after the stage got another one under a scene that is on the wall. It is
+/// the whole stage, so `/wall.jpg` is cut out of the picture of the card where its stream cuts it out.
+fn stena(stage: &Value, how: impl Fn(&mut Value)) -> [[u8; 3]; 2] {
+    let dir = folder();
+    let server = Server::start(dir.path());
+    let hall = server.state()["stage"].clone();
+    server.done("stage", json!({"to": stage, "was": hall}));
+    // As after a start of the program: everything is opened for this stage.
+    for on in [false, true] {
+        server.done("turn", json!({"on": on}));
+        server.until(|state| state["isOff"] == !on);
+    }
+    server.done("start", json!({"scene": "kazen"}));
+    let before = server.wall(RED).at(600, 90);
+    let was = server.state()["stage"].clone();
+    let mut to = was.clone();
+    how(&mut to);
+    server.done("stage", json!({"to": to, "was": was}));
+    sleep(Duration::from_millis(1500));
+    let after = server.picture("/wall.jpg").at(600, 90);
+    server.end();
+    [before, after]
+}
+
+/// `Order::Stand` is for the same outputs, but a photo brings one more into the picture of the card, and the
+/// others move in it. Who sends still takes them from where they were.
+#[test]
+fn review_the_led_goes_on_when_somebody_saves_a_photo_of_the_stage() {
+    let photo = |stage: &mut Value| stage["backdrop"] = json!({"file": "green.mov"});
+    let [before, after] = stena(&with_a_television(), photo);
+    assert_eq!(after, before);
+}
+
+/// The same without a photo: no output is the whole stage any more, so there is one more for the page.
+#[test]
+fn review_the_led_goes_on_when_somebody_moves_a_panel_on_the_stage() {
+    let moved = |stage: &mut Value| stage["panel"][0]["place"] = json!([0, 0, 850, 360]);
+    let [before, after] = stena(&with_a_television(), moved);
+    assert_eq!(after, before);
+}
+
+/// In the hall, with one output: the LED is right, and who looks at the page sees a dark wall.
+#[test]
+fn review_the_page_sees_the_wall_when_the_photo_of_the_stage_is_taken_away() {
+    let mut stage = with_a_television();
+    stage["output"].as_array_mut().unwrap().remove(0);
+    stage["backdrop"] = json!({"file": "green.mov"});
+    let away = |stage: &mut Value| drop(stage.as_object_mut().unwrap().remove("backdrop"));
+    let [before, after] = stena(&stage, away);
+    assert_eq!(after, before);
+}
