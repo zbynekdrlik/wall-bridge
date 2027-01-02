@@ -65,6 +65,8 @@ pub struct Letters {
     pub outline: Option<Outline>,
     pub across: Across,
     pub down: Down,
+    /// The program that writes the text makes all letters of it large.
+    pub capitals: bool,
 }
 
 /// The size that a clip has, whatever its picture has.
@@ -241,18 +243,17 @@ pub fn shape(
     };
     let mut shown = shown(What::Shape(shape), size, Some(size), share);
     let [right, bottom] = frame.map(|side| side / 2.0);
-    shown
-        .lay
-        .cut([-right, -bottom, right, bottom])
-        .err()
-        .map(note);
+    if let Err(what) = shown.lay.cut([-right, -bottom, right, bottom]) {
+        note(what);
+    }
     (reach > 0.0).then_some(shown)
 }
 
 /// What a name says about who writes the text.
 enum Writer {
     People,
-    Program(Words),
+    /// What it writes, and whether in capitals.
+    Program(Words, bool),
     /// The second of two that take turns: here one does both.
     Second,
     Unknown,
@@ -263,6 +264,7 @@ fn writer(name: &str) -> Writer {
         return Writer::People;
     };
     let tag = tag.split_whitespace().next().unwrap_or_default();
+    let mut capitals = false;
     let words = match tag {
         "timer" => Words::Countdown,
         "sp-title" => Words::Title,
@@ -273,12 +275,17 @@ fn writer(name: &str) -> Writer {
         "bible-a" => Words::Verse,
         "bible-reference-a" => Words::VersePlace,
         "bible-b" | "bible-reference-b" => return Writer::Second,
-        // ProPresenter wrote verses so: the lines of a slide by their numbers, into one of two.
+        // ProPresenter wrote verses so: the lines of a slide by their numbers, into one of two. In some
+        // names these two stand the other way round, and after them what it does with the text.
         tag => {
-            let mut parts = tag.split('-');
-            let of = [parts.next(), parts.next(), parts.next(), parts.next()];
-            let [Some("pab"), Some(line), Some(which), None] = of else {
-                return Writer::Unknown;
+            let parts: Vec<&str> = tag.split('-').collect();
+            let (line, which) = match parts[..] {
+                ["pab", line, which] => (line, which),
+                ["pab", which, line, _, ..] => {
+                    capitals = parts[3..].contains(&"uc");
+                    (line, which)
+                }
+                _ => return Writer::Unknown,
             };
             let is_verse =
                 before.contains("vers") || before.contains("miesto") || before.is_empty();
@@ -292,7 +299,7 @@ fn writer(name: &str) -> Writer {
             }
         }
     };
-    Writer::Program(words)
+    Writer::Program(words, capitals)
 }
 
 /// The text of a clip, or of an effect that writes on it. It lies in the middle of its frame.
@@ -312,7 +319,7 @@ pub fn text(
             return None;
         }
         Writer::People => None,
-        Writer::Program(words) => Some(words),
+        Writer::Program(words, capitals) => Some((words, capitals)),
     };
     let text = param(node, "Text").unwrap_or_default();
     if words.is_none() && text.trim().is_empty() {
@@ -371,9 +378,10 @@ pub fn text(
         outline,
         across,
         down,
+        capitals: words.is_some_and(|(_, capitals)| capitals),
     };
     let what = match words {
-        Some(words) => What::Words(words, letters),
+        Some((words, _)) => What::Words(words, letters),
         None => What::Text(text.into(), letters),
     };
     Some(Shown {
@@ -395,7 +403,8 @@ mod tests {
             Writer::People => "people".to_owned(),
             Writer::Second => "second".into(),
             Writer::Unknown => "unknown".into(),
-            Writer::Program(words) => format!("{words:?}"),
+            Writer::Program(words, false) => format!("{words:?}"),
+            Writer::Program(words, true) => format!("{words:?} in capitals"),
         };
         for (name, wanted) in [
             ("VITAJTE", "people"),
@@ -415,7 +424,11 @@ mod tests {
             ("#pab-5-a", "unknown"),
             ("#pab-A", "unknown"),
             ("OZNAMY #pab", "unknown"),
-            ("#pab-a-1-uc-rd-rc", "unknown"),
+            ("#pab-a-1-uc-rd-rc", "VersePlace in capitals"),
+            ("#pab-a-2-uc-re-rd-rc", "Verse in capitals"),
+            ("#pab-a-2-re", "Verse"),
+            ("#pab-b-1-uc-rd-rc", "second"),
+            ("#pab-c-1-uc", "unknown"),
         ] {
             assert_eq!(of(name), wanted, "{name}");
         }

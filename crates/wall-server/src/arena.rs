@@ -352,7 +352,7 @@ fn style(letters: &Letters, face: Option<&Typeface>) -> Style {
         down: letters.down,
         line: face.line() * (1.0 + letters.gap),
         spacing: letters.spacing,
-        capitals: false,
+        capitals: letters.capitals,
         firm: true,
     }
 }
@@ -385,6 +385,7 @@ mod tests {
             outline: None,
             across: Across::Right,
             down,
+            capitals: false,
         }
     }
 
@@ -411,6 +412,11 @@ mod tests {
         // The gap of the font grows with its lines.
         assert!((own.line - 1.6 * 1.2).abs() < 1e-5, "{own:?}");
         assert!(own.firm && !own.capitals);
+        let large = Letters {
+            capitals: true,
+            ..letters(Down::Top)
+        };
+        assert!(style(&large, None).capitals);
     }
 
     /// At the top they stand 0.27 of their size lower, in the direction in which their own down is.
