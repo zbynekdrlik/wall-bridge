@@ -459,6 +459,42 @@ fn a_fader_of_a_clip_says_how_much_is_seen() {
     assert_eq!(moves.moves, [way]);
 }
 
+/// The switches R, G, B and A of a clip. Arena draws nothing of one that has no colour left, whatever its fader
+/// says (measured, #77).
+#[test]
+fn a_clip_without_any_colour_is_not_seen() {
+    let with = |off: &[&str]| {
+        let clip = Clip {
+            more: off.iter().map(|one| set(one, 0)).collect(),
+            ..film([0, 0], "a")
+        };
+        let other = film([1, 0], "b");
+        let read = read(&composition(
+            &[],
+            &[Layer::new("Vrstva", None), Layer::new("Druhá", None)],
+            &[],
+            &[clip, other],
+        ));
+        let troubles = read.notes.len();
+        let scenes = read.show.scenes.into_values();
+        let names: Vec<String> = scenes
+            .flat_map(|one| one.elements)
+            .map(|one| one.name)
+            .collect();
+        (names, troubles)
+    };
+    let both = vec!["a".to_string(), "b".to_string()];
+    assert_eq!(
+        with(&["RScale", "GScale", "BScale", "AScale"]),
+        (vec!["b".into()], 0)
+    );
+    assert_eq!(with(&["RScale", "GScale", "BScale"]), (vec!["b".into()], 0));
+    // Without the last one a film is not clear anywhere. Those that have it have nothing clear.
+    assert_eq!(with(&["AScale"]), (both.clone(), 0));
+    assert_eq!(with(&["GScale"]), (both.clone(), 1));
+    assert_eq!(with(&[]), (both, 0));
+}
+
 /// The programs that write into Arena pull these faders by themselves, and what was saved is where they were
 /// then.
 #[test]
