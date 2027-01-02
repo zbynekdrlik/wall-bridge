@@ -14,6 +14,9 @@ env:
   CARGO_TERM_COLOR: always
   # All but the page, which is a program of the browser. What is only for Windows the job there checks.
   CRATES: -p wall-api -p wall-arena -p wall-core -p wall-draw -p wall-server -p wall-tray
+  # The built page is not in git, and the copy for the mutants needs it. The program of the icon is for
+  # Windows only, what it has of its own is in lib.rs.
+  MUTANTS: --exclude crates/wall-tray/src/main.rs --gitignore=false
 
 jobs:
   fmt:
@@ -95,17 +98,53 @@ jobs:
       - name: Line coverage vs floor
         run: cargo llvm-cov $CRATES --fail-under-lines "$(cat .github/coverage-floor)"
 
+  # Which mutants there are to test, and in how many parts. Only for the pull request: the push of the same
+  # commit would do it all a second time, on machines that all projects share.
+  mutants-plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      parts: ${{ steps.plan.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-mutants }
+      # The last commit of this pull request whose mutants were all caught. What it had is not tested again.
+      - uses: actions/cache/restore@v4
+        with:
+          path: mutants-caught
+          key: mutants-caught-${{ github.event.pull_request.head.sha }}
+          restore-keys: mutants-caught-
+      - id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(git rev-parse origin/main)
+          caught=$(cat mutants-caught 2>/dev/null || true)
+          if [ -n "$caught" ] && git merge-base --is-ancestor "$caught" HEAD; then base=$caught; fi
+          git diff "$base...HEAD" -- crates ':!crates/wall-ui' > pr.diff
+          touch all
+          if [ -s pr.diff ]; then cargo mutants $CRATES $MUTANTS --in-diff pr.diff --list > all; fi
+          count=$(wc -l < all)
+          # One part has to be done in twenty minutes, and those of wall-server take long.
+          parts=$(( (count + 49) / 50 ))
+          echo "$count mutants since $base in $parts parts"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "parts=$(python3 -c "import sys; print(list(range(max(1, int(sys.argv[1])))))" "$parts")" >> "$GITHUB_OUTPUT"
+
   mutants:
-    needs: [test-linux]
+    needs: [test-linux, mutants-plan]
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # A large diff has hundreds of mutants (1150 in 2.0.0); each part tests its share. Those of
-    # wall-server take ten times as long as the others, so the parts take turns (round-robin).
+    # Those of wall-server take ten times as long as the others, so the parts take turns (round-robin).
     strategy:
       fail-fast: false
       max-parallel: 10
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        part: ${{ fromJSON(needs.mutants-plan.outputs.parts) }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -119,15 +158,28 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -qy mesa-vulkan-drivers
       - uses: ./.github/actions/ffmpeg
       - name: Diff-scoped mutation gate
-        env: { NEXTEST_PROFILE: mutants }
+        env:
+          NEXTEST_PROFILE: mutants
+          BASE: ${{ needs.mutants-plan.outputs.base }}
+          PART: ${{ matrix.part }}/${{ strategy.job-total }}
         run: |
-          git diff origin/main...HEAD -- crates ':!crates/wall-ui' > pr.diff
+          git diff "$BASE...HEAD" -- crates ':!crates/wall-ui' > pr.diff
           if [ ! -s pr.diff ]; then echo "no changes of the crates"; exit 0; fi
-          # All tests of wall-server take 45 s here beside another change, and one that fails stops them. A
-          # change that hangs them costs 300 s without a limit.
-          # The built page is not in git, and the copy for the mutants needs it.
-          # The program of the icon is for Windows only, what it has of its own is in lib.rs.
-          cargo mutants $CRATES --exclude crates/wall-tray/src/main.rs --gitignore=false --in-diff pr.diff --baseline=skip --timeout 100 --test-tool=nextest --jobs 2 --sharding round-robin --shard ${{ matrix.shard }}/20 -- --all-targets
+          # All tests of wall-server take 45 s here beside another change, and one that fails stops them. One
+          # that a change makes endless is ended by its own limit (.config/nextest.toml).
+          cargo mutants $CRATES $MUTANTS --in-diff pr.diff --baseline=skip --timeout 100 --test-tool=nextest --jobs 2 --sharding round-robin --shard "$PART" -- --all-targets
+
+  mutants-caught:
+    needs: [mutants]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "$HEAD" > mutants-caught
+        env: { HEAD: "${{ github.event.pull_request.head.sha }}" }
+      - uses: actions/cache/save@v4
+        with:
+          path: mutants-caught
+          key: mutants-caught-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   version:
     runs-on: ubuntu-latest
@@ -212,11 +264,20 @@ jobs:
     steps:
       - name: Every job green
         run: |
-          echo '${{ toJSON(needs) }}' | python3 -c "import json,sys; n=json.load(sys.stdin); bad=[k for k,v in n.items() if v['result']!='success']; print('failed:',bad); sys.exit(1 if bad else 0)"
+          echo '${{ toJSON(needs) }}' | python3 -c "
+          import json, sys
+          # A push has no mutants: they are tested for the pull request.
+          without = {'mutants'} if sys.argv[1] == 'push' else set()
+          jobs = json.load(sys.stdin).items()
+          bad = [name for name, job in jobs if job['result'] != ('skipped' if name in without else 'success')]
+          print('failed:', bad)
+          sys.exit(1 if bad else 0)
+          " "${{ github.event_name }}"
 
   release:
     needs: [all-pass]
-    if: github.event_name == 'push'
+    # Without the first two it would be left out after a push, because the mutants are.
+    if: ${{ !cancelled() && needs.all-pass.result == 'success' && github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

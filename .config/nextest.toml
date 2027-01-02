@@ -2,6 +2,9 @@
 # are not waited for.
 [profile.mutants]
 fail-fast = { max-fail = 1, terminate = "immediate" }
+# The slowest of them takes twenty seconds. One that is not done in a minute never will be, and that says as
+# much as a wrong answer.
+slow-timeout = { period = "30s", terminate-after = 2 }
 
 # What needs no card and no film is told in the first second, and most mistakes are found there.
 [[profile.default.overrides]]
