@@ -230,14 +230,14 @@ fn each_element_takes_its_own_time() {
         1.0,
         &[("film:a", 0.25, false), ("logo", 1.0, false)],
     );
-    // What only goes takes the time of the scene that comes.
+    // What only goes takes the time of the scene that comes, when it has none of its own.
     go(&mut stage, scene(2.0, &[]), 10.0);
     is(
         &stage,
         11.0,
-        &[("film:a", 0.5, false), ("logo", 0.5, false)],
+        &[("film:a", 0.75, false), ("logo", 0.5, false)],
     );
-    is(&stage, 12.0, &[]);
+    is(&stage, 12.0, &[("film:a", 0.5, false)]);
     // What turns into something else takes the time of what comes.
     let mut stage = Stage::default();
     go(&mut stage, scene(0.0, &[file("film", "b")]), 0.0);
