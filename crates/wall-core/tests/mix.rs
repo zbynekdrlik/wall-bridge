@@ -330,3 +330,41 @@ fn what_is_in_a_layer_that_no_panel_shows_says_so() {
     mix.arrange(&put(false));
     assert_eq!(aside(&mix, 3.0), [false, false]);
 }
+
+#[test]
+fn a_scene_can_always_come_under_all_layers() {
+    let mut mix = layers(&["a", "b"]);
+    let has = |mix: &Mix| ["", "a", "b", "c"].map(|key| mix.has(key));
+    assert_eq!(has(&mix), [true, true, true, false]);
+    mix.arrange(&[layer("b")]);
+    assert_eq!(has(&mix), [true, false, true, false]);
+}
+
+#[test]
+fn what_is_in_every_layer_stays_on_a_panel_that_gets_another_name() {
+    let mut mix = layers(&["hore"]);
+    let mut layout = Layout::plain([50.0, 20.0]);
+    layout.panels[0].name = "stred".into();
+    mix.stand(&Arc::new(layout.clone()), 0.0);
+    let on = |name: &str| Element {
+        place: None,
+        on: vec!["stred".into()],
+        ..element(name)
+    };
+    let pattern = scene(0.0, &[on("okraj")]);
+    // For the panels a scene lies as it will be there.
+    let laid = mix.lay(&pattern);
+    assert_eq!(laid.len(), 1);
+    assert_eq!(laid[0].place, Place::from([0.0, 0.0, 50.0, 20.0]));
+    mix.go("", scene(0.0, &[on("film")]), &Arc::default(), 0.0);
+    mix.go("hore", scene(0.0, &[on("logo")]), &Arc::default(), 0.0);
+    mix.show_panels(pattern, &Arc::default(), 0.0);
+    layout.panels[0].name = "hlavný".into();
+    mix.rename_places(&[("hlavný".to_owned(), "stred".to_owned())].into());
+    mix.stand(&Arc::new(layout), 1.0);
+    let shown = mix.at(1.0);
+    let on: Vec<_> = shown.iter().map(|one| one.laid.on.join(" ")).collect();
+    assert_eq!(on, ["hlavný"; 3]);
+    // They are the same as before and do not come anew.
+    assert!(shown.iter().all(|one| one.since == 0.0 && one.share == 1.0));
+}

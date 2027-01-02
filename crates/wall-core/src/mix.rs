@@ -60,6 +60,11 @@ impl Mix {
         self.lanes = lanes.collect();
     }
 
+    /// A scene can come into this layer.
+    pub fn has(&self, layer: &str) -> bool {
+        self.lanes.iter().any(|lane| lane.key == layer)
+    }
+
     fn lane_mut(&mut self, key: &str) -> Option<&mut Lane> {
         self.lanes.iter_mut().find(|lane| lane.key == key)
     }

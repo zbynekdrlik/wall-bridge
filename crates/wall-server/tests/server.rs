@@ -1609,6 +1609,44 @@ fn a_scene_goes_to_its_new_layer_and_a_layer_in_use_stays() {
     assert_eq!(state["layers"].as_array().unwrap().len(), 2);
     assert_eq!(state["layers"][1]["on"]["scene"], "oksana");
     until_it_is(&server, [GREEN, BLUE, BLUE]);
+
+    // One that is made while others are on the wall has a place of its own there.
+    let front = json!({"key": "vpredu", "name": "Vpredu"});
+    let change = json!({"layers": {"to": [logos, front], "was": [logos]}});
+    server.done("change", change);
+    let right = coloured("vpredu", "Vpravo", "#ff0000", [1720, 0, 860, 360]);
+    fs::write(dir.path().join("scenes/vpravo.toml"), right).unwrap();
+    server.until(|state| state["scenes"].as_array().unwrap().len() == 5);
+    server.done("start", json!({"scene": "vpravo"}));
+    until_it_is(&server, [GREEN, BLUE, RED]);
+    server.done(
+        "change",
+        json!({"layers": {"to": [front, logos], "was": [logos, front]}}),
+    );
+    server.end();
+    // What is known of the layers that stay is not lost when they change.
+    let server = Server::start(dir.path());
+    until_it_is(&server, [GREEN, BLUE, RED]);
+    server.end();
+}
+
+#[test]
+fn a_fader_that_somebody_pulls_goes_to_the_disk_now_and_then() {
+    let dir = folder_with_layers();
+    let server = Server::start(dir.path());
+    server.done("start", json!({"scene": "logo"}));
+    until_it_is(&server, [BLACK, BLACK, RED]);
+    let began = Instant::now();
+    let mut seen = std::collections::BTreeSet::new();
+    for step in 1..=30 {
+        let to = f64::from(step) / 100.0;
+        server.done("fade", json!({"layer": "loga", "to": to}));
+        sleep(Duration::from_millis(20));
+        seen.insert(fs::read_to_string(dir.path().join("now.toml")).unwrap());
+    }
+    // As it was before, and once in each second.
+    let most = 2 + began.elapsed().as_secs() as usize;
+    assert!(seen.len() <= most, "{} of {most}", seen.len());
     server.end();
 }
 

@@ -303,9 +303,7 @@ impl Stage {
             }
             // The same film in another place or of another look goes on and does not jump, and in one more
             // place it is where it is in the others.
-            let mut film = films.iter().filter(|(one, _)| runs_on(one, &laid));
-            let of_it = |(one, _): &&(Laid, f64)| one.element.name == element.name;
-            let film = film.clone().rfind(of_it).or_else(|| film.next_back());
+            let film = films.iter().rfind(|(one, _)| runs_on(one, &laid));
             let since = film.map_or(at, |(_, since)| *since);
             self.ones.append(&mut others);
             if same.is_none() {

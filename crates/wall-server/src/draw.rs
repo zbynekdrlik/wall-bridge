@@ -317,8 +317,7 @@ impl Drawing<'_> {
                     }
                     Ok(Order::Layers(layers)) => {
                         self.mix.arrange(&layers);
-                        let is_there = |key: &str| layers.iter().any(|layer| layer.key == key);
-                        self.coming.retain(|key, _| key.is_empty() || is_there(key));
+                        self.coming.retain(|key, _| self.mix.has(key));
                     }
                     Ok(Order::Clear(layer, time)) => {
                         self.coming.remove(&layer);
