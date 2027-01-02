@@ -113,6 +113,45 @@ test("a colour becomes another one, and both can be turned into others", async (
   await takeAway(page, "Prechod");
 });
 
+test("a pale colour gets more life", async ({ page }) => {
+  await colourOverFilm(page, "Bledá", "#967d64");
+  const life = async () => {
+    const all = await colour(page, await under(page)(), RIGHT);
+    return Math.max(...all) - Math.min(...all);
+  };
+  await expectColour(page, under(page), [150, 125, 100], RIGHT);
+  await part(page, "Vzhľad prvku").getByRole("slider", { name: "Oživiť bledé farby" }).fill("100");
+  await expect.poll(life).toBeGreaterThan(62);
+  await save(page);
+  expect((await saved(page, "Bledá"))[1].paint).toEqual({ vibrance: 1 });
+  await takeAway(page, "Bledá");
+});
+
+test("words have a time of their own for the next ones, and can go before those come", async ({ page }) => {
+  await page.goto("/");
+  await press(page, "Scény");
+  await press(page, "+ Nová scéna");
+  await write(page, "Scéna", "Meno scény", "Slová");
+  await write(page, "Scéna", "Prechod (sekundy)", "2");
+  await press(page, "+ Farba");
+  const one = part(page, "Vzhľad prvku");
+  const change = one.getByLabel("Výmena textu (sekundy)", { exact: true });
+  const turns = one.getByLabel("Strieda sa po jednom: najprv celé zmizne, až potom príde ďalšie");
+  // A colour never becomes another one while its scene is there.
+  await expect(turns).not.toBeChecked();
+  await expect(change).toHaveCount(0);
+  await press(page, "+ Živé slová");
+  // As long as the scene takes, until somebody says it.
+  await expect(change).toHaveValue("2");
+  await write(page, "Vzhľad prvku", "Výmena textu (sekundy)", "0.5");
+  await turns.check();
+  await save(page);
+  const [colour, words] = await saved(page, "Slová");
+  expect(words).toMatchObject({ change: 0.5, by_turns: true });
+  expect([colour.change, colour.by_turns, words.fade]).toEqual([undefined, undefined, undefined]);
+  await takeAway(page, "Slová");
+});
+
 test("what is done with a picture is seen at once, each effect with its own numbers", async ({ page }) => {
   await colourOverFilm(page, "Efekty", "#ff0000");
   await press(page, "+ Film");
