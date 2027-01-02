@@ -287,6 +287,10 @@ end = "stays"
     };
     assert_eq!(scene.elements[0].play, play);
     assert_eq!(scene.check(&look(), &Layout::default()), []);
+    // As fast as it was made, which nobody has to say.
+    scene.elements[0].play.speed = 1.0;
+    let usual = text.replace("speed = 0.5\n", "");
+    assert_eq!(toml::to_string(&scene).unwrap(), usual);
     scene.elements[0].play.speed = -1.0;
     let wrong = scene.check(&look(), &Layout::default());
     assert_eq!(wrong, [Wrong::Play("a".into())]);

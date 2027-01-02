@@ -770,6 +770,7 @@ fn an_effect_that_is_mixed_in_another_way_is_told() {
         ("InvertRGB", "Lighten", 0.5),
         ("InvertRGB", "Add", 0.4),
         ("InvertRGB", "Add", 0.6),
+        ("HueRotate", "Add", 0.995),
     ] {
         let (element, notes) = of(kind, mode, share, &[set("Hue Rotate", 0.5)]);
         assert_eq!(element.paint, Paint::default());

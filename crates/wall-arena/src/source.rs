@@ -368,7 +368,7 @@ pub fn text(
     let ink = Ink::read(node, "Color", [255; 3]);
     let border = Ink::read(node, "Outline Color", [255, 0, 0]);
     let wide = OUTLINE * of("Outline Width", 0.0) * times;
-    let outline = (wide > 0.1 && border.alpha > 0.0).then_some(Outline {
+    let outline = (wide >= 0.1 && border.alpha > 0.0).then_some(Outline {
         width: wide,
         colour: border.colour,
     });

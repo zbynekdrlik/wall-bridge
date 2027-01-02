@@ -944,9 +944,38 @@ fn an_effect_that_writes_is_a_text_of_its_own() {
         effect("TransformEffect", 1.0, &[set("Position X", 100)]),
         effect("TextBlock", 1.0, &words("Ahoj")),
     ];
-    let place = self::scenes(&[clip]).0[0].elements[1].place.unwrap();
+    let place = self::scenes(&[clip.clone()]).0[0].elements[1]
+        .place
+        .unwrap();
     assert_eq!((place.width, place.height), (300.0, 100.0));
+    // A layer that makes its clips as large as the composition does it with the film alone.
+    clip.effects = vec![effect("TextBlock", 1.0, &words("Ahoj"))];
+    let filled = Layer {
+        track: vec![set("Auto Size", 1)],
+        ..Layer::new("plné", None)
+    };
+    let show = self::read(&composition(&[], &[filled], &[], &[clip])).show;
+    let places = show.scenes.values().flat_map(|one| &one.elements);
+    let places: Vec<_> = places
+        .map(|one| one.place.unwrap())
+        .map(|one| [one.width, one.height])
+        .collect();
+    assert_eq!(places, [[1000.0, 500.0], [300.0, 100.0]]);
     assert_eq!(read.letters[style].size, 64.0);
+}
+
+#[test]
+fn a_text_without_any_letters_is_none() {
+    for (text, count) in [("", 0), (" \n", 0), ("A", 1)] {
+        let source = draws("BlockTextGenerator", &[set("Text", text)]);
+        let of = composition(
+            &[],
+            &[Layer::new("texty", None)],
+            &[],
+            &[Clip::new([0, 0], "nápis", source)],
+        );
+        assert_eq!(read(&of).show.scenes.len(), count, "{text:?}");
+    }
 }
 
 #[test]

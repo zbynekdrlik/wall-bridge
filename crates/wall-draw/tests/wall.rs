@@ -2230,6 +2230,25 @@ fn a_rough_edge_goes_in_along_strokes_and_is_never_the_same() {
     assert_ne!(at(2.02), first);
 }
 
+/// Larger than any picture of the card it is drawn smaller, and its line is as wide as it was said.
+#[test]
+fn a_shape_larger_than_a_picture_can_be_keeps_its_line() {
+    let outlined = Shape {
+        colour: Some(Colour([255, 0, 0])),
+        outline: Some(Outline {
+            width: 20.0,
+            colour: Colour([0, 0, 255]),
+        }),
+        ..Shape::default()
+    };
+    let wide = wall_core::LARGEST as f32 * 2.0;
+    let one = element("tvar", Source::Shape(outlined), [230.0, 80.0, wide, 200.0]);
+    let (still, troubles) = still(&[colour("dole", GREEN, ALL), one]);
+    assert!(troubles.is_empty(), "{troubles:?}");
+    let across = [225, 235, 245, 255, 265, 300].map(|x| still.pixel(x, 180));
+    assert_eq!(across, [GREEN, BLUE, BLUE, RED, RED, RED]);
+}
+
 /// Each is another one in the next picture, and what is cut off takes its part of it.
 #[test]
 fn several_shapes_do_not_take_each_other_s_looks() {
