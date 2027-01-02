@@ -38,6 +38,10 @@ pub struct Paint {
     pub saturation: f32,
     #[serde(skip_serializing_if = "is_usual")]
     pub blur: f32,
+    /// What is blurred, coarse or shines goes on beyond its edges. It is for a picture that lies on another
+    /// one; a film that fills the wall would become dark at its edges. Letters always do it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub spills: bool,
     /// How far each edge goes to nothing: left, top, right, bottom.
     #[serde(skip_serializing_if = "is_usual")]
     pub soft: [f32; 4],
@@ -59,6 +63,9 @@ pub struct Paint {
     pub vignette: Option<Vignette>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shadow: Option<Shadow>,
+    /// Under it and its shadow, of both of them together.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second_shadow: Option<Shadow>,
 }
 
 impl Default for Paint {
@@ -72,6 +79,7 @@ impl Default for Paint {
             contrast: 1.0,
             saturation: 1.0,
             blur: 0.0,
+            spills: false,
             soft: [0.0; 4],
             tint: None,
             palette: Vec::new(),
@@ -81,6 +89,7 @@ impl Default for Paint {
             grain: None,
             vignette: None,
             shadow: None,
+            second_shadow: None,
         }
     }
 }
@@ -149,6 +158,9 @@ pub struct Vignette {
     pub from: f32,
     pub to: f32,
     pub share: f32,
+    /// What is under it is seen there, instead of black.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clears: bool,
 }
 
 impl Paint {
@@ -163,6 +175,7 @@ impl Paint {
             contrast,
             saturation,
             blur,
+            spills: _,
             soft,
             tint: _,
             palette,
@@ -172,6 +185,7 @@ impl Paint {
             grain,
             vignette,
             shadow,
+            second_shadow,
         } = self;
         let all = |numbers: &[f32], from: f32, to: f32| {
             let mut numbers = numbers.iter();
@@ -195,7 +209,7 @@ impl Paint {
                 long(&[one.across, one.down]) && part(one.grey) && times(&[one.light])
             })
             && vignette.is_none_or(|one| times(&[one.from, one.to, one.share]))
-            && shadow.is_none_or(|one| {
+            && shadow.iter().chain(second_shadow).all(|one| {
                 let way = [one.right, one.down];
                 times(&[one.share]) && long(&[one.blur]) && all(&way, -FARTHEST, FARTHEST)
             })

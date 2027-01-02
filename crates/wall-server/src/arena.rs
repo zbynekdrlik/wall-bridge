@@ -282,7 +282,7 @@ impl Arena {
             .map(|one| (one.font.as_str(), one.face.as_str()))
             .collect();
         let wanted: Vec<_> = wanted.into_iter().collect();
-        let mut folders = typefaces::folders();
+        let mut folders = typefaces::folders(|name| std::env::var_os(name));
         let moved = |folder: &PathBuf| [folder.join("Windows/Fonts"), folder.join("Fonts")];
         folders.extend(
             self.elsewhere

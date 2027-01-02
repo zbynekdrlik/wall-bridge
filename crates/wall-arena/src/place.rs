@@ -752,6 +752,23 @@ mod tests {
         assert_eq!(at(1.0), [400.0, 250.0, 90.0]);
         assert_eq!(at(2.0), [300.0, 150.0, 180.0]);
         assert_eq!(at(3.0), [400.0, 50.0, 270.0]);
+        // The point that it goes around can lie elsewhere too.
+        let mut lay = self::lay();
+        lay.shift(&by([100.0, 0.0]));
+        lay.shift(&Shift {
+            turn: Value {
+                now: 0.0,
+                goes: Some(Goes::new(0.0, 360.0, 4.0, How::Again)),
+            },
+            ..by([30.0, 10.0])
+        });
+        let wanted = [
+            (Of::Right, -200.0, 0.0),
+            (Of::Down, -100.0, 100.0),
+            (Of::Turn, 0.0, 360.0),
+        ];
+        is_at(&lay, [530.0, 160.0, 200.0, 100.0], 0.0);
+        assert_eq!(ways(&lay), wanted);
         // By a few degrees the way is as good as straight.
         let mut lay = self::lay();
         lay.shift(&by([100.0, 0.0]));

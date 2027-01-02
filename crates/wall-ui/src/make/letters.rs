@@ -256,6 +256,9 @@ fn OneStyle(name: String) -> impl IntoView {
 /// The shadow of letters or of an element, or none.
 #[component]
 pub fn ShadowOf(
+    /// What it is called, and what the numbers of it are.
+    #[prop(default = ["Tieň", "Ako padá tieň"])]
+    names: [&'static str; 2],
     #[prop(into)] value: Signal<Option<Shadow>>,
     set: impl Fn(Option<Shadow>) + Copy + Send + Sync + 'static,
     end: impl Fn() + Copy + Send + Sync + 'static,
@@ -284,7 +287,7 @@ pub fn ShadowOf(
     };
     view! {
         <Tick
-            name="Tieň"
+            name=names[0]
             value=has_some
             set=move |on| {
                 set(on.then_some(USUAL));
@@ -292,25 +295,27 @@ pub fn ShadowOf(
             }
         />
         <Show when=move || has_some.get()>
-            <div class="numbers">
-                {number("Tieň doprava", f32::MIN, |one| &mut one.right)}
-                {number("Tieň nadol", f32::MIN, |one| &mut one.down)}
-                {number("Mäkkosť tieňa", 0.0, |one| &mut one.blur)}
+            <div class="field" role="group" aria-label=names[1]>
+                <div class="numbers">
+                    {number("Tieň doprava", f32::MIN, |one| &mut one.right)}
+                    {number("Tieň nadol", f32::MIN, |one| &mut one.down)}
+                    {number("Mäkkosť tieňa", 0.0, |one| &mut one.blur)}
+                </div>
+                <Slide
+                    name="Ako veľmi"
+                    value=Signal::derive(move || (now.get().share * 100.0).round())
+                    most=100.0
+                    unit="%"
+                    set=move |to| change(&|shadow| shadow.share = to / 100.0)
+                    end
+                />
+                <Pick
+                    name="Farba tieňa"
+                    value=Signal::derive(move || now.get().colour)
+                    set=move |to| change(&|shadow| shadow.colour = to)
+                    end
+                />
             </div>
-            <Slide
-                name="Ako veľmi"
-                value=Signal::derive(move || (now.get().share * 100.0).round())
-                most=100.0
-                unit="%"
-                set=move |to| change(&|shadow| shadow.share = to / 100.0)
-                end
-            />
-            <Pick
-                name="Farba tieňa"
-                value=Signal::derive(move || now.get().colour)
-                set=move |to| change(&|shadow| shadow.colour = to)
-                end
-            />
         </Show>
     }
 }

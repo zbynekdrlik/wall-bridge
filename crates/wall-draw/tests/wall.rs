@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use wall_core::{
     Backdrop, Blend, Bloom, Clear, Coarse, Colour, Element, Fit, Flip, Gradient, Grain, How, Layer,
     Layout, Look, Mask, MaskBy, Mix, Move, Of, OfLayer, Output, Paint, Panel, Place, Said, Scene,
-    Shadow, Source, Stage, Step, Style, To, Tone, Turn, Words, steps,
+    Shadow, Source, Stage, Step, Style, To, Tone, Turn, Vignette, Words, steps,
 };
 use wall_draw::{Alone, FORMAT, Newest, Stills, Wall};
 
@@ -336,6 +336,81 @@ fn letters_have_the_shadow_of_their_style_or_of_the_element() {
     assert!(letters > 1000);
     assert!(count(&still, [0, 130, 400, 120], BLUE).abs_diff(letters) < letters / 20);
     assert!(count(&still, [900, 130, 400, 120], RED).abs_diff(letters) < letters / 20);
+}
+
+/// The second shadow is that of an element with its first one.
+#[test]
+fn a_shadow_can_have_a_shadow_too() {
+    let shadow = |right, down, colour| Shadow {
+        right,
+        down,
+        blur: 0.0,
+        colour: Colour(colour),
+        share: 1.0,
+    };
+    let white = Source::Colour(Colour([255; 3]));
+    let mut one = element("a", white, [100.0, 50.0, 100.0, 50.0]);
+    one.paint.shadow = Some(shadow(100.0, 0.0, [0, 0, 255]));
+    one.paint.second_shadow = Some(shadow(0.0, 50.0, [255, 0, 0]));
+    let (still, _) = still(&[one]);
+    for (at, wanted) in [
+        ([150, 75], WHITE),
+        ([250, 75], BLUE),
+        ([150, 125], RED),
+        ([250, 125], RED),
+        ([350, 125], BLACK),
+    ] {
+        near(still.pixel(at[0], at[1]), wanted, 1);
+    }
+}
+
+#[test]
+fn what_is_blurred_ends_at_its_edges_or_goes_beyond_them() {
+    let beside = |spills: bool| {
+        let red = Source::Colour(Colour([255, 0, 0]));
+        let mut one = element("a", red, [500.0, 100.0, 300.0, 100.0]);
+        one.paint.blur = 20.0;
+        one.paint.spills = spills;
+        let (still, _) = still(&[one]);
+        [still.pixel(490, 150)[0], still.pixel(510, 150)[0]]
+    };
+    assert_eq!(beside(false), [0, 255]);
+    let [out, inside] = beside(true);
+    assert!(
+        (20..50).contains(&out) && out.abs_diff(255 - inside) < 10,
+        "{out} {inside}"
+    );
+    // Letters have nothing at their edges, so they always do.
+    let mut words = text("a", "I", [900.0, 100.0, 300.0, 150.0]);
+    let lit = |one: &Element| {
+        let (still, _) = still(std::slice::from_ref(one));
+        let row = (900..1200).filter(|x| still.pixel(*x, 175)[0] > 5);
+        row.count()
+    };
+    let sharp = lit(&words);
+    words.paint.blur = 10.0;
+    assert!(lit(&words) > sharp + 12, "{sharp}");
+}
+
+/// At its edges a clear one shows what is under it, and the other one is black there.
+#[test]
+fn a_vignette_is_dark_or_clear() {
+    let corner = |clears: bool| {
+        let all = [0.0, 0.0, 2580.0, 360.0];
+        let green = element("a", Source::Colour(Colour([0, 255, 0])), all);
+        let mut red = element("b", Source::Colour(Colour([255, 0, 0])), all);
+        red.paint.vignette = Some(Vignette {
+            from: 0.5,
+            to: 1.0,
+            share: 1.0,
+            clears,
+        });
+        let (still, _) = still(&[green, red]);
+        near(still.pixel(1290, 180), RED, 1);
+        still.pixel(5, 5)
+    };
+    near(corner(false), BLACK, 1);
+    near(corner(true), GREEN, 1);
 }
 
 #[test]

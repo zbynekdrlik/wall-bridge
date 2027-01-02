@@ -994,8 +994,8 @@ dependencies = [
 
 [[package]]
 name = "film-source"
-version = "2.25.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.25.0#95b4b5b5756e4b859338fe89b840e01bee991b68"
+version = "2.26.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.26.0#e38923a0272565447fcb133f41414e4c884ab0eb"
 dependencies = [
  "image",
  "tracing",
@@ -1419,8 +1419,8 @@ dependencies = [
 
 [[package]]
 name = "gpu-card"
-version = "2.25.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.25.0#95b4b5b5756e4b859338fe89b840e01bee991b68"
+version = "2.26.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.26.0#e38923a0272565447fcb133f41414e4c884ab0eb"
 dependencies = [
  "png",
  "pollster",
@@ -2039,8 +2039,8 @@ checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
 
 [[package]]
 name = "layers"
-version = "2.25.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.25.0#95b4b5b5756e4b859338fe89b840e01bee991b68"
+version = "2.26.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.26.0#e38923a0272565447fcb133f41414e4c884ab0eb"
 dependencies = [
  "bytemuck",
  "thiserror 2.0.21",
@@ -2184,8 +2184,8 @@ dependencies = [
 
 [[package]]
 name = "lettering"
-version = "2.25.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.25.0#95b4b5b5756e4b859338fe89b840e01bee991b68"
+version = "2.26.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.26.0#e38923a0272565447fcb133f41414e4c884ab0eb"
 dependencies = [
  "half",
  "harfrust",
@@ -2482,8 +2482,8 @@ dependencies = [
 
 [[package]]
 name = "ndi-in"
-version = "2.25.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.25.0#95b4b5b5756e4b859338fe89b840e01bee991b68"
+version = "2.26.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.26.0#e38923a0272565447fcb133f41414e4c884ab0eb"
 dependencies = [
  "gpu-card",
  "ndi-stream",
@@ -2492,8 +2492,8 @@ dependencies = [
 
 [[package]]
 name = "ndi-stream"
-version = "2.25.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.25.0#95b4b5b5756e4b859338fe89b840e01bee991b68"
+version = "2.26.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.26.0#e38923a0272565447fcb133f41414e4c884ab0eb"
 dependencies = [
  "grafton-ndi",
  "libloading 0.9.1",
@@ -3240,8 +3240,8 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rig-service"
-version = "2.25.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.25.0#95b4b5b5756e4b859338fe89b840e01bee991b68"
+version = "2.26.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.26.0#e38923a0272565447fcb133f41414e4c884ab0eb"
 dependencies = [
  "serde",
  "serde_json",
@@ -3929,8 +3929,8 @@ dependencies = [
 
 [[package]]
 name = "spout-in"
-version = "2.25.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.25.0#95b4b5b5756e4b859338fe89b840e01bee991b68"
+version = "2.26.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.26.0#e38923a0272565447fcb133f41414e4c884ab0eb"
 dependencies = [
  "spout-names",
  "thiserror 2.0.21",
@@ -3941,8 +3941,8 @@ dependencies = [
 
 [[package]]
 name = "spout-names"
-version = "2.25.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.25.0#95b4b5b5756e4b859338fe89b840e01bee991b68"
+version = "2.26.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.26.0#e38923a0272565447fcb133f41414e4c884ab0eb"
 dependencies = [
  "thiserror 2.0.21",
  "windows",
@@ -3950,8 +3950,8 @@ dependencies = [
 
 [[package]]
 name = "spout-out"
-version = "2.25.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.25.0#95b4b5b5756e4b859338fe89b840e01bee991b68"
+version = "2.26.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.26.0#e38923a0272565447fcb133f41414e4c884ab0eb"
 dependencies = [
  "cc",
  "spout-names",

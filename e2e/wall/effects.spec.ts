@@ -168,6 +168,43 @@ test("what is done with a picture is seen at once, each effect with its own numb
   await takeAway(page, "Efekty");
 });
 
+test("edges become clear or dark, what is blurred goes beyond them, and a shadow has a shadow", async ({ page }) => {
+  await colourOverFilm(page, "Okraje", "#ff0000");
+  const look = part(page, "Vzhľad prvku");
+  const slide = (name: string, to: string) => look.getByRole("slider", { name, exact: true }).fill(to);
+  const CORNER: [number, number] = [0.01, 0.05];
+  await look.getByLabel("Stmaviť okraje").check();
+  await slide("Končí", "100");
+  await slide("Ako veľmi", "100");
+  await expectColour(page, under(page), [0, 0, 0], CORNER);
+  await look.getByLabel("Okraje sú priehľadné, nie čierne").check();
+  await expectColour(page, under(page), GREEN, CORNER);
+  await expectColour(page, under(page), RED, [0.5, 0.5]);
+
+  const spills = look.getByLabel("Čo je rozmazané, ide aj za okraj");
+  await expect(spills).toHaveCount(0);
+  await write(page, "Vzhľad prvku", "Rozmazanie", "20");
+  await spills.check();
+
+  const second = look.getByLabel("Druhý tieň, pod oboma", { exact: true });
+  await expect(second).toHaveCount(0);
+  await look.getByLabel("Tieň", { exact: true }).check();
+  await second.check();
+  const down = look.getByRole("group", { name: "Ako padá druhý tieň" }).getByLabel("Tieň nadol");
+  await down.fill("30");
+  await down.press("Tab");
+  await save(page);
+  const { paint } = (await saved(page, "Okraje"))[1];
+  expect(paint).toMatchObject({
+    blur: 20,
+    spills: true,
+    vignette: { to: 1, share: 1, clears: true },
+    shadow: { down: 6 },
+    second_shadow: { down: 30 },
+  });
+  await takeAway(page, "Okraje");
+});
+
 test("a mask that covers all of it hides nothing", async ({ page }) => {
   await colourOverFilm(page, "Plná maska", "#ff0000");
   const look = part(page, "Vzhľad prvku");

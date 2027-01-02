@@ -129,24 +129,25 @@ fn onto(seen: Seen, node: Node, slices: &Slices, troubles: &mut Troubles, all: &
     }
 }
 
-/// Its blur and its shadow were as long as they are in its frame, and go with it.
+/// Its blur and its shadows were as long as they are in its frame, and go with it.
 fn with_its_lengths<T>(seen: &mut Seen, change: impl FnOnce(&mut Lay) -> T) -> T {
     let before = (seen.lay.long, seen.lay.place().turn, seen.lay.flip());
     let done = change(&mut seen.lay);
     let by = seen.lay.long / before.0;
     let flip = seen.lay.flip();
     longer(&mut seen.paint, by);
-    if let Some(shadow) = &mut seen.paint.shadow {
-        let is_mirrored = [
-            flip.across() != before.2.across(),
-            flip.down() != before.2.down(),
-        ];
-        let [across, down] = is_mirrored.map(|is| if is { -1.0 } else { 1.0 });
-        let turned = match is_mirrored[0] != is_mirrored[1] {
-            true => seen.lay.place().turn + before.1,
-            false => seen.lay.place().turn - before.1,
-        };
-        let (sin, cos) = turned.to_radians().sin_cos();
+    let is_mirrored = [
+        flip.across() != before.2.across(),
+        flip.down() != before.2.down(),
+    ];
+    let [across, down] = is_mirrored.map(|is| if is { -1.0 } else { 1.0 });
+    let turned = match is_mirrored[0] != is_mirrored[1] {
+        true => seen.lay.place().turn + before.1,
+        false => seen.lay.place().turn - before.1,
+    };
+    let (sin, cos) = turned.to_radians().sin_cos();
+    let paint = &mut seen.paint;
+    for shadow in paint.shadow.iter_mut().chain(&mut paint.second_shadow) {
         let [right, low] = [shadow.right * across, shadow.down * down];
         shadow.right = right * cos - low * sin;
         shadow.down = right * sin + low * cos;
@@ -162,6 +163,7 @@ pub fn longer(paint: &mut Paint, by: f32) {
         coarse,
         grain,
         shadow,
+        second_shadow,
         ..
     } = paint;
     let mut all = vec![blur];
@@ -170,8 +172,8 @@ pub fn longer(paint: &mut Paint, by: f32) {
     all.extend(coarse.flat_map(|one| [&mut one.across, &mut one.down, &mut one.step]));
     let grain = grain.iter_mut();
     all.extend(grain.flat_map(|one| [&mut one.across, &mut one.down]));
-    let shadow = shadow.iter_mut();
-    all.extend(shadow.flat_map(|one| [&mut one.right, &mut one.down, &mut one.blur]));
+    let shadows = shadow.iter_mut().chain(second_shadow);
+    all.extend(shadows.flat_map(|one| [&mut one.right, &mut one.down, &mut one.blur]));
     all.into_iter().for_each(|one| *one *= by);
 }
 
@@ -187,6 +189,10 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
     let read = |name, usual| Value::read(node, name, usual, [0.0, 1.0]);
     let of = |name, usual: f32| number(node, name).unwrap_or(usual);
     let paint = &mut seen.paint;
+    if ["Blur", "PixelBlur", "Bloom"].contains(&effect.kind) {
+        // What fills its frame ends there.
+        paint.spills |= !seen.lay.fills_its_frame();
+    }
     let mut only_all = true;
     match effect.kind {
         "TransformEffect" => {
@@ -303,6 +309,7 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
                 from: (middle - soft).max(0.0),
                 to: middle + soft,
                 share: 1.0,
+                clears: true,
             });
         }
         // The text of it is an element of its own.
@@ -446,8 +453,9 @@ fn shadow(seen: &mut Seen, node: Node, share: &Value, troubles: &mut Troubles) {
     if share <= 0.0 {
         return;
     }
-    if seen.paint.shadow.is_some() {
-        note(troubles, "má dva tiene, prevzatý je prvý");
+    let is_second = seen.paint.shadow.is_some();
+    if seen.paint.second_shadow.is_some() {
+        note(troubles, "má tri tiene, prevzaté sú prvé dva");
         return;
     }
     let spread = Value::read(node, "Spread", 0.001_25, [0.0, 1.0]);
@@ -463,17 +471,26 @@ fn shadow(seen: &mut Seen, node: Node, share: &Value, troubles: &mut Troubles) {
     if far.abs() < 0.5 && blur < 0.5 {
         return;
     }
-    seen.paint.shadow = Some(Shadow {
+    let shadow = Shadow {
         right: far * cos,
         down: -far * sin,
         blur,
         colour: ink.colour,
         share,
-    });
-    seen.moves.extend(ink.hue(Of::ShadowHue));
-    if far.abs() >= 0.5 {
-        let turn = angle.moves(Of::ShadowTurn, |to| angle.rest() - to);
-        seen.moves.extend(turn);
+    };
+    let turn = angle.moves(Of::ShadowTurn, |to| angle.rest() - to);
+    let turn = turn.filter(|_| far.abs() >= 0.5);
+    let moves = ink.hue(Of::ShadowHue).into_iter().chain(turn);
+    if is_second {
+        seen.paint.second_shadow = Some(shadow);
+        let does_move = moves.count() > 0;
+        note(
+            troubles,
+            does_move.then_some("má druhý tieň, ktorý sa hýbe, prevzatý stojí"),
+        );
+    } else {
+        seen.paint.shadow = Some(shadow);
+        seen.moves.extend(moves);
     }
 }
 

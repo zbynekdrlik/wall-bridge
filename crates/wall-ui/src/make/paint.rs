@@ -35,6 +35,8 @@ pub fn Paint(one: One) -> impl IntoView {
     let flip = one.of(|one| one.flip);
     let soft = one.of(|one| one.paint.soft);
     let shadow = one.of(|one| one.paint.shadow);
+    let second = one.of(|one| one.paint.second_shadow);
+    let has_shadow = Memo::new(move |_| shadow.get().or(second.get()).is_some());
     view! {
         <Show when=move || is_picture.get()>
             <Choose name="Tvar obrazu" all=FITS value=fit set=move |fit| one.change(|one| one.fit = fit) />
@@ -66,6 +68,14 @@ pub fn Paint(one: One) -> impl IntoView {
             set=move |to| one.touch(|one| one.paint.shadow = to)
             end=move || one.end()
         />
+        <Show when=move || has_shadow.get()>
+            <ShadowOf
+                names=["Druhý tieň, pod oboma", "Ako padá druhý tieň"]
+                value=second
+                set=move |to| one.touch(|one| one.paint.second_shadow = to)
+                end=move || one.end()
+            />
+        </Show>
     }
 }
 
@@ -174,6 +184,13 @@ fn Palette(one: One) -> impl IntoView {
 #[component]
 fn Effects(one: One) -> impl IntoView {
     let blur = one.of(|one| one.paint.blur);
+    let spills = one.of(|one| one.paint.spills);
+    let is_spread = one.of(|one| {
+        let paint = &one.paint;
+        let is_spread = paint.blur > 0.0 || paint.bloom.is_some() || paint.coarse.is_some();
+        // Letters always do it.
+        is_spread && !matches!(one.source, Source::Text(_) | Source::Words(_))
+    });
     view! {
         <div class="numbers">
             <Number
@@ -242,17 +259,34 @@ fn Effects(one: One) -> impl IntoView {
                 {percent(one, "Zrno zosvetľuje", 100.0, |it| it.grain.as_mut().map(|it| &mut it.light))}
             },
         )}
+        <Show when=move || is_spread.get()>
+            <Tick
+                name="Čo je rozmazané, ide aj za okraj"
+                value=spills
+                set=move |on| one.change(|one| one.paint.spills = on)
+            />
+        </Show>
         {effect(
             one,
             "Stmaviť okraje",
             |paint| paint.vignette.is_some(),
             |paint, on| {
-                paint.vignette = on.then_some(Vignette { from: 0.6, to: 1.4, share: 0.7 });
+                let usual = Vignette { from: 0.6, to: 1.4, share: 0.7, clears: false };
+                paint.vignette = on.then_some(usual);
             },
             move || view! {
                 {percent(one, "Začína", 200.0, |it| it.vignette.as_mut().map(|it| &mut it.from))}
                 {percent(one, "Končí", 300.0, |it| it.vignette.as_mut().map(|it| &mut it.to))}
                 {percent(one, "Ako veľmi", 100.0, |it| it.vignette.as_mut().map(|it| &mut it.share))}
+                <Tick
+                    name="Okraje sú priehľadné, nie čierne"
+                    value=one.of(|one| one.paint.vignette.is_some_and(|it| it.clears))
+                    set=move |on| {
+                        one.change(|one| {
+                            one.paint.vignette.iter_mut().for_each(|it| it.clears = on)
+                        })
+                    }
+                />
             },
         )}
     }

@@ -27,7 +27,8 @@ pub fn layer(mut layer: Layer, panel: &Place, turn: Turn) -> Layer {
     ]);
     [place.left, place.top] = [0, 1].map(|side| middle[side] + away[side] - half[side]);
     place.turn -= turn.degrees();
-    if let Some(shadow) = &mut layer.look.shadow {
+    let look = &mut layer.look;
+    for shadow in look.shadow.iter_mut().chain(&mut look.second_shadow) {
         [shadow.right, shadow.down] = back([shadow.right, shadow.down]);
     }
     layer
@@ -49,6 +50,7 @@ mod tests {
             colour: [0.0; 3],
             share: Share::WHOLE,
         });
+        layer.look.second_shadow = layer.look.shadow;
         layer
     }
 
@@ -60,6 +62,7 @@ mod tests {
         let Layer { place, look, .. } = layer(one, &panel, Turn::new(degrees).unwrap());
         assert_eq!([place.width, place.height], [60.0, 30.0]);
         let shadow = look.shadow.unwrap();
+        assert_eq!(look.second_shadow, look.shadow);
         (
             [place.left, place.top],
             place.turn,

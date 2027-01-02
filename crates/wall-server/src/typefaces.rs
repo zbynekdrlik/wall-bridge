@@ -4,6 +4,7 @@ use crate::films::is_name;
 use lettering::Fonts;
 use skrifa::raw::{FileRef, FontRef, TableProvider, types::Tag};
 use skrifa::{MetadataProvider, string::StringId};
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -56,8 +57,8 @@ impl Typeface {
 }
 
 /// Where Windows keeps its fonts, those of all people first.
-pub fn folders() -> Vec<PathBuf> {
-    let of = |name: &str, rest: &str| Some(PathBuf::from(std::env::var_os(name)?).join(rest));
+pub fn folders(said: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    let of = |name: &str, rest: &str| Some(PathBuf::from(said(name)?).join(rest));
     let all = [
         of("SystemRoot", "Fonts"),
         of("LOCALAPPDATA", "Microsoft/Windows/Fonts"),
@@ -262,6 +263,14 @@ mod tests {
     const ANTON: &str = "Anton-Regular.ttf";
     /// The points of its square.
     const UNITS: f32 = 2048.0;
+
+    #[test]
+    fn windows_has_fonts_of_all_people_and_of_one() {
+        let both = folders(|name| Some(format!("/{name}").into()));
+        let wanted = ["/SystemRoot/Fonts", "/LOCALAPPDATA/Microsoft/Windows/Fonts"];
+        assert_eq!(both, wanted.map(PathBuf::from));
+        assert_eq!(folders(|_| None), [""; 0].map(PathBuf::from));
+    }
 
     fn anton() -> Vec<u8> {
         let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wall-draw/tests/fonts");

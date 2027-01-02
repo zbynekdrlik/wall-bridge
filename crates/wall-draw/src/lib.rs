@@ -566,11 +566,12 @@ impl Wall {
             mask,
             blend: blend(element.blend),
             share: share(part),
-            look: painted(
-                &moved.paint(&element.paint),
-                shadow.map(|one| moved.shadow(&one)),
-                chance(now),
-            ),
+            look: layers::Look {
+                shadow: shadow.map(|one| shade(&moved.shadow(&one))),
+                // Nothing of them is at their edges.
+                spills: has_letters || element.paint.spills,
+                ..painted(&moved.paint(&element.paint), chance(now))
+            },
         }))
     }
 
@@ -831,7 +832,18 @@ fn chance(now: f64) -> u32 {
     (now * 1000.0) as u64 as u32
 }
 
-fn painted(paint: &Paint, shadow: Option<Shadow>, seed: u32) -> layers::Look {
+fn shade(shadow: &Shadow) -> layers::Shadow {
+    layers::Shadow {
+        right: shadow.right,
+        down: shadow.down,
+        blur: shadow.blur,
+        colour: number(shadow.colour),
+        share: share(shadow.share),
+    }
+}
+
+/// Without its first shadow, which can be that of its letters.
+fn painted(paint: &Paint, seed: u32) -> layers::Look {
     let palette: Vec<_> = paint.palette.iter().copied().map(number).collect();
     layers::Look {
         hue: paint.hue,
@@ -872,14 +884,10 @@ fn painted(paint: &Paint, shadow: Option<Shadow>, seed: u32) -> layers::Look {
             from: dark.from,
             to: dark.to,
             share: dark.share,
+            clears: dark.clears,
         }),
-        shadow: shadow.map(|shadow| layers::Shadow {
-            right: shadow.right,
-            down: shadow.down,
-            blur: shadow.blur,
-            colour: number(shadow.colour),
-            share: share(shadow.share),
-        }),
+        second_shadow: paint.second_shadow.as_ref().map(shade),
+        ..Default::default()
     }
 }
 

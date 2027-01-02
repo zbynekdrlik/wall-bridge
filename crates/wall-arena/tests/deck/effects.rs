@@ -220,6 +220,19 @@ fn a_blur_goes_as_far_as_the_frame_is_large() {
     is_near(large.blur, 3.0 * usual);
 }
 
+/// One that is as large as its frame ends there. Another one goes on into what is beside it.
+#[test]
+fn what_is_blurred_goes_beyond_its_picture_only_in_a_larger_frame() {
+    let open = pass("TransformEffect", &[set("Scale", 50)]);
+    for kind in ["Blur", "PixelBlur", "Bloom"] {
+        let blurred = effect(kind, 1.0, &[]);
+        assert!(!painted(std::slice::from_ref(&blurred)).spills, "{kind}");
+        assert!(!painted(&[blurred.clone(), open.clone()]).spills, "{kind}");
+        assert!(painted(&[open.clone(), blurred]).spills, "{kind}");
+    }
+    assert!(!painted(&[open, effect("Saturation", 1.0, &[])]).spills);
+}
+
 #[test]
 fn grids_grain_and_what_becomes_clear_are_taken_over() {
     let coarse = |across, down, step, width| {
@@ -338,7 +351,14 @@ fn what_shines_goes_as_far_and_is_as_strong_as_it_was_measured() {
 #[test]
 fn the_edge_of_a_dark_picture_is_where_it_was_measured() {
     let of = |settings: &[String]| paint("Vignette", settings).vignette.unwrap();
-    let ends = |Vignette { from, to, share }: Vignette| {
+    let ends = |Vignette {
+                    from,
+                    to,
+                    share,
+                    clears,
+                }: Vignette| {
+        // What is under it is seen there.
+        assert!(clears);
         assert_eq!(share, 1.0);
         [from, to]
     };
@@ -407,8 +427,22 @@ fn a_shadow_falls_where_it_did() {
     let half = effect("DropShadow", 0.5, &[set("Color", RED)]);
     let half = painted(&[half]).shadow.unwrap();
     assert_eq!((half.share, half.colour), (0.5, Colour([255, 0, 0])));
-    let twice = [of(&[]), of(&[])];
-    assert_eq!(told(&twice), ["má dva tiene, prevzatý je prvý"]);
+    // The second one is that of its picture with the first one, and goes with it too.
+    let other = effect("DropShadow", 1.0, &[set("Color", RED), side[0].clone()]);
+    let both = painted(&[of(&below), other.clone(), shifted(&[set("Scale", 200)])]);
+    near(both.shadow.unwrap(), [0.0, 20.0, 0.0]);
+    let second = both.second_shadow.unwrap();
+    assert_eq!(second.colour, Colour([255, 0, 0]));
+    assert_eq!([second.right, second.down], [20.0, 0.0]);
+    is_near(second.blur, 2.0 * blur);
+    assert_eq!(
+        told(&[of(&[]), other, of(&[])]),
+        ["má tri tiene, prevzaté sú prvé dva"]
+    );
+    let goes_round = of(&[moving("Angle", [0.0, 180.0], 3.0)]);
+    let (element, notes) = with(&[of(&[]), goes_round]);
+    assert!(element.moves.is_empty() && element.paint.second_shadow.is_some());
+    assert_eq!(notes, ["má druhý tieň, ktorý sa hýbe, prevzatý stojí"]);
     let spreads = of(&[moving("Spread", [0.0, 0.01], 3.0), set("Distance", 0.1)]);
     assert_eq!(
         told(&[spreads]),
@@ -512,6 +546,15 @@ fn a_mask_is_taken_over_when_it_lies_over_all_of_its_picture() {
     let (element, notes) = with(&[of(&[]), of(&whole)]);
     assert_eq!(element.mask, mask(Fit::Stretch, MaskBy::Light));
     assert_eq!(notes, ["má dve masky, prevzatá je prvá"]);
+    // What of it goes beyond its frame was not seen anyway.
+    let large = effect("TransformEffect", 1.0, &[set("Scale", 200)]);
+    let (element, notes) = with(&[large, of(&[])]);
+    assert_eq!(element.mask, mask(Fit::Stretch, MaskBy::Light));
+    assert_eq!(
+        element.place,
+        Some(Place::from([400.0, 150.0, 200.0, 100.0]))
+    );
+    assert!(notes.is_empty(), "{notes:?}");
     let small = pass("TransformEffect", &[set("Position X", 20)]);
     let (element, notes) = with(&[small, of(&[])]);
     assert_eq!(element.mask, None);

@@ -159,6 +159,7 @@ fn a_number_that_nobody_can_draw_with_is_wrong() {
         from: 0.4,
         to: 1.0,
         share: 0.5,
+        clears: true,
     };
     let is_wrong = |paint: Paint| {
         let element = Element {
@@ -200,6 +201,13 @@ fn a_number_that_nobody_can_draw_with_is_wrong() {
             Paint {
                 shadow: Some(Shadow {
                     share: number,
+                    ..shadow
+                }),
+                ..plain.clone()
+            },
+            Paint {
+                second_shadow: Some(Shadow {
+                    blur: number,
                     ..shadow
                 }),
                 ..plain.clone()
