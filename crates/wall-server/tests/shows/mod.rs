@@ -225,8 +225,10 @@ fn a_show_gets_a_name_and_is_put_away_and_nothing_of_it_is_lost() {
     assert_eq!(event["scenes"], json!([]));
     assert_eq!(event["look"], state(&server, "sala")["look"]);
     let unfit = (422, "unfit".to_owned());
+    fs::write(dir.path().join("shows/cudzi"), "").unwrap();
     for (key, name) in [
         (EVENT, "Iný"),
+        ("cudzi", "Iný"),
         ("sala", "Iný"),
         ("../x", "Iný"),
         ("iny", "GOODFEST"),

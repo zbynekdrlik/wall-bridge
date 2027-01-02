@@ -40,14 +40,13 @@ impl Ink {
         red == green && green == blue
     }
 
-    /// Where it is on the circle, from 0 to 1.
+    /// Where it is on the circle, from 0 to 1. Grey is nowhere on it.
     fn place(&self) -> f32 {
         let all = self.colour.0.map(f32::from);
         let [red, green, blue] = all;
         let most = red.max(green).max(blue);
         let range = most - red.min(green).min(blue);
         let sixth = match most {
-            _ if range == 0.0 => 0.0,
             _ if most == red => (green - blue) / range,
             _ if most == green => (blue - red) / range + 2.0,
             _ => (red - green) / range + 4.0,
@@ -119,6 +118,8 @@ mod tests {
         assert_eq!(ways(&moving(0xffff_0000)), (-60.0, 30.0, 5.0));
         assert_eq!(ways(&moving(0xff00_ff00)), (60.0, 150.0, 5.0));
         assert_eq!(ways(&moving(0xff00_00ff)), (180.0, 270.0, 5.0));
+        // One with some of all three in it.
+        assert_eq!(ways(&moving(0xff40_80ff)), (160.0, 250.0, 5.0));
         // White has no place on it.
         assert_eq!(moving(u32::MAX).hue(Of::TintHue), None);
         assert_eq!(ink("").hue(Of::TintHue), None);

@@ -416,7 +416,6 @@ impl Lay {
             slice.top + (slice.height - self.canvas[1]) / 2.0,
         ];
         if let Some(sides) = by {
-            self.open_slice();
             let shift = Shift {
                 by: middle.map(Value::of),
                 sides: sides.map(Value::of),
@@ -434,11 +433,6 @@ impl Lay {
             is_over,
         });
         trouble
-    }
-
-    /// What is taken to a slice was cut by its frame already.
-    fn open_slice(&mut self) {
-        self.frame = [f32::INFINITY; 2];
     }
 
     /// Left, top, width and height in the composition, and the turn around its middle.

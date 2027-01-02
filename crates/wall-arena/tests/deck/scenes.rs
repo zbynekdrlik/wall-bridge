@@ -274,6 +274,24 @@ fn what_lies_in_front_or_has_nothing_in_it_cannot_be_shown() {
     );
 }
 
+/// One that goes on by itself is a layer of its own, and mixes with the first one of its group.
+#[test]
+fn only_the_first_layer_of_a_group_is_put_together_apart() {
+    let every = r#"<Params name="AutoPilot"><Param name="Target"/>
+        <ParamRange name="Seconds" value="5"/></Params>"#;
+    let add = Layer {
+        blend: Some("Add50"),
+        more: every.into(),
+        ..Layer::new("svetlo", Some(0))
+    };
+    let layers = [Layer::new("film", Some(0)), add];
+    let groups = [group("Skupina", 1.0, &[])];
+    let clips = [film([0, 0], "a"), film([1, 0], "b")];
+    let read = read(&composition(&groups, &layers, &[], &clips));
+    let found = read.show.layers.iter().map(|one| one.apart);
+    assert_eq!(found.collect::<Vec<_>>(), [false, false]);
+}
+
 /// What is mixed in a group does nothing with what lies under the group.
 #[test]
 fn a_group_in_which_something_is_mixed_is_put_together_first() {
@@ -547,6 +565,11 @@ fn a_picture_of_another_shape_is_stretched_and_cropped_as_it_was() {
     );
     assert_eq!(again.crop, [0.0, 0.0, 0.5, 0.0]);
     assert_eq!(again.place, Some(Place::from([400.0, 150.0, 100.0, 100.0])));
+    let again = of(
+        [400, 200],
+        &[crop([20, 10, 180, 90]), crop([40, 20, 160, 80])],
+    );
+    assert!(again.crop.iter().all(|side| (side - 0.2).abs() < 0.001));
     // Without a number for the right and the lower side it goes to the end.
     let open = of([400, 200], &[effect("Crop", 1.0, &[set("Left", 50)])]);
     assert_eq!(open.place, Some(Place::from([450.0, 150.0, 150.0, 100.0])));
