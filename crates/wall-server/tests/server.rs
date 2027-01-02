@@ -1840,32 +1840,47 @@ fn a_layer_begins_by_itself_and_goes_on_to_its_next_scene() {
     let show = "[[layer]]\nkey = \"mena\"\nname = \"Mená\"\nbegins = true\nevery = 1\n\
          [[layer]]\nkey = \"loga\"\nname = \"Logá\"\n";
     fs::write(dir.path().join("show.toml"), show).unwrap();
-    let server = Server::start(dir.path());
-    // The program itself began, and nothing was there before: that is not for it to change.
-    let mena = || server.state()["layers"][1].clone();
-    assert_eq!(
-        (&mena()["begins"], &mena()["every"]),
-        (&json!(true), &json!(1))
-    );
-    assert_eq!(
-        (&mena()["on"], &mena()["coming"]),
-        (&json!(null), &json!(null))
-    );
+    let mut server = Server::start(dir.path());
+    let mena = |server: &Server| server.state()["layers"][1].clone();
+    // Nobody has turned the wall off or on: on a new computer the program begins with it.
+    until_it_is(&server, [GREEN, BLACK, BLACK]);
+    let now = mena(&server);
+    assert_eq!((&now["begins"], &now["every"]), (&json!(true), &json!(1)));
+    // One after the other, and after the last one the first. The other layer waits for somebody.
+    for colour in [RED, GREEN] {
+        until_it_is(&server, [colour, BLACK, BLACK]);
+    }
+    // What somebody has put out stays so, also when the program begins again.
+    server.done("clear", json!({"layer": "mena", "time": 0.0}));
+    for _ in 0..2 {
+        until_it_is(&server, [BLACK, BLACK, BLACK]);
+        sleep(Duration::from_millis(1500));
+        let now = mena(&server);
+        assert_eq!((&now["on"], &now["coming"]), (&json!(null), &json!(null)));
+        server.end();
+        server = Server::start(dir.path());
+    }
     for on in [false, true] {
         server.done("turn", json!({"on": on}));
     }
-    // One after the other, and after the last one the first. The other layer waits for somebody.
-    for colour in [GREEN, RED, GREEN] {
-        until_it_is(&server, [colour, BLACK, BLACK]);
-    }
-    // What somebody has put out stays so.
-    server.done("clear", json!({"layer": "mena", "time": 0.0}));
-    until_it_is(&server, [BLACK, BLACK, BLACK]);
-    sleep(Duration::from_millis(1500));
-    assert_eq!(
-        (&mena()["on"], &mena()["coming"]),
-        (&json!(null), &json!(null))
+    until_it_is(&server, [GREEN, BLACK, BLACK]);
+    server.end();
+}
+
+/// What the program of before has written of the wall says nothing of layers, which it did not know.
+#[test]
+fn a_layer_that_is_new_begins_when_the_program_does() {
+    let dir = folder_with_layers();
+    let write = |file: &str, text: &str| fs::write(dir.path().join(file), text).unwrap();
+    write(
+        "show.toml",
+        "[[layer]]\nkey = \"mena\"\nname = \"Mená\"\nbegins = true\n\
+         [[layer]]\nkey = \"loga\"\nname = \"Logá\"\n",
     );
+    write("now.toml", "scene = \"uvitanie\"\nday = \"2027-01-03\"\n");
+    let server = Server::start(dir.path());
+    until_it_is(&server, [GREEN, BLACK, BLACK]);
+    assert_eq!(server.state()["layers"][2]["on"], json!(null));
     server.end();
 }
 
