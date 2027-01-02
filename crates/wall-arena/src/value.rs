@@ -228,7 +228,7 @@ fn long(one: Node, timeline: Node) -> Option<f32> {
         return Some(said);
     };
     let scale = beside("scale").unwrap_or(1.0);
-    let is_part = scale != 1.0 && (said - own * scale).abs() < said * 0.01;
+    let is_part = scale != 1.0 && (0.99..=1.01).contains(&(own * scale / said));
     Some(match is_part || usual == Some(said) {
         true => own,
         false => said,

@@ -546,14 +546,14 @@ fn bright(paint: &mut Paint, times: f32, more: f32) {
 fn saturation(at: f32) -> f32 {
     match at <= 0.5 {
         true => 2.0 * at.max(0.0),
-        false => along(&SATURATION, at),
+        false => along(&SATURATION, at.min(1.0)),
     }
 }
 
 /// Between the numbers of a table it is straight.
 fn along(table: &[(f32, f32)], at: f32) -> f32 {
     let after = table.iter().position(|(from, _)| *from >= at);
-    let after = after.unwrap_or(table.len() - 1).max(1);
+    let after = after.unwrap_or_default().max(1);
     let [(from, one), (to, other)] = [table[after - 1], table[after]];
     one + (other - one) * (at - from) / (to - from)
 }

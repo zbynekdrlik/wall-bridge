@@ -712,11 +712,15 @@ fn what_is_around_a_clip_is_done_with_it_too() {
 #[test]
 fn letters_that_look_the_same_have_one_style() {
     let text = |at, size: f32| {
-        let settings = [set("Text", "A"), set("Size", size), set("Outline Width", 1)];
-        Clip::new([0, at], "text", draws("TextGenerator", &settings))
+        let settings = [
+            set("Text", "\n Ahoj\nsvet"),
+            set("Size", size),
+            set("Outline Width", 1),
+        ];
+        Clip::new([0, at], "", draws("TextGenerator", &settings))
     };
     let (found, read) = scenes(&[text(0, 1.0), text(1, 2.0), text(2, 1.0)]);
-    assert_eq!(found[0].elements[0].name, "text");
+    assert_eq!(found[0].elements[0].name, "Ahoj");
     let styles: Vec<_> = { found.iter() }
         .map(|one| one.elements[0].style.clone().unwrap())
         .collect();

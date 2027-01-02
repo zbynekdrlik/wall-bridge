@@ -7,6 +7,8 @@ use wall_core::{Flip, Move, Of, Place, Vignette};
 
 /// So many points make no difference.
 const NEAR: f32 = 1.5;
+/// A way around a point that turns by fewer degrees is as good as straight.
+const STRAIGHT: f32 = 30.0;
 /// And so many when two of them come together.
 const TWICE: f32 = 3.0;
 /// As many degrees.
@@ -253,7 +255,8 @@ impl Lay {
             let pivot = pairs(from, scale, |side, by| side * by);
             let pivot = pairs(pivot, base.anchor, |side, by| side + by);
             let far = pivot[0].hypot(pivot[1]);
-            if index == 5 && far > NEAR && (sway.turn[1] - sway.turn[0]).abs() > 30.0 {
+            let turns = (sway.turn[1] - sway.turn[0]).abs();
+            if index == 5 && (NEAR..).contains(&far) && (STRAIGHT..).contains(&turns) {
                 self.around_a_point(pivot, &value.ends(), base.by, goes);
                 let by = [[0.0; 2]; 2];
                 self.sways.push(Sway { by, ..sway });
@@ -271,7 +274,7 @@ impl Lay {
             }
             None => {
                 let by = (scale[0] * scale[1]).sqrt();
-                if (scale[0] - scale[1]).abs() > 0.02 * by {
+                if (0.02 * by..).contains(&(scale[0] - scale[1]).abs()) {
                     trouble = Some("je skosený, prevzatý je rovno");
                 }
                 self.size = self.size.map(|side| side * by);
@@ -520,7 +523,8 @@ impl Lay {
                 (Of::Size, sway.size, 1e-3, 1.0),
             ];
             let is_any = |&(_, ends, least, usual): &(Of, [f32; 2], f32, f32)| {
-                ends.iter().any(|end| (end - usual).abs() > least)
+                ends.iter()
+                    .any(|end| (least..).contains(&(end - usual).abs()))
             };
             let moves = by.into_iter().filter(is_any);
             let moves = moves.map(|(of, [from, to], ..)| sway.goes.moves(of, from, to));
@@ -829,6 +833,31 @@ mod tests {
         assert_eq!(ways(&lay), [(Of::Down, -10.0, 10.0)]);
         lay.mirror(1);
         assert_eq!(ways(&lay), [(Of::Down, 10.0, -10.0)]);
+    }
+
+    #[test]
+    fn what_moves_reaches_as_far_as_its_way() {
+        let mut lay = lay();
+        lay.shift(&Shift {
+            by: [swaying(-60.0, 40.0), swaying(-30.0, 20.0)],
+            ..Shift::default()
+        });
+        assert_eq!(lay.reach(), [-160.0, -80.0, 140.0, 70.0]);
+        let mut lay = self::lay();
+        lay.shift(&by([100.0, 50.0]));
+        assert_eq!(lay.reach(), [0.0, 0.0, 200.0, 100.0]);
+    }
+
+    #[test]
+    fn what_is_turned_cannot_be_made_wider_than_high() {
+        let mut lay = lay();
+        lay.shift(&turn(30.0));
+        let trouble = lay.shift(&Shift {
+            sides: [2.0, 4.5].map(Value::of),
+            ..Shift::default()
+        });
+        assert_eq!(trouble, Some("je skosený, prevzatý je rovno"));
+        is_at(&lay, [200.0, 50.0, 600.0, 300.0], 30.0);
     }
 
     #[test]

@@ -230,3 +230,22 @@ fn effects<'a, 'i>(track: Node<'a, 'i>) -> Vec<Effect<'a, 'i>> {
     };
     all.filter(is_on).filter_map(effect).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::with_lines;
+
+    #[test]
+    fn only_the_lines_of_a_setting_are_marked() {
+        for stays in [
+            "<a b=\"c\"\n d='e'>\n</a>",
+            "<a>it's\nhere, \"isn't\nit</a>",
+        ] {
+            assert_eq!(with_lines(stays), stays);
+        }
+        assert_eq!(
+            with_lines("<a b=\"it's\r\nhere\"\n c='\"\n'/>"),
+            "<a b=\"it's&#10;here\"\n c='\"&#10;'/>"
+        );
+    }
+}

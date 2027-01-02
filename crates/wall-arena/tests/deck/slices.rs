@@ -243,6 +243,13 @@ fn what_moves_in_a_slice_has_a_place_there_and_ends_at_its_panel() {
     let small = pass("TransformEffect", &[moving("Position X", [0.0, 9.0], 9.0)]);
     let (within, notes) = film(&[small, onto(&["4"], 1)]);
     assert!(within.on.is_empty() && notes.is_empty(), "{notes:?}");
+    // And one that fills it has a place of its own as soon as it moves, by a point too.
+    let hardly = pass("TransformEffect", &[moving("Position X", [0.0, 8.0], 9.0)]);
+    let mut large = Clip::new([0, 0], "a", file("a.mov", [1000, 400]));
+    large.effects = vec![hardly, onto(&["3"], 3)];
+    let (filling, _) = on_stage(large, &slices([1000, 400]), Some(&mapped()));
+    assert!(filling.place.is_some(), "{filling:?}");
+    assert_eq!(filling.moves.len(), 1);
 }
 
 #[test]

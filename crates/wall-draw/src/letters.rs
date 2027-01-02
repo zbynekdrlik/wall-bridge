@@ -451,7 +451,10 @@ impl Font {
                 });
                 let corner = [0, 1].map(|side| middle[side] - size[side] / 2.0 * unit);
                 // Nothing of it is seen when it is all beyond an edge.
-                if from[0] < to[0] && from[1] < to[1] {
+                if [0, 1]
+                    .iter()
+                    .all(|side| !(from[*side]..to[*side]).is_empty())
+                {
                     glyphs.push((field, from, to, corner));
                 }
             }

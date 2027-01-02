@@ -858,7 +858,7 @@ fn plays(clip: &Clip, troubles: &mut Troubles) {
         1 => note("v Arene stál, tu hrá"),
         _ => {}
     }
-    if (of("Speed", 1.0) - 1.0).abs() > 0.02 {
+    if !(0.98..=1.02).contains(&of("Speed", 1.0)) {
         note("hral v Arene inou rýchlosťou");
     }
 }
