@@ -12,6 +12,15 @@ use tokio::sync::oneshot;
 use wall_server::config::Config;
 use wall_server::{Settings, run};
 
+/// The name of a thread. None when it has ended: the system lists it a while longer, also after somebody has
+/// waited for it.
+fn goes_on(stat: &str) -> Option<String> {
+    const ENDS: u32 = 4;
+    let (name, rest) = stat.split_once('(')?.1.rsplit_once(')')?;
+    let flags: u32 = rest.split_whitespace().nth(6)?.parse().ok()?;
+    (flags & ENDS == 0).then(|| name.to_owned())
+}
+
 /// What still closes its card when the program ends falls over, and the program with it: the system takes
 /// the library away under it.
 #[test]
@@ -48,11 +57,12 @@ fn nothing_goes_on_when_it_has_ended() {
             asked.await.unwrap();
         });
         let threads = fs::read_dir("/proc/self/task").unwrap();
-        let names = threads.map(|one| fs::read_to_string(one.unwrap().path().join("comm")));
+        let stats = threads.map(|one| fs::read_to_string(one.unwrap().path().join("stat")));
         // One may have ended since the folder was read.
-        let names = names.filter_map(Result::ok);
-        let names: Vec<String> = names.map(|name| name.trim().to_owned()).collect();
+        let names: Vec<String> = stats.filter_map(|stat| goes_on(&stat.ok()?)).collect();
         let ours = |name: &&String| ["wall", "send", "stills"].contains(&name.as_str());
         assert_eq!(names.iter().find(ours), None, "{names:?}");
+        // The test itself goes on, so they are read well.
+        assert!(!names.is_empty());
     }
 }
