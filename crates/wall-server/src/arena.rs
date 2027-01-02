@@ -339,20 +339,19 @@ fn rename(element: &mut Element, names: &BTreeMap<String, String>) {
     }
 }
 
-/// Arena says how high a line is, and here the size is that of the font.
 fn style(letters: &Letters, face: Option<&Typeface>) -> Style {
     let usual = Typeface::usual(&letters.font, &letters.face);
     let face = face.unwrap_or(&usual);
-    let high = face.above + face.below;
     Style {
         font: face.file.clone(),
-        size: letters.height / high,
+        size: letters.size,
         colour: letters.colour,
         outline: letters.outline,
         shadow: None,
         across: letters.across,
         down: letters.down,
-        line: high * (1.0 + letters.gap) + face.between,
+        line: face.line() * (1.0 + letters.gap),
+        spacing: letters.spacing,
         capitals: false,
         firm: true,
     }
@@ -379,8 +378,9 @@ mod tests {
         Letters {
             font: "Nexa".into(),
             face: "Heavy".into(),
-            height: 144.0,
+            size: 96.0,
             gap: 0.2,
+            spacing: -0.05,
             colour: Colour([1, 2, 3]),
             outline: None,
             across: Across::Right,
@@ -398,7 +398,7 @@ mod tests {
     fn a_style_has_lines_as_high_as_those_of_arena() {
         let usual = style(&letters(Down::Top), None);
         assert_eq!(usual.font, "Nexa Heavy.ttf");
-        assert!((usual.size - 144.0 / 1.17).abs() < 1e-3, "{usual:?}");
+        assert!((usual.line - 1.17 * 1.2).abs() < 1e-5, "{usual:?}");
         let mut face = face();
         face.between = 0.1;
         let own = style(&letters(Down::Top), Some(&face));
@@ -407,8 +407,9 @@ mod tests {
             ("a.ttf", Colour([1, 2, 3]))
         );
         assert_eq!((own.across, own.down), (Across::Right, Down::Top));
-        assert!((own.size - 96.0).abs() < 1e-3, "{own:?}");
-        assert!((own.line - 1.9).abs() < 1e-5, "{own:?}");
+        assert_eq!((own.size, own.spacing), (96.0, -0.05));
+        // The gap of the font grows with its lines.
+        assert!((own.line - 1.6 * 1.2).abs() < 1e-5, "{own:?}");
         assert!(own.firm && !own.capitals);
     }
 

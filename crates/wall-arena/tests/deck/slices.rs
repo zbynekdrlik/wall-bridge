@@ -241,10 +241,7 @@ fn what_is_only_there_for_others_is_as_large_as_the_stage() {
     let blur = 2.5 * 0.0485 * 0.05 * (1000.0_f32 * 400.0).sqrt() / 4.0;
     assert!((text.paint.blur - blur).abs() < 1e-3, "{}", text.paint.blur);
     let letters = &read.letters[text.style.as_ref().unwrap()];
-    assert_eq!(
-        (letters.height, letters.outline.unwrap().width),
-        (32.0, 1.5)
-    );
+    assert_eq!((letters.size, letters.outline.unwrap().width), (32.0, 1.5));
     let boxed = of("obraz");
     assert_eq!((boxed.on.len(), boxed.mapped), (0, false));
     assert_eq!(boxed.place, Some(Place::from([0.0, 0.0, 50.0, 100.0])));

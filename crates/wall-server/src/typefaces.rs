@@ -18,7 +18,7 @@ pub struct Typeface {
     /// From the top of a line to what its letters stand on, and from there to its bottom.
     pub above: f32,
     pub below: f32,
-    /// Between the bottom of a line and the top of the next one.
+    /// Between the bottom of a line and the top of the next one. Arena has it below the last one too.
     pub between: f32,
     capital: f32,
     /// How far accents and tails go: our lines are laid by them.
@@ -38,13 +38,19 @@ impl Typeface {
         }
     }
 
+    /// From one line to the next.
+    pub fn line(&self) -> f32 {
+        self.above + self.below + self.between
+    }
+
     /// So much lower than here the letters stand in Arena, in the same box.
     pub fn lower(&self, down: Down) -> f32 {
         let [tails, accents] = self.room;
+        let below = self.below + self.between;
         match down {
             Down::Top => self.above - accents,
-            Down::Middle => (self.above - self.below - self.capital) / 2.0,
-            Down::Bottom => tails - self.below,
+            Down::Middle => (self.above - below - self.capital) / 2.0,
+            Down::Bottom => tails - below,
         }
     }
 }
@@ -132,6 +138,7 @@ impl Names {
             let name = font.localized_strings(id).english_or_first()?;
             Some(name.chars().collect::<String>().to_lowercase())
         };
+        // What a font does not say of today's names is as the old ones have it.
         let pairs = [
             (
                 StringId::TYPOGRAPHIC_FAMILY_NAME,
@@ -140,7 +147,11 @@ impl Names {
             (StringId::WWS_FAMILY_NAME, StringId::WWS_SUBFAMILY_NAME),
             (StringId::FAMILY_NAME, StringId::SUBFAMILY_NAME),
         ];
-        let pair = |(family, face)| Some((name(family)?, name(face).unwrap_or_default()));
+        let pair = |(family, face)| {
+            let family = name(family).or_else(|| name(StringId::FAMILY_NAME))?;
+            let face = name(face).or_else(|| name(StringId::SUBFAMILY_NAME));
+            Some((family, face.unwrap_or_default()))
+        };
         Names {
             pairs: pairs.into_iter().filter_map(pair).collect(),
             whole: name(StringId::FULL_NAME)
@@ -190,28 +201,22 @@ fn take(
     })
 }
 
-/// How high a line is for DirectWrite, by which Arena sets its texts.
+/// How high a line is for Arena: as the font says for all systems, whatever Windows would take.
 fn heights(font: &FontRef) -> Option<(f32, f32, f32)> {
-    /// The font wants to be measured as it says itself and not as old Windows did it.
+    /// The font wants to be measured by its other numbers.
     const TYPOGRAPHIC: u16 = 1 << 7;
     let units = f32::from(font.head().ok()?.units_per_em()).max(1.0);
     let lines = font.hhea().ok()?;
-    let [high, deep, gap] =
-        [lines.ascender(), lines.descender(), lines.line_gap()].map(|one| f32::from(one.to_i16()));
-    let (above, below, between) = match font.os2() {
-        Ok(os2) if os2.fs_selection().bits() & TYPOGRAPHIC != 0 => (
-            f32::from(os2.s_typo_ascender()),
-            -f32::from(os2.s_typo_descender()),
-            f32::from(os2.s_typo_line_gap()),
-        ),
-        Ok(os2) => {
-            let above = f32::from(os2.us_win_ascent());
-            let below = f32::from(os2.us_win_descent());
-            (above, below, gap - ((above + below) - (high - deep)))
-        }
-        Err(_) => (high, -deep, gap),
-    };
-    Some((above / units, below / units, between.max(0.0) / units))
+    let [high, deep, gap] = match font.os2() {
+        Ok(os2) if os2.fs_selection().bits() & TYPOGRAPHIC != 0 => [
+            os2.s_typo_ascender(),
+            os2.s_typo_descender(),
+            os2.s_typo_line_gap(),
+        ],
+        _ => [lines.ascender(), lines.descender(), lines.line_gap()].map(|one| one.to_i16()),
+    }
+    .map(|one| f32::from(one) / units);
+    Some((high, -deep, gap.max(0.0)))
 }
 
 /// A font out of a collection as a file of its own.
@@ -465,18 +470,19 @@ mod tests {
     }
 
     #[test]
-    fn letters_stand_as_much_lower_as_windows_gives_them_more_room() {
+    fn letters_stand_as_much_lower_as_arena_gives_them_more_room() {
         let one = Typeface {
             file: ANTON.into(),
             above: 1.2,
-            below: 0.3,
-            between: 0.0,
+            below: 0.2,
+            between: 0.1,
             capital: 0.7,
             room: [0.2, 0.9],
         };
         for (down, by) in [(Down::Top, 0.3), (Down::Middle, 0.1), (Down::Bottom, -0.1)] {
             assert!((one.lower(down) - by).abs() < 1e-6, "{down:?}");
         }
+        assert!((one.line() - 1.5).abs() < 1e-6);
     }
 
     #[test]

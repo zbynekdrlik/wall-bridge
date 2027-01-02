@@ -9,10 +9,8 @@ use crate::xml::{child, number, param, said};
 use roxmltree::Node;
 use wall_core::{Across, Colour, Down, Gradient, Move, Of, Outline, Words};
 
-/// A letter of size 1 is so many points high, with what is above and below it.
-const LETTER: f32 = 144.0;
-/// From one line to the next, in heights of the letters. Each font has its own, and most are near this.
-const LINE: f32 = 1.05;
+/// The size of a font for letters of size 1, in points.
+const LETTER: f32 = 128.0;
 /// The outline of a letter of size 1, in points.
 const OUTLINE: f32 = 6.0;
 
@@ -47,17 +45,18 @@ pub enum Router {
     Layer(usize),
 }
 
-/// How letters look. The font is known by its name here and not by its file, and its numbers are needed to
-/// know how large its letters are.
+/// How letters look. The font is known by its name here and not by its file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Letters {
     pub font: String,
     /// Bold, Italic and so on, in the words of the font.
     pub face: String,
-    /// From the top of the highest letter to the bottom of the lowest one, in points.
-    pub height: f32,
-    /// So much more from one line to the next than the font has, in heights.
+    /// The size of the font, in points.
+    pub size: f32,
+    /// So much more from one line to the next than the font has, in lines.
     pub gap: f32,
+    /// So much more from one letter to the next than the font has, in sizes.
+    pub spacing: f32,
     pub colour: Colour,
     pub outline: Option<Outline>,
     pub across: Across,
@@ -258,8 +257,6 @@ pub fn text(
         return None;
     }
     let times = of("Size", 1.0) * of("Scale", 1.0);
-    let height = LETTER * times;
-    let gap = of("Spacing Y", 0.0) / 100.0;
     let (across, down) = match is_plain {
         // All of it is in the middle, and its lines are only aligned to each other.
         true => (Across::Middle, Down::Middle),
@@ -279,9 +276,6 @@ pub fn text(
     if of("Animated", 0.0) == 1.0 {
         note("má písmená, ktoré prichádzajú po jednom, prevzatý je celý text naraz");
     }
-    if (of("Spacing X", 0.0) * of("Size", 1.0)).abs() > height / 20.0 {
-        note("má iné medzery medzi písmenami");
-    }
     let ink = Ink::read(node, "Color", [255; 3]);
     let border = Ink::read(node, "Outline Color", [255, 0, 0]);
     let wide = OUTLINE * of("Outline Width", 0.0) * times;
@@ -289,22 +283,7 @@ pub fn text(
         width: wide,
         colour: border.colour,
     });
-    // Empty lines of a text move the others away from them. The last one is none.
-    let lines: Vec<&str> = text.split('\n').map(str::trim).collect();
-    let is_empty = |line: &&&str| line.is_empty();
-    let before = lines.iter().take_while(is_empty).count();
-    let after = lines.iter().rev().take_while(is_empty).count();
-    let [before, after] = [before as f32, after.saturating_sub(1) as f32];
-    let by = match down {
-        _ if words.is_some() => 0.0,
-        Down::Top => before,
-        Down::Middle => (before - after) / 2.0,
-        Down::Bottom => -after,
-    };
-    let beside = [
-        of("Position X", 0.0),
-        of("Position Y", 0.0) + by * height * (LINE + gap),
-    ];
+    let beside = [of("Position X", 0.0), of("Position Y", 0.0)];
     let wide = if is_plain {
         frame[0]
     } else {
@@ -322,8 +301,10 @@ pub fn text(
     let letters = Letters {
         font: said(node, "Font").unwrap_or("Arial").into(),
         face: said(node, "Style").unwrap_or("Bold").into(),
-        height,
-        gap,
+        size: LETTER * times,
+        gap: of("Spacing Y", 0.0) / 100.0,
+        // In points for letters of size 1.
+        spacing: of("Spacing X", 0.0) / LETTER,
         colour: ink.colour,
         outline,
         across,
@@ -331,7 +312,7 @@ pub fn text(
     };
     let what = match words {
         Some(words) => What::Words(words, letters),
-        None => What::Text(text.trim_matches(['\n', ' ']).into(), letters),
+        None => What::Text(text.into(), letters),
     };
     Some(Shown {
         what,

@@ -101,6 +101,13 @@ pub struct Style {
     /// From one line to the next, in sizes of the letters.
     #[serde(default = "line", deserialize_with = "number")]
     pub line: f32,
+    /// So much more room between two letters than the font gives them, in sizes of the letters.
+    #[serde(
+        default,
+        deserialize_with = "number",
+        skip_serializing_if = "is_nothing"
+    )]
+    pub spacing: f32,
     #[serde(default)]
     pub capitals: bool,
     /// The letters are as large as `size` says, and stand where their box says, with every space between two
@@ -111,6 +118,10 @@ pub struct Style {
 
 fn white() -> Colour {
     Colour([255; 3])
+}
+
+fn is_nothing(number: &f32) -> bool {
+    *number == 0.0
 }
 
 fn line() -> f32 {

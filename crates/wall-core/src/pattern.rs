@@ -30,6 +30,7 @@ impl Layout {
             across: Across::Middle,
             down: Down::Middle,
             line: 1.1,
+            spacing: 0.0,
             capitals: false,
             firm: false,
         };

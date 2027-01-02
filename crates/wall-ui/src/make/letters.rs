@@ -136,6 +136,7 @@ fn OneStyle(name: String) -> impl IntoView {
     let font = one.of(|style| style.font.clone());
     let size = one.of(|style| style.size);
     let line = one.of(|style| style.line);
+    let spacing = one.of(|style| (style.spacing * 1000.0).round() / 10.0);
     let colour = one.of(|style| style.colour.0);
     let outline = one.of(|style| style.outline);
     let has_outline = Memo::new(move |_| outline.get().is_some());
@@ -170,6 +171,11 @@ fn OneStyle(name: String) -> impl IntoView {
                     name="Riadkovanie"
                     value=line
                     set=move |to| one.change(|style| style.line = within(to, 0.1))
+                />
+                <Number
+                    name="Medzi písmenami (%)"
+                    value=spacing
+                    set=move |to| one.change(|style| style.spacing = (to / 100.0).clamp(-1.0, 10.0))
                 />
             </div>
             <Pick

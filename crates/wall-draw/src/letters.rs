@@ -368,8 +368,18 @@ impl Font {
         })
     }
 
-    fn shape(&mut self, word: &str) -> Shape {
-        let (glyphs, width) = self.face.shape(word);
+    /// With so much more room between its letters, in sizes of them.
+    fn shape(&mut self, word: &str, spacing: f32) -> Shape {
+        let (mut glyphs, mut width) = self.face.shape(word);
+        // An accent of its own stays with its letter.
+        let (mut last, mut before) = (None, -1.0);
+        for glyph in &mut glyphs {
+            if last.replace(glyph.at) != Some(glyph.at) {
+                before += 1.0;
+            }
+            glyph.x += before * spacing;
+        }
+        width += before * spacing;
         let mut ink = None;
         for glyph in &glyphs {
             let face = &self.face;
@@ -399,21 +409,26 @@ impl Font {
         style: &Style,
         edge: [f32; 2],
     ) -> Option<Painted> {
-        let lines = text.trim_end().lines();
-        let lines: Vec<Vec<Shape>> = lines
+        let text = if frame.firm { text } else { text.trim_end() };
+        let lines: Vec<Vec<Shape>> = { text.lines() }
             .map(|line| {
                 // Between two spaces there is a word without letters.
                 let firm = frame.firm.then(|| line.trim_end().split(' '));
                 let words = firm.into_iter().flatten();
                 let loose = (!frame.firm).then(|| line.split_whitespace());
                 let words = words.chain(loose.into_iter().flatten());
-                words.map(|word| self.shape(word)).collect()
+                words.map(|word| self.shape(word, style.spacing)).collect()
             })
             .collect();
         let widths = |line: &Vec<Shape>| line.iter().map(|shape| shape.word).collect();
+        let heights = Heights {
+            // The space is a letter too, with room on both sides of it.
+            space: self.heights.space + 2.0 * style.spacing,
+            ..self.heights
+        };
         let set = set(
             &lines.iter().map(widths).collect::<Vec<_>>(),
-            &self.heights,
+            &heights,
             frame,
         )?;
         // One point of a field on the wall.
@@ -531,6 +546,7 @@ mod tests {
             across: Across::Middle,
             down: Down::Middle,
             line: 1.2,
+            spacing: 0.0,
             capitals: false,
             firm: false,
         }
@@ -702,6 +718,56 @@ mod tests {
         let mut small = job("h", [0.0, 0.0, 800.0, 300.0]);
         small.style.capitals = true;
         assert_eq!(painter.paint(&small), plain);
+    }
+
+    #[test]
+    fn letters_stand_further_from_each_other_or_nearer() {
+        let mut painter = Painter::new(&fonts());
+        let mut of = |text: &str, spacing: f32, firm: bool| {
+            let mut job = job(text, [0.0, 0.0, 800.0, 300.0]);
+            (job.style.spacing, job.style.firm) = (spacing, firm);
+            ends(&painter.paint(&job))
+        };
+        // Each letter and each space but the last one has the room behind it: 9 points at a size of 90.
+        for (text, rooms) in [("H", 0.0), ("HHH", 2.0), ("HH H", 3.0), ("E\u{301}E", 1.0)] {
+            for spacing in [0.1, -0.05] {
+                let [plain, wide] = [0.0, spacing].map(|spacing| of(text, spacing, false));
+                let more = (wide[2] - wide[0]) - (plain[2] - plain[0]);
+                let wanted = rooms * spacing * 90.0;
+                // Both ends are whole points.
+                assert!((more - wanted).abs() < 2.0, "{text} {spacing}: {more}");
+                let middle = |ends: [f32; 4]| (ends[0] + ends[2]) / 2.0;
+                assert!((middle(wide) - middle(plain)).abs() <= 1.0, "{text}");
+            }
+        }
+        // Two spaces beside each other are two letters.
+        let [plain, wide] = [0.0, 0.1].map(|spacing| of("H  H", spacing, true));
+        let more = (wide[2] - wide[0]) - (plain[2] - plain[0]);
+        assert!((more - 27.0).abs() < 2.0, "{more}");
+    }
+
+    #[test]
+    fn empty_lines_count_only_where_letters_stand_as_they_are_written() {
+        let mut painter = Painter::new(&fonts());
+        let mut top = |text: &str, down: Down, firm: bool| {
+            let mut job = job(text, [0.0, 0.0, 800.0, 300.0]);
+            (job.style.size, job.style.down, job.style.firm) = (50.0, down, firm);
+            ends(&painter.paint(&job))[1]
+        };
+        // A line has 60 points.
+        for (text, by) in [
+            ("H", [0.0, 0.0, 0.0]),
+            ("H\n", [0.0, 0.0, 0.0]),
+            ("\n\nH", [120.0, 60.0, 0.0]),
+            ("H\n\n\n", [0.0, -60.0, -120.0]),
+        ] {
+            for (down, by) in [Down::Top, Down::Middle, Down::Bottom].into_iter().zip(by) {
+                let found = top(text, down, true) - top("H", down, true);
+                assert!((found - by).abs() <= 1.0, "{text:?} {down:?}: {found}");
+            }
+        }
+        let same = ["H", "H\n\n\n"].map(|text| top(text, Down::Middle, false));
+        assert_eq!(same[0], same[1]);
     }
 
     #[test]

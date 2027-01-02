@@ -573,7 +573,10 @@ impl Reading<'_> {
         }
         let name = name_of(of.clip).unwrap_or_else(|| {
             match &shown.what {
-                What::Text(text, _) => text.lines().next().unwrap_or("text"),
+                What::Text(text, _) => {
+                    let mut lines = text.lines().map(str::trim);
+                    lines.find(|line| !line.is_empty()).unwrap_or("text")
+                }
                 What::Words(words, _) => said(*words),
                 What::Colour(_) => "farba",
                 What::Gradient(_) => "prechod farieb",
@@ -702,7 +705,7 @@ impl Reading<'_> {
     /// The name of these letters in the look.
     fn style(&mut self, letters: &Letters, by: f32) -> String {
         let mut letters = letters.clone();
-        letters.height = rounded(letters.height * by);
+        letters.size = rounded(letters.size * by);
         if let Some(outline) = &mut letters.outline {
             outline.width = rounded(outline.width * by);
         }
@@ -710,12 +713,7 @@ impl Reading<'_> {
         if let Some((name, _)) = same {
             return name.clone();
         }
-        let name = format!(
-            "{} {} {}",
-            letters.font,
-            letters.face,
-            letters.height.round()
-        );
+        let name = format!("{} {} {}", letters.font, letters.face, letters.size.round());
         let name = free(&name, |name| self.letters.contains_key(name));
         self.letters.insert(name.clone(), letters);
         name

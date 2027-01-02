@@ -557,7 +557,7 @@ fn letters_have_their_size_their_colours_and_their_place() {
         (letters.font.as_str(), letters.face.as_str()),
         ("Arial", "Bold")
     );
-    assert_eq!((letters.height, letters.gap), (128.0, 0.0));
+    assert_eq!((letters.size, letters.gap), (128.0, 0.0));
     assert_eq!((letters.colour, letters.outline), (Colour([255; 3]), None));
     assert_eq!(
         (letters.across, letters.down),
@@ -573,6 +573,7 @@ fn letters_have_their_size_their_colours_and_their_place() {
             set("Size", 0.5),
             set("Scale", 2),
             set("Spacing Y", 20),
+            set("Spacing X", -8),
             set("Alignment", 0),
             set("AlignmentVertically", 0),
             set("Color", 0x8000_ff00_u32),
@@ -593,7 +594,8 @@ fn letters_have_their_size_their_colours_and_their_place() {
         (letters.font.as_str(), letters.face.as_str()),
         ("Anton", "Regular")
     );
-    assert_eq!((letters.height, letters.gap), (128.0, 0.2));
+    assert_eq!((letters.size, letters.gap), (128.0, 0.2));
+    assert_eq!(letters.spacing, -0.0625);
     assert_eq!(
         (letters.colour, letters.outline),
         (Colour([0, 255, 0]), Some(red))
@@ -654,10 +656,4 @@ fn what_letters_do_that_ours_do_not_is_told() {
         notes(&[set("Animated", 1)]),
         [format!("{comes}: „a“ v scéne „a“")]
     );
-    let apart = "má iné medzery medzi písmenami";
-    assert_eq!(
-        notes(&[set("Spacing X", -8)]),
-        [format!("{apart}: „a“ v scéne „a“")]
-    );
-    assert!(notes(&[set("Spacing X", 7)]).is_empty());
 }

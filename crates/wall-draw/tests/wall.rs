@@ -90,6 +90,7 @@ fn look() -> Look {
         across: Default::default(),
         down: Default::default(),
         line: 1.2,
+        spacing: 0.0,
         capitals: false,
         firm: false,
     };

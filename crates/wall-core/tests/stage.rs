@@ -352,6 +352,7 @@ fn a_changed_look_waits_for_the_next_scene_and_then_fades_in() {
         across: Default::default(),
         down: Default::default(),
         line: 1.2,
+        spacing: 0.0,
         capitals: false,
         firm: false,
     };

@@ -328,6 +328,15 @@ fn a_style_has_what_is_usual_where_nothing_is_said() {
     assert_eq!(style.colour, Colour([255; 3]));
     assert_eq!((style.across, style.down), (Across::Middle, Down::Middle));
     assert_eq!((style.line, style.capitals), (1.2, false));
+    assert_eq!(style.spacing, 0.0);
+    // What is usual is not written.
+    assert!(!toml::to_string(&style).unwrap().contains("spacing"));
+    let wide = Style {
+        spacing: -0.05,
+        ..style.clone()
+    };
+    let written = toml::to_string(&wide).unwrap();
+    assert_eq!(toml::from_str::<Style>(&written).unwrap(), wide);
     assert_eq!((style.outline, style.shadow), (None, None));
     let all = look();
     assert_eq!(
