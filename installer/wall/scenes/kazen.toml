@@ -1,44 +1,61 @@
 name = "Kázeň"
 order = 100
-fade = 1.5
+fade = 3
+layer = "kontent"
 
 [[element]]
 name = "film"
-file = "Festive Scenes Engage - Slow - 4K.part.mov"
-place = [-368.1, -651.6, 2956.8, 1663.2]
+file = "Chromatic Grunge Hope - Slow - 4K.mov"
+place = [-15.6, -554.4, 2611.2, 1468.8]
 prepared = true
 fade = 0.7
 
-# Ten istý film ešte raz, hore nohami: svetlo je potom na oboch stranách steny.
 [[element]]
-name = "film otočený"
-film_of = "film"
-place = [-34.8, -565.2, 2649.6, 1490.4]
-turn = 180
-paint = { share = 0.45 }
+name = "holubica"
+file = "holubica_B.png"
+place = [487.5, -622.5, 1605, 1605]
+blend = "overlay"
+waits = true
+fade = 3
+swells = true
+
+[[element]]
+name = "logo"
+file = "NEW LEVEL grafika-01.png"
+place = [2373.1, 225.2, 182.9, 122.3]
+blend = "overlay"
+waits = true
+fade = 3
+swells = true
+
+[[element]]
+name = "nad názvom"
+text = ""
+style = "nad názvom"
+place = [-874.2, -83.7969, 2580, 360]
+prepared = true
+gives_way = true
+fade = 2.2969
+change = 0.5
+swells = true
+paint = { share = 0.8549, shadow = { right = 10, down = 0, blur = 68.1469, colour = "#814b29", share = 1 }, second_shadow = { right = 7.0711, down = -7.0711, blur = 68.1469, colour = "#592008", share = 1 } }
 
 [[element]]
 name = "názov kázne"
 text = ""
-place = [40, 20, 2500, 320]
 style = "názov kázne"
+place = [206, 72.1619, 2580, 360]
 prepared = true
 gives_way = true
-fade = 0.5
-paint = { shadow = { right = 7, down = 0, blur = 12, colour = "#000000", share = 0.6 } }
+fade = 2.2969
+change = 0.5
+swells = true
+paint = { share = 0.949, shadow = { right = 7.0711, down = -7.0711, blur = 68.1469, colour = "#592008", share = 1 } }
 
 [[element]]
-name = "vers"
-words = "verse"
-place = [120, 12, 2340, 230]
-style = "vers"
-fade = 0.5
-paint = { shadow = { right = 3, down = 3, blur = 5, colour = "#000000", share = 0.8 } }
-
-[[element]]
-name = "miesto verša"
-words = "verse_place"
-place = [120, 250, 2340, 90]
-style = "miesto verša"
-fade = 0.5
-paint = { shadow = { right = 3, down = 3, blur = 5, colour = "#000000", share = 0.8 } }
+name = "verše"
+place = [0, 0, 2580, 360]
+fade = 3
+swells = true
+layer = { key = "verse", part = [0, 0, 2580, 360] }
+paint = { shadow = { right = 7.6604, down = 6.4279, blur = 3.959, colour = "#000000", share = 1 } }

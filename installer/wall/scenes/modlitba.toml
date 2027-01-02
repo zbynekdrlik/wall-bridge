@@ -1,31 +1,18 @@
 name = "Modlitba"
 order = 60
-fade = 1.5
-
-[[element]]
-name = "pozadie piesne"
-live = "piesne-pozadie"
-place = [3.6, -543.6, 2572.8, 1447.2]
 fade = 0.7
+layer = "kontent"
 
 [[element]]
-name = "text piesne"
-live = "piesne-text"
-place = [3.6, -543.6, 2572.8, 1447.2]
+name = "piesne"
+place = [0, 0, 2580, 360]
 fade = 0.7
+layer = { key = "songs", part = [0, 0, 2580, 360] }
 
 [[element]]
-name = "vers"
-words = "verse"
-place = [120, 12, 2340, 230]
-style = "vers"
-fade = 0.5
-paint = { shadow = { right = 3, down = 3, blur = 5, colour = "#000000", share = 0.8 } }
-
-[[element]]
-name = "miesto verša"
-words = "verse_place"
-place = [120, 250, 2340, 90]
-style = "miesto verša"
-fade = 0.5
-paint = { shadow = { right = 3, down = 3, blur = 5, colour = "#000000", share = 0.8 } }
+name = "verše"
+place = [0, 0, 2580, 360]
+fade = 3
+swells = true
+layer = { key = "verse", part = [0, 0, 2580, 360] }
+paint = { shadow = { right = 7.6604, down = 6.4279, blur = 3.959, colour = "#000000", share = 1 } }

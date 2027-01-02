@@ -1,63 +1,83 @@
 name = "Yt Slow"
 order = 120
-fade = 1.5
+fade = 3
+layer = "kontent"
 
 [[element]]
 name = "klip rozmazaný"
 live = "songplayer"
-place = [-630, -500, 3840, 2160]
+place = [0, 0, 2580, 360]
+crop = [0, 0.1908, 0, 0.5612]
 fade = 0.7
-paint = { blur = 40 }
+paint = { blur = 171.2774 }
 
 [[element]]
 name = "klip"
 live = "songplayer"
-place = [-630, -500, 3840, 2160]
-paint = { vignette = { from = 0.25, to = 1, share = 1 } }
+place = [0, 0, 2580, 360]
+crop = [0, 0.1908, 0, 0.5612]
+fade = 1.5
+paint = { vignette = { from = 0.9101, to = 1, share = 1, clears = true, corners = 2 } }
 
 [[element]]
 name = "text"
-text = "GOD\nBLESS YOU"
-place = [40, 60, 780, 240]
+text = "GOD\nBLESS\nYOU"
 style = "nadpis vľavo"
+place = [-1039, -358.0812, 2580, 1080]
 prepared = true
-paint = { share = 0.35 }
+fade = 1.5
+paint = { share = 0.3481 }
+
+[[element]]
+name = "titulky originál"
+words = "line"
+style = "titulky originál"
+place = [-150, -355.776, 2880, 1080]
+fade = 3
+swells = true
+
+[[element]]
+name = "titulky"
+words = "line_sk"
+style = "titulky v strede"
+place = [-150, -264.8416, 2880, 1080]
+fade = 3
+swells = true
+paint = { share = 0.7 }
 
 [[element]]
 name = "holubica"
 file = "holubica_B.png"
 place = [2390.6, 65.5, 114.5, 114.5]
+blend = "add"
 fade = 3
 swells = true
-paint = { share = 0.35 }
+paint = { share = 0.3529 }
 
 [[element]]
 name = "logo"
 file = "NEW LEVEL grafika-01.png"
 place = [2175, 86.5, 279.8, 187.1]
+blend = "add"
 fade = 3
 swells = true
 paint = { share = 0.35 }
 
 [[element]]
-name = "názov piesne"
-words = "title"
-place = [40, 300, 780, 45]
-style = "názov piesne vľavo"
-fade = 3
+name = "verš vopred"
+text = ""
+style = "verš v strede"
+place = [-629.9388, -363.5071, 3840, 1080]
+prepared = true
+turn = 1
+waits = true
+fade = 2.2969
 swells = true
 
 [[element]]
-name = "titulky originál"
-words = "line"
-place = [870, 40, 840, 140]
-style = "titulky"
-fade = 0.7
-
-[[element]]
-name = "titulky"
-words = "line_sk"
-place = [870, 190, 840, 150]
-style = "titulky"
-fade = 0.7
-paint = { share = 0.7 }
+name = "názov piesne"
+words = "title"
+style = "názov piesne vľavo"
+place = [-1292.3, 103.654, 3840, 1080]
+fade = 3
+swells = true

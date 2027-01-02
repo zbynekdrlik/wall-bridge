@@ -1,6 +1,7 @@
 name = "Uvítanie"
 order = 40
-fade = 1.5
+fade = 3
+layer = "kontent"
 
 [[element]]
 name = "film"
@@ -10,27 +11,30 @@ prepared = true
 fade = 0.7
 
 [[element]]
-name = "holubica"
-file = "holubica_B.png"
-place = [2285.8, 25.6, 154.4, 154.4]
-fade = 3
-swells = true
-paint = { share = 0.8 }
-
-[[element]]
 name = "logo"
 file = "NEW LEVEL grafika-01.png"
 place = [1991.1, 49.6, 390, 260.7]
+blend = "overlay"
+waits = true
 fade = 3
 swells = true
-paint = { share = 0.8 }
 
 [[element]]
 name = "text"
-text = "VITAJTE\nV CIRKVI"
-place = [40, 20, 1660, 320]
-style = "nadpis vľavo"
+text = "VITAJTE"
+style = "nadpis"
+place = [0, -22.1875, 2580, 360]
 prepared = true
-fade = 2.3
+fade = 3
+swells = true
+paint = { shadow = { right = 7.0711, down = -7.0711, blur = 68.1469, colour = "#000000", share = 1 } }
+
+[[element]]
+name = "verš vopred"
+text = ""
+style = "verš vľavo"
+place = [-469, -634.7561, 2560, 1080]
+prepared = true
+fade = 2.2969
 swells = true
 paint = { share = 0.8 }

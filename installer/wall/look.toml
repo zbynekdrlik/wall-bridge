@@ -1,54 +1,117 @@
 # The look of all scenes. The fonts lie in the folder `fonts`; those of Windows and of the owner are not here.
 seam = 20
 
-[style.nadpis]
-font = "yumindb.ttf"
-size = 115
-line = 1.1
-
-[style."nadpis vľavo"]
-font = "yumindb.ttf"
-size = 115
-line = 1.1
-across = "left"
-
-[style."názov kázne"]
-font = "yumindb.ttf"
-size = 200
-line = 1.1
-
-[style.vers]
-font = "Roboto-Regular.ttf"
-size = 72
-down = "top"
-
-[style."miesto verša"]
-font = "Roboto-Black.ttf"
-size = 72
-
-[style.titulky]
-font = "AdventPro_Expanded-ExtraBold.ttf"
-size = 86
-down = "bottom"
-
 [style."názov piesne"]
 font = "yuminl.ttf"
-size = 36
+size = 32
 across = "right"
 down = "bottom"
+line = 1.6021
+firm = true
 
 [style."názov piesne vľavo"]
-font = "yuminl.ttf"
-size = 36
+font = "Avenir Medium.ttf"
+size = 58
 across = "left"
-down = "bottom"
+line = 1.366
+firm = true
 
-[style."odpočet"]
-font = "yumindb.ttf"
-size = 360
+[style."titulky"]
+font = "AdventPro_Expanded-ExtraBold.ttf"
+size = 76.8
+down = "bottom"
+line = 1.0746
+firm = true
+
+[style."titulky originál"]
+font = "Avenir Medium.ttf"
+size = 64
+down = "top"
+line = 1.366
+firm = true
+
+[style."titulky v strede"]
+font = "Avenir Book.ttf"
+size = 76.8
+line = 1.366
+firm = true
 
 [style."odpočet vľavo"]
 font = "yumindb.ttf"
-size = 130
+size = 115.2
 across = "left"
 down = "top"
+line = 1.6021
+firm = true
+
+[style."odpočet"]
+font = "yumindb.ttf"
+size = 230.6
+line = 1.6021
+firm = true
+
+[style."odpočet veľký"]
+font = "yumindb.ttf"
+size = 320.2
+line = 1.6021
+firm = true
+
+[style."nadpis"]
+font = "AnnieUseYourTelescope-Regular.ttf"
+size = 320
+line = 1.4336
+firm = true
+
+[style."nadpis vľavo"]
+font = "yumindb.ttf"
+size = 76.8
+line = 1.036
+spacing = 0.1615
+firm = true
+
+[style."verš vľavo"]
+font = "yumindb.ttf"
+size = 90.2
+across = "left"
+line = 1.4338
+firm = true
+
+[style."verš vpravo"]
+font = "Avenir Light.ttf"
+size = 73.1
+across = "left"
+line = 1.2226
+firm = true
+
+[style."verš v strede"]
+font = "Avenir Light.ttf"
+size = 94.8
+line = 1.3351
+spacing = -0.0629
+firm = true
+
+[style."názov kázne"]
+font = "constanb.ttf"
+size = 186.1
+line = 1.2207
+firm = true
+
+[style."nad názvom"]
+font = "Shonarb.ttf"
+size = 166.4
+line = 0.9357
+firm = true
+
+[style."vers"]
+font = "Roboto-Regular.ttf"
+size = 64
+down = "top"
+line = 1.4297
+firm = true
+
+[style."miesto verša"]
+font = "Roboto-Black.ttf"
+size = 64
+across = "left"
+line = 1.1719
+firm = true

@@ -573,6 +573,29 @@ fn every_program_that_the_scenes_show_is_in_the_sources_that_come_with_them() {
     assert!(names.into_iter().eq(sources.pictures.into_keys()));
 }
 
+/// On a computer where nobody has changed anything yet.
+#[test]
+fn what_comes_with_the_program_is_a_show_without_any_trouble() {
+    let dir = folder();
+    let wall = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../installer/wall");
+    fs::create_dir_all(dir.path().join("scenes")).unwrap();
+    for from in ["", "scenes"] {
+        for file in fs::read_dir(wall.join(from)).unwrap() {
+            let file = file.unwrap();
+            if file.path().is_file() {
+                fs::copy(file.path(), dir.path().join(from).join(file.file_name())).unwrap();
+            }
+        }
+    }
+    let book = Store::open(dir.path()).unwrap().now();
+    let troubles: Vec<_> = book.troubles.iter().map(|one| &one.what).collect();
+    assert!(troubles.is_empty(), "{troubles:?}");
+    let layers: Vec<&str> = book.layers.iter().map(|one| one.key.as_str()).collect();
+    assert_eq!(layers, ["kontent", "songs", "verse"]);
+    // The composition of the hall is so much darker than its films.
+    assert_eq!(book.stage.outputs[0].tone.brightness, 0.85);
+}
+
 /// A stage without the left screen.
 fn smaller() -> Layout {
     let mut stage = Layout::default();

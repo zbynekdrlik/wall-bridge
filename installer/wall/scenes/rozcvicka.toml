@@ -1,16 +1,20 @@
 name = "Rozcvička"
 order = 130
-fade = 1.5
+fade = 0.7
+layer = "kontent"
 
 [[element]]
 name = "klip rozmazaný"
 live = "songplayer"
-place = [-650.7, -751.2, 3881.5, 2183.3]
+place = [0, 0, 2580, 360]
+crop = [0.1677, 0.3058, 0.1677, 0.5293]
 fade = 0.7
-paint = { blur = 40 }
+paint = { blur = 171.2774 }
 
 [[element]]
 name = "klip"
 live = "songplayer"
-place = [-111.6, -360.7, 2803.2, 1576.8]
-paint = { vignette = { from = 0.25, to = 1, share = 1 } }
+place = [-111.6, -82.8, 2803.2, 525.6]
+crop = [0, 0.104, 0, 0.5627]
+fade = 1.5
+paint = { vignette = { from = 0.5861, to = 0.6953, share = 1, clears = true, corners = 2, at = [-0.1719, 0, 1.1719, 1] } }

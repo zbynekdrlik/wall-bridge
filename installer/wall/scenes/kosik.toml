@@ -1,6 +1,7 @@
 name = "Košík"
 order = 90
-fade = 1.5
+fade = 3
+layer = "kontent"
 
 [[element]]
 name = "film"
@@ -8,21 +9,28 @@ file = "Chromatic Grunge Hope - Slow - 4K.mov"
 place = [-15.6, -554.4, 2611.2, 1468.8]
 prepared = true
 fade = 0.7
-paint = { share = 0.9 }
+paint = { share = 0.9004 }
 
 [[element]]
 name = "účet"
 file = "ucet oprava.png"
 place = [72.5, -909, 2434.9, 2739.3]
-fit = "whole"
 fade = 3
 swells = true
-paint = { tint = "#ffffff", shadow = { right = 4, down = 7, blur = 12, colour = "#000024", share = 1 } }
+paint = { palette = ["#000792", "#ffffff"], shadow = { right = 5, down = 8.6603, blur = 48.1871, colour = "#240000", share = 1 } }
 
 [[element]]
-name = "holubica"
+name = "holubica veľká"
 file = "holubica_B(2).png"
 place = [1859.3, -327, 1014.1, 1014.1]
 fade = 3
 swells = true
-paint = { share = 0.2 }
+paint = { share = 0.1961 }
+
+[[element.move]]
+of = "turn"
+from = -1
+to = 1
+time = 4
+how = "back"
+smooth = true

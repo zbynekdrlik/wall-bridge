@@ -1,0 +1,17 @@
+# Vrstvy: obsah, a pod ním piesne a verše, ktoré scény obsahu ukazujú u seba.
+[[layer]]
+key = "kontent"
+name = "Obsah"
+apart = true
+
+[[layer]]
+key = "songs"
+name = "Piesne"
+aside = true
+begins = true
+
+[[layer]]
+key = "verse"
+name = "Verše"
+aside = true
+begins = true

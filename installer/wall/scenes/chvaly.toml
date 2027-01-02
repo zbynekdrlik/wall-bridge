@@ -1,15 +1,11 @@
 name = "Chvály"
 order = 50
-fade = 1.5
+fade = 3
+layer = "kontent"
 
 [[element]]
-name = "pozadie piesne"
-live = "piesne-pozadie"
-place = [3.6, -543.6, 2572.8, 1447.2]
+name = "piesne"
+place = [-10, -3.8, 2600, 367.7]
+fit = "stretch"
 fade = 0.7
-
-[[element]]
-name = "text piesne"
-live = "piesne-text"
-place = [3.6, -543.6, 2572.8, 1447.2]
-fade = 0.7
+layer = { key = "songs", part = [0, 0, 2580, 360] }

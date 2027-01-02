@@ -750,17 +750,20 @@ fn the_scenes_that_come_with_the_program_are_right() {
     let wall = concat!(env!("CARGO_MANIFEST_DIR"), "/../../installer/wall");
     let look = std::fs::read_to_string(format!("{wall}/look.toml")).unwrap();
     let look: Look = toml::from_str(&look).unwrap();
+    let stage = std::fs::read_to_string(format!("{wall}/stage.toml")).unwrap();
+    let stage: Layout = toml::from_str(&stage).unwrap();
     let mut names = Vec::new();
     for file in std::fs::read_dir(format!("{wall}/scenes")).unwrap() {
         let file = file.unwrap().path();
         let scene = std::fs::read_to_string(&file).unwrap();
         let scene: Scene = toml::from_str(&scene).unwrap_or_else(|why| panic!("{file:?}: {why}"));
-        assert_eq!(scene.check(&look, &Layout::default()), [], "{file:?}");
+        assert_eq!(scene.check(&look, &stage), [], "{file:?}");
         names.push((scene.order, scene.name));
     }
     names.sort();
     let orders = names.windows(2).all(|two| two[0].0 < two[1].0);
-    assert!(names.len() == 14 && orders, "{names:?}");
+    // Those of the keys of the Stream Deck, and what is under them: the songs and the verse.
+    assert!(names.len() == 16 && orders, "{names:?}");
 }
 
 /// A camera or a program in the network.
