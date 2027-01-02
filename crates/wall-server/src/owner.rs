@@ -167,6 +167,7 @@ impl Owner {
         self.order(Order::Layers(self.layers.clone()))?;
         for at in 0..self.lanes.len() {
             let layer = self.lanes[at].key.clone();
+            let is_new = !self.kept.layers.contains_key(&layer);
             let last = self.kept.of(&layer).clone();
             if goes_on || last.share != 1.0 {
                 self.order(Order::Fade(Fade {
@@ -191,8 +192,9 @@ impl Owner {
             if is_there {
                 continue;
             }
+            // One that somebody has emptied stays so when the program begins again.
             let begins = |one: &Layer| one.begins && one.key == layer;
-            let begins = why != Begin::Again && self.layers.iter().any(begins);
+            let begins = (why != Begin::Again || is_new) && self.layers.iter().any(begins);
             if let Some(scene) = self.next(&layer, None).filter(|_| begins) {
                 info!(scene, layer, "it begins by itself");
                 let day = self.store.now().days.next((self.common.today)());

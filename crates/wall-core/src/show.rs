@@ -29,7 +29,7 @@ pub struct Layer {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub apart: bool,
     /// Its first scene comes by itself when somebody turns the wall on, or gives it to this show, and
-    /// nothing was in the layer before.
+    /// nothing was in the layer before. So it does when the program begins with a layer that is new to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub begins: bool,
     /// After so many seconds its next scene comes by itself, and after the last one the first.
