@@ -42,5 +42,5 @@ ffmpeg = "ffmpeg/ffmpeg.exe"
 # The user who runs the program gives it, another one's cannot be opened:
 # Get-Content token.txt | & wall-bridge.exe --root FOLDER --cloudflare-token 2>&1 | Out-Host
 # [tls]
-# name = "wallsnv.newlevel.media"
+# name = "wbridgesnv.newlevel.media"
 # port = 443

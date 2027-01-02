@@ -963,7 +963,7 @@ fn answer_over(mut stream: impl Read + Write, ask: &str, host: &str, page: Optio
     line.split(' ').nth(1).unwrap().parse().unwrap()
 }
 
-const PUBLIC: &str = "wallsnv.newlevel.media";
+const PUBLIC: &str = "wbridgesnv.newlevel.media";
 
 /// Over its public name the page comes through a tunnel, which ends on the same computer.
 #[test]
@@ -971,12 +971,12 @@ fn under_its_public_name_there_is_only_what_the_page_needs() {
     let dir = folder();
     let server = Server::start(dir.path());
     let from = |page: &str| answer(&server, "GET /api/v1/ws", PUBLIC, Some(page));
-    assert_eq!(from("https://wallsnv.newlevel.media"), 101);
+    assert_eq!(from("https://wbridgesnv.newlevel.media"), 101);
     assert_eq!(from("https://example.com"), 403);
     assert_eq!(answer(&server, "GET /show/sala/", PUBLIC, None), 200);
     for host in [
         PUBLIC,
-        "wallsnv.newlevel.media:443",
+        "wbridgesnv.newlevel.media:443",
         "example.com",
         "lan.com",
     ] {
