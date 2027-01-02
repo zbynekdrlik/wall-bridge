@@ -65,6 +65,8 @@ pub enum Of {
     Blur,
     /// The light of what is bright in it: so many times.
     Bloom,
+    /// How bright something has to be to give light: by so much.
+    BloomFrom,
     /// Of the colour that it is painted with, by so many degrees.
     TintHue,
     /// The way that its gradient goes, by so many degrees.
@@ -97,7 +99,7 @@ fn is_usual(how: &How) -> bool {
 
 impl Of {
     /// As the page offers them.
-    pub const ALL: [Of; 17] = [
+    pub const ALL: [Of; 18] = [
         Of::Share,
         Of::Size,
         Of::Right,
@@ -110,6 +112,7 @@ impl Of {
         Of::Saturation,
         Of::Blur,
         Of::Bloom,
+        Of::BloomFrom,
         Of::TintHue,
         Of::GradientTurn,
         Of::ShadowTurn,
@@ -229,6 +232,7 @@ impl Moved {
             blur: (paint.blur + self.get(Of::Blur)).max(0.0),
             tint: paint.tint.map(|tint| tint.turned(self.get(Of::TintHue))),
             bloom: paint.bloom.map(|bloom| Bloom {
+                from: (bloom.from + self.get(Of::BloomFrom)).clamp(0.0, 1.0),
                 share: bloom.share * self.get(Of::Bloom),
                 ..bloom
             }),
@@ -449,6 +453,7 @@ mod tests {
                 paint.saturation,
                 paint.blur,
                 bloom.share,
+                bloom.from,
                 f32::from(tint[1]),
                 moved.gradient(&gradient).turn,
                 round(shadow.down),
@@ -459,18 +464,18 @@ mod tests {
                 height,
                 shadow.blur,
                 shadow.share,
-                bloom.from,
                 bloom.blur,
             ]
         };
         let usual = all(Moved::default());
         let first = [
-            1.0, 1.0, 1.0, 2.0, 5.0, 10.0, 0.1, 0.5, 0.5, 0.5, 3.0, 2.0, 0.0, 90.0, 0.0, 0.0, 0.0,
+            1.0, 1.0, 1.0, 2.0, 5.0, 10.0, 0.1, 0.5, 0.5, 0.5, 3.0, 2.0, 0.25, 0.0, 90.0, 0.0, 0.0,
+            0.0,
         ];
-        assert_eq!(usual[..17], first);
+        assert_eq!(usual[..18], first);
         for (at, of) in Of::ALL.into_iter().enumerate() {
             let by = match of {
-                Of::Invert => 0.25,
+                Of::Invert | Of::BloomFrom => 0.25,
                 _ if of.is_times() => 1.5,
                 _ => 120.0,
             };
@@ -491,6 +496,9 @@ mod tests {
         // There is nothing sharper than sharp.
         let sharper = Moved::at(&[one(Of::Blur, [-9.0; 2], 1.0, How::Again)], 0.0);
         assert_eq!(sharper.paint(&paint).blur, 0.0);
+        let shines = |by| Moved::at(&[one(Of::BloomFrom, [by; 2], 1.0, How::Again)], 0.0);
+        let from = |by| shines(by).paint(&paint).bloom.unwrap().from;
+        assert_eq!([from(-2.0), from(2.0)], [0.0, 1.0]);
     }
 
     #[test]

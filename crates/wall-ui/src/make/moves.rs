@@ -35,6 +35,7 @@ fn name(of: Of) -> &'static str {
         Of::ShadowHue => "Odtieň tieňa",
         Of::SecondShadowHue => "Odtieň druhého tieňa",
         Of::Bloom => "Žiara",
+        Of::BloomFrom => "Od akého svetla žiari",
     }
 }
 
@@ -44,7 +45,7 @@ fn means(of: Of) -> &'static str {
         Of::Right => "O koľko bodov je vpravo od svojho miesta. Záporné číslo je vľavo.",
         Of::Down => "O koľko bodov je pod svojím miestom. Záporné číslo je nad ním.",
         Of::Blur => "O koľko bodov viac, než má nastavené.",
-        Of::Invert => "O koľko percent viac, než má nastavené.",
+        Of::Invert | Of::BloomFrom => "O koľko percent viac, než má nastavené.",
         _ if of.is_times() => "V percentách toho, čo má nastavené.",
         _ => "O koľko stupňov ďalej, než má nastavené. Celý kruh má 360.",
     }
@@ -60,6 +61,7 @@ fn usual(of: Of) -> Move {
         Of::Brightness | Of::Contrast | Of::Saturation | Of::Bloom => (0.5, 1.0, How::Back),
         Of::Blur => (0.0, 20.0, How::Back),
         Of::Invert => (0.0, 1.0, How::Back),
+        Of::BloomFrom => (0.0, 0.3, How::Back),
         Of::Turn
         | Of::Hue
         | Of::TintHue
@@ -88,7 +90,7 @@ fn can(element: &Element, of: Of) -> bool {
         Of::GradientTurn => matches!(element.source, Source::Gradient(_)),
         Of::ShadowTurn | Of::ShadowHue => element.paint.shadow.is_some() || has_letters,
         Of::SecondShadowHue => element.paint.second_shadow.is_some(),
-        Of::Bloom => element.paint.bloom.is_some(),
+        Of::Bloom | Of::BloomFrom => element.paint.bloom.is_some(),
         _ => true,
     }
 }
@@ -181,7 +183,7 @@ fn OneMove(one: One, at: usize) -> impl IntoView {
             .for_each(|of| change(&|one| *one = usual(of)));
     };
     // People read percents.
-    let is_part = move || of.get().is_times() || of.get() == Of::Invert;
+    let is_part = move || of.get().is_times() || matches!(of.get(), Of::Invert | Of::BloomFrom);
     let by = move || if is_part() { PART } else { 1.0 };
     let title = move || format!("{}. pohyb", at + 1);
     view! {

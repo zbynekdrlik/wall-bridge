@@ -299,17 +299,21 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
         }
         "Bloom" => {
             only_all = false;
-            bloom(&mut seen, node, share.rest(), troubles);
+            bloom(&mut seen, node, share.rest());
         }
         "Vignette" => {
-            let [round, size] = [of("Roundness", 0.3), of("Size", 0.0)];
-            let middle = 1.0 - 0.45 * size - 0.29 * size * round - 0.112 * round;
-            let soft = 0.1 * of("Softness", 0.96);
+            only_all = false;
+            // With x and y from -1 to 1 in its frame so much is seen of it, from 0 to 1:
+            // 44 (1 - Softness) (((1 - x^2) (1 - y^2)) ^ (2 Roundness) - Size).
+            let steep = 44.0 * (1.0 - of("Softness", 0.96));
+            let to = 1.0 - of("Size", 0.0);
             paint.vignette = Some(Vignette {
-                from: (middle - soft).max(0.0),
-                to: middle + soft,
-                share: 1.0,
+                from: to - 1.0 / steep.max(0.01),
+                to,
+                share: share.rest(),
                 clears: true,
+                corners: (2.0 * of("Roundness", 0.3)).max(0.001),
+                at: seen.lay.framed(),
             });
         }
         // What they write or draw is an element of its own.
@@ -418,12 +422,9 @@ fn clear(node: Node, share: f32) -> Clear {
 }
 
 /// What it has of Arena's is in the pictures of it that were measured, see vstack#232.
-fn bloom(seen: &mut Seen, node: Node, share: f32, troubles: &mut Troubles) {
+fn bloom(seen: &mut Seen, node: Node, share: f32) {
     let read = |name, usual| Value::read(node, name, usual, [0.0, 1.0]);
     let [threshold, knee] = [read("Threshold", 0.9), read("Knee", 0.1)];
-    if threshold.goes.is_some() || knee.goes.is_some() {
-        note(troubles, "má žiaru, ktorej hranica sa hýbe, prevzatá stojí");
-    }
     let rounds = read("Iterations", 2.0).rest();
     let amount = read("Amount", 1.0);
     let from = (threshold.rest() - knee.rest()).clamp(0.0, 0.99);
@@ -433,11 +434,15 @@ fn bloom(seen: &mut Seen, node: Node, share: f32, troubles: &mut Troubles) {
     };
     let [one, other] = amount.ends().map(strong);
     let most = one.max(other);
-    if most < 0.01 {
+    if (..0.01).contains(&most) {
         return;
     }
     seen.moves
         .extend(amount.moves(Of::Bloom, |to| strong(to) / most));
+    let [starts, ends] = [&threshold, &knee].map(Value::rest);
+    let higher = threshold.moves(Of::BloomFrom, |to| to - starts);
+    let lower = knee.moves(Of::BloomFrom, |to| ends - to);
+    seen.moves.extend(higher.into_iter().chain(lower));
     let far = along(&GLOW, read("Gaussian", 0.5).rest());
     seen.paint.bloom = Some(Bloom {
         from,

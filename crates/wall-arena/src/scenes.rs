@@ -617,6 +617,10 @@ impl Reading<'_> {
         element.swells = of.layer.swells;
         element.paint = seen.paint.clone();
         longer(&mut element.paint, by);
+        if let Some(dark) = &mut element.paint.vignette {
+            let on = lay.on_what_is_left(dark.at);
+            dark.at = on.map(part);
+        }
         // Somebody pulls it up when it is needed.
         element.waits = most <= 0.0;
         if most > 0.0 {
@@ -746,6 +750,11 @@ fn rounded(number: f32) -> f32 {
     (number * 10.0).round() / 10.0
 }
 
+/// A part of something, as exactly as anybody could see it.
+fn part(number: f32) -> f32 {
+    (number * 10_000.0).round() / 10_000.0
+}
+
 fn said(words: wall_core::Words) -> &'static str {
     use wall_core::Words::*;
     match words {
@@ -812,13 +821,14 @@ fn shape(element: &mut Element, shown: &Shown, lay: &Lay) {
     if !(0.99..=1.01).contains(&lean) && !is_shape {
         element.fit = Fit::Stretch;
     }
-    let is_even = (left - right).abs() < 0.004 && (top - bottom).abs() < 0.004;
-    let is_one = left.max(right) < 0.004 || top.max(bottom) < 0.004;
+    let is_nothing = |part: f32| (0.0..0.004).contains(&part);
+    let is_even = is_nothing((left - right).abs()) && is_nothing((top - bottom).abs());
+    let is_one = is_nothing(left.max(right)) || is_nothing(top.max(bottom));
     // So it is cut anyway when it fills its place.
     if element.fit == Fit::Cover && is_even && is_one && !is_shape {
         return;
     }
-    element.crop = crop.map(|side| (side * 10_000.0).round() / 10_000.0);
+    element.crop = crop.map(part);
 }
 
 fn mixed(from: [u8; 3], to: [u8; 3], part: f32) -> [u8; 3] {

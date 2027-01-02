@@ -111,6 +111,54 @@ fn a_picture_that_fills_a_slice_is_on_its_panel() {
 }
 
 #[test]
+fn a_panel_beside_others_is_called_by_its_name() {
+    let on_three = |[left, top, width, height]: [i32; 4]| {
+        let stage = format!(
+            r#"
+size = [500, 100]
+output = [{{ name = "von", size = [500, 400] }}]
+[[panel]]
+name = "tretí"
+place = [0, 0, 50, 50]
+map = [300, 100, 200, 100]
+[[panel]]
+name = "druhý"
+place = [100, 0, 50, 50]
+map = [{left}, {top}, {width}, {height}]
+"#
+        );
+        let mut clip = Clip::new([0, 0], "a", file("a.mov", [200, 100]));
+        clip.effects = vec![onto(&["3"], 2)];
+        let stage = toml::from_str(&stage).unwrap();
+        on_stage(clip, &slices([1000, 400]), Some(&stage)).0
+    };
+    // On each side there is one that ends where this begins, or a point further.
+    for beside in [
+        [100, 100, 200, 100],
+        [100, 100, 201, 100],
+        [500, 100, 200, 100],
+        [499, 100, 200, 100],
+        [300, 0, 200, 100],
+        [300, 0, 200, 101],
+        [300, 200, 200, 100],
+        [300, 199, 200, 100],
+    ] {
+        assert_eq!(on_three(beside), on(&["tretí"]), "{beside:?}");
+    }
+    // A picture on the one would be seen on the other too.
+    for over in [
+        [100, 100, 220, 100],
+        [480, 100, 200, 100],
+        [300, 0, 200, 120],
+        [300, 180, 200, 100],
+        [350, 120, 50, 50],
+    ] {
+        let place = at([300.0, 100.0, 200.0, 100.0]);
+        assert_eq!(on_three(over), place, "{over:?}");
+    }
+}
+
+#[test]
 fn a_picture_in_several_slices_is_whole_on_each_of_their_panels() {
     let (both, notes) = film(&[onto(&["1", "2"], 2)]);
     assert!(notes.is_empty());

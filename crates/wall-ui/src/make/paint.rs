@@ -184,6 +184,7 @@ fn Palette(one: One) -> impl IntoView {
 #[component]
 fn Effects(one: One) -> impl IntoView {
     let blur = one.of(|one| one.paint.blur);
+    let goes_along = one.of(|one| one.paint.vignette.is_some_and(|it| it.corners > 0.0));
     let spills = one.of(|one| one.paint.spills);
     let is_spread = one.of(|one| {
         let paint = &one.paint;
@@ -271,13 +272,34 @@ fn Effects(one: One) -> impl IntoView {
             "Stmaviť okraje",
             |paint| paint.vignette.is_some(),
             |paint, on| {
-                let usual = Vignette { from: 0.6, to: 1.4, share: 0.7, clears: false };
+                let usual = Vignette {
+                    from: 0.6,
+                    to: 1.4,
+                    share: 0.7,
+                    clears: false,
+                    corners: 0.0,
+                    at: Vignette::SIDES,
+                };
                 paint.vignette = on.then_some(usual);
             },
             move || view! {
                 {percent(one, "Začína", 200.0, |it| it.vignette.as_mut().map(|it| &mut it.from))}
                 {percent(one, "Končí", 300.0, |it| it.vignette.as_mut().map(|it| &mut it.to))}
                 {percent(one, "Ako veľmi", 100.0, |it| it.vignette.as_mut().map(|it| &mut it.share))}
+                <Tick
+                    name="Ide popri stranách, nie v ovále"
+                    value=goes_along
+                    set=move |on| {
+                        one.change(|one| {
+                            one.paint.vignette.iter_mut().for_each(|it| along(it, on));
+                        })
+                    }
+                />
+                <Show when=move || goes_along.get()>
+                    {percent(one, "Zaoblenie rohov", 200.0, |it| {
+                        it.vignette.as_mut().map(|it| &mut it.corners)
+                    })}
+                </Show>
                 <Tick
                     name="Okraje sú priehľadné, nie čierne"
                     value=one.of(|one| one.paint.vignette.is_some_and(|it| it.clears))
@@ -290,6 +312,11 @@ fn Effects(one: One) -> impl IntoView {
             },
         )}
     }
+}
+
+/// Lets the dark go along the sides or in an oval. Each of them has its usual numbers.
+fn along(one: &mut Vignette, is: bool) {
+    (one.from, one.to, one.corners) = if is { (0.4, 1.0, 0.6) } else { (0.6, 1.4, 0.0) };
 }
 
 /// Something that is done to its picture, and its numbers when it is.

@@ -209,7 +209,7 @@ pub fn shape(
     let full = Ink::read(node, "Color", [255; 3]);
     let edge = Ink::read(node, "Outline Color", [29, 208, 255]);
     let width = reach * of("Outline", 0.1);
-    let has_outline = width > 0.1 && edge.alpha > 0.0;
+    let has_outline = (0.1..).contains(&width) && edge.alpha > 0.0;
     let hue = full.hue(Of::Hue).or_else(|| edge.hue(Of::Hue));
     let shown = |what, size, shape, share| Shown {
         what,
@@ -343,7 +343,7 @@ pub fn text(
         ),
     };
     if of("Animated", 0.0) == 1.0 {
-        note("má písmená, ktoré prichádzajú po jednom, prevzatý je celý text naraz");
+        note("má písmená, ktoré sa hýbu po jednom, prevzaté stoja");
     }
     let ink = Ink::read(node, "Color", [255; 3]);
     let border = Ink::read(node, "Outline Color", [255, 0, 0]);

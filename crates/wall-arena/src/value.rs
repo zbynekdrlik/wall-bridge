@@ -142,9 +142,8 @@ fn goes(one: Node, range: [f32; 2]) -> Option<Goes> {
         3 => How::Once,
         _ => How::Again,
     };
-    let speed = setting("Speed").filter(|speed| *speed > 0.0).unwrap_or(1.0);
-    let time = long(one, timeline)? / speed;
-    // Nobody can see how it goes when it is as quick as that.
+    let time = long(one, timeline)? / setting("Speed").unwrap_or(1.0);
+    // Nobody can see how it goes when it is as quick as that, and without any speed it stands still.
     if !(0.05..=86_400.0).contains(&time) {
         return None;
     }
@@ -391,6 +390,10 @@ mod tests {
         assert_eq!(one, wanted);
         // It is the same from behind.
         assert_eq!(number(&[("PlayDirection", 0.0)], &points), value);
+        // What goes there and back with such a way goes it four times.
+        let twice = number(&[("PlayMode", 1.0)], &points).goes.unwrap();
+        assert_eq!((twice.how, twice.time), (How::Back, 4.0));
+        assert!(!twice.path.is_empty());
         // Away from the middle it is another one.
         let points = [[0.0, 0.0, 33.0], [0.4, 1.0, 1.0], [1.0, 0.0, 1.0]];
         assert_eq!(
@@ -427,8 +430,9 @@ mod tests {
         assert_eq!(number(&[("PlayDirection", 1.0)], &[]), Value::of(20.0));
         let quick = number(&[("Speed", 2.0)], &[]);
         assert_eq!(quick.goes.unwrap().time, 2.0);
-        // So quick nobody sees it.
+        // So quick nobody sees it, and with no speed at all it stands where it is.
         assert_eq!(number(&[("Speed", 100.0)], &[]).goes, None);
+        assert_eq!(number(&[("Speed", 0.0)], &[]), Value::of(20.0));
     }
 
     #[test]

@@ -450,7 +450,13 @@ fn a_film_of_this_computer_that_is_none_says_so() {
         path
     };
     let (film, photo) = (put("nič.mov", b"nothing"), put("nič.png", b"nothing"));
-    assert_eq!(adopt(&kit, &[&film, &photo]), ["nič.mov", "nič.png"]);
+    let good = put(
+        "dobrý.png",
+        &self::film("color=red:s=40x20:d=0.04", "a.png"),
+    );
+    let names = adopt(&kit, &[&film, &photo, &good]);
+    assert_eq!(names, ["nič.mov", "nič.png", "dobrý.png"]);
+    // The good one is there, and what the others say stays.
     let troubles: Vec<(String, String)> = { kit.arriving().into_iter() }
         .map(|one| (one.file, one.trouble.unwrap()))
         .collect();

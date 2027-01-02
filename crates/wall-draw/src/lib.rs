@@ -19,7 +19,7 @@ mod upright;
 use form::Forms;
 use gpu_card::Card;
 use gradient::Gradients;
-use layers::{Blend, Composer, Cut, Form, Ground, Layer, LayerError, Picture, Share, Window};
+use layers::{Blend, Composer, Cut, Form, Ground, Layer, LayerError, Picture, Rim, Share, Window};
 use letters::{Letters, Room, Written};
 pub use live::{Live, Newest};
 use live::{Origin, Sources};
@@ -902,8 +902,26 @@ fn painted(paint: &Paint, seed: u32) -> layers::Look {
             seed,
         }),
         vignette: paint.vignette.map(|dark| layers::Vignette {
-            from: dark.from,
-            to: dark.to,
+            rim: match dark.corners > 0.0 {
+                true => Rim::Corners {
+                    power: dark.corners,
+                    less: 1.0 - dark.to,
+                    steep: 1.0 / (dark.to - dark.from).max(1e-3),
+                },
+                false => Rim::Oval {
+                    from: dark.from,
+                    to: dark.to,
+                },
+            },
+            at: {
+                let [left, top, right, bottom] = dark.at;
+                Cut {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                }
+            },
             share: dark.share,
             clears: dark.clears,
         }),

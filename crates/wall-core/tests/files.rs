@@ -185,6 +185,7 @@ place = [0.0, 1.0, 2.0, 3.0]
         "[element.paint.bloom]\nfrom = 0.75\nblur = 20.0\nshare = 2.5",
         "[element.paint.coarse]\nacross = 20.0\ndown = 10.0\nstep = 2.0\nwidth = 0.25",
         "[element.paint.vignette]\nfrom = 0.5\nto = 1.0\nshare = 1.0\nclears = true",
+        "[element.paint.vignette]\nfrom = -0.5\nto = 1.0\nshare = 1.0\ncorners = 0.75\nat = [-1.0, 0.0, 1.0, 1.0]",
         "[element.paint]\nblur = 4.0\nspills = true",
         "[element.paint.second_shadow]\nright = 2.0\ndown = 1.0\nblur = 4.0\ncolour = \"#ffffff\"\nshare = 0.5",
         "[element.paint.grain]\nacross = 20.0\ndown = 10.0",

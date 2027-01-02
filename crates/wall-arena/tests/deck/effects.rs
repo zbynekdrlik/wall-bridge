@@ -140,6 +140,14 @@ fn light_and_colour_become_as_much_as_arena_makes_them() {
         let ours = ((point - 0.5) * both.contrast + 0.5) * both.brightness;
         is_near(ours, 2.0 * (point + 0.1));
     }
+    let twice = painted(&[
+        effect("BrightnessContrast", 1.0, &[set("Contrast", -0.5)]),
+        effect("BrightnessContrast", 1.0, &[set("Contrast", -0.5)]),
+    ]);
+    is_near(
+        ((1.0 - 0.5) * twice.contrast + 0.5) * twice.brightness,
+        0.25,
+    );
     // So dark that nothing is left.
     let none = paint("BrightnessContrast", &[set("Contrast", -1)]);
     assert_eq!((none.brightness, none.contrast), (0.0, 1.0));
@@ -336,39 +344,77 @@ fn what_shines_goes_as_far_and_is_as_strong_as_it_was_measured() {
         ],
     );
     let (element, notes) = with(&[grows]);
-    assert_eq!(notes, ["má žiaru, ktorej hranica sa hýbe, prevzatá stojí"]);
-    let Some(Bloom { share, .. }) = element.paint.bloom else {
+    assert!(notes.is_empty());
+    let Some(Bloom { share, from, .. }) = element.paint.bloom else {
         panic!("{element:?}");
     };
     is_near(share, usual.share);
-    let [grows] = &element.moves[..] else {
+    // What begins to shine is what is as bright as it was where the knee begins.
+    is_near(from, 0.8);
+    let [grows, edge] = &element.moves[..] else {
         panic!("{element:?}");
     };
     assert_eq!((grows.of, grows.to, grows.time), (Of::Bloom, 1.0, 3.0));
     is_near(grows.from, 0.5_f32.powf(1.36));
+    assert_eq!((edge.of, edge.from, edge.time), (Of::BloomFrom, 0.0, 3.0));
+    is_near(edge.to, -0.1);
+    let higher = [moving("Threshold", [0.4, 0.6], 2.0)];
+    let (element, _) = with(&[effect("Bloom", 1.0, &higher)]);
+    let [edge] = &element.moves[..] else {
+        panic!("{element:?}");
+    };
+    is_near(element.paint.bloom.unwrap().from, 0.3);
+    is_near(edge.to, 0.2);
 }
 
 #[test]
 fn the_edge_of_a_dark_picture_is_where_it_was_measured() {
     let of = |settings: &[String]| paint("Vignette", settings).vignette.unwrap();
-    let ends = |Vignette {
-                    from,
-                    to,
-                    share,
-                    clears,
-                }: Vignette| {
-        // What is under it is seen there.
-        assert!(clears);
-        assert_eq!(share, 1.0);
-        [from, to]
-    };
-    let [from, to] = ends(of(&[]));
-    is_near(from, 1.0 - 0.112 * 0.3 - 0.096);
-    is_near(to, 1.0 - 0.112 * 0.3 + 0.096);
-    let all = [set("Roundness", 1), set("Size", 1), set("Softness", 0.5)];
-    let [from, to] = ends(of(&all));
-    is_near(from, 1.0 - 0.45 - 0.29 - 0.112 - 0.05);
-    is_near(to, 1.0 - 0.45 - 0.29 - 0.112 + 0.05);
+    let usual = of(&[]);
+    // What is under it is seen there.
+    assert!(usual.clears);
+    assert_eq!((usual.share, usual.at), (1.0, Vignette::SIDES));
+    is_near(usual.from, 1.0 - 1.0 / (44.0 * 0.04));
+    is_near(usual.to, 1.0);
+    is_near(usual.corners, 0.6);
+    let other = of(&[set("Roundness", 1), set("Size", 0.25), set("Softness", 0.5)]);
+    is_near(other.from, 0.75 - 1.0 / 22.0);
+    is_near(other.to, 0.75);
+    is_near(other.corners, 2.0);
+    // These take all of it away, or nearly all.
+    for (name, value) in [("Roundness", 0.0), ("Softness", 1.0)] {
+        let (element, notes) = with(&[effect("Vignette", 0.5, &[set(name, value)])]);
+        assert!(notes.is_empty());
+        let dark = element.paint.vignette.unwrap();
+        assert!(dark.corners > 0.0 && dark.from < dark.to, "{dark:?}");
+        assert_eq!(dark.share, 0.5);
+    }
+}
+
+#[test]
+fn the_edge_of_a_dark_picture_stays_where_its_frame_was() {
+    let dark = || effect("Vignette", 1.0, &[]);
+    let right_half = || effect("Crop", 1.0, &[set("Left", 100)]);
+    let moved = |settings: &[String]| pass("TransformEffect", settings);
+    let sides = |effects: &[String]| with(effects).0.paint.vignette.unwrap().at;
+    // What is cut after that is a part of it, and a mirror changes its sides.
+    let (cut, mirror) = (right_half(), effect("Flip", 1.0, &[]));
+    assert_eq!(sides(&[dark(), cut.clone()]), [-1.0, 0.0, 1.0, 1.0]);
+    let mirrored = [0.0, 0.0, 2.0, 1.0];
+    assert_eq!(sides(&[dark(), cut.clone(), mirror.clone()]), mirrored);
+    assert_eq!(sides(&[mirror, dark(), cut]), [-1.0, 0.0, 1.0, 1.0]);
+    // What is cut before is not of the frame either: that is as large as the clip.
+    assert_eq!(sides(&[right_half(), dark()]), [-1.0, 0.0, 1.0, 1.0]);
+    // Then the frame is the whole composition.
+    let right = moved(&[set("Position X", 100)]);
+    assert_eq!(sides(&[right, dark()]), [-2.5, -1.5, 2.5, 2.5]);
+    let quarter = moved(&[set("Rotation Z", 90), set("Position Y", 50)]);
+    assert_eq!(sides(&[quarter, dark()]), [-0.75, -4.5, 1.25, 5.5]);
+    // Not along the picture, or not always: then it is that of the picture.
+    let turned = moved(&[set("Rotation Z", 30)]);
+    assert_eq!(sides(&[turned, dark()]), Vignette::SIDES);
+    let goes = moved(&[moving("Position X", [0.0, 100.0], 3.0)]);
+    assert_eq!(sides(&[goes, dark()]), Vignette::SIDES);
 }
 
 #[test]
@@ -730,7 +776,7 @@ fn what_letters_do_that_ours_do_not_is_told() {
         let all = [&[set("Text", "A")], more].concat();
         text("a", "BlockTextGenerator", &all).2
     };
-    let comes = "má písmená, ktoré prichádzajú po jednom, prevzatý je celý text naraz";
+    let comes = "má písmená, ktoré sa hýbu po jednom, prevzaté stoja";
     assert_eq!(
         notes(&[set("Animated", 1)]),
         [format!("{comes}: „a“ v scéne „a“")]

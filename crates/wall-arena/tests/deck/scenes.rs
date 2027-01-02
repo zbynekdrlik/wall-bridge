@@ -157,6 +157,21 @@ fn a_layer_says_how_its_clips_come() {
         }
     );
     assert!(!of("bledne").swells);
+    // A group begins when one of its layers does.
+    for which in [0, 1] {
+        let layers = [0, 1].map(|at| Layer {
+            more: if at == which {
+                begins.clone()
+            } else {
+                String::new()
+            },
+            ..Layer::new("v skupine", Some(0))
+        });
+        let clips = [film([0, 0], "a"), film([1, 0], "b")];
+        let text = composition(&[group("Spolu", 1.0, &[])], &layers, &[], &clips);
+        let all = self::read(&text).show.layers;
+        assert_eq!((all.len(), all[0].begins), (1, true));
+    }
     // So large that nothing is beside it, and nothing of it is cut.
     assert_eq!(of("plne"), at("a", "a.mov", [0.0, -50.0, 1000.0, 500.0]),);
     let mut low = film([0, 0], "a");
@@ -175,6 +190,9 @@ fn a_clip_without_a_size_is_nothing() {
         let (scenes, _) = scenes(&[clip]);
         assert!(scenes.iter().all(|one| one.elements.is_empty()));
     }
+    let shape = draws("ShaperGenerator", &[set("Size", 0)]);
+    let (scenes, _) = scenes(&[Clip::new([0, 0], "a", shape)]);
+    assert!(scenes.iter().all(|one| one.elements.is_empty()));
 }
 
 #[test]
@@ -688,6 +706,23 @@ fn what_is_around_a_clip_is_done_with_it_too() {
 }
 
 #[test]
+fn letters_that_look_the_same_have_one_style() {
+    let text = |at, size: f32| {
+        let settings = [set("Text", "A"), set("Size", size), set("Outline Width", 1)];
+        Clip::new([0, at], "text", draws("TextGenerator", &settings))
+    };
+    let (found, read) = scenes(&[text(0, 1.0), text(1, 2.0), text(2, 1.0)]);
+    let styles: Vec<_> = { found.iter() }
+        .map(|one| one.elements[0].style.clone().unwrap())
+        .collect();
+    assert_eq!(styles[0], styles[2]);
+    assert_eq!(read.letters.len(), 2);
+    let of = |at: usize| &read.letters[&styles[at]];
+    let sizes = [0, 1].map(|at| (of(at).size, of(at).outline.unwrap().width));
+    assert_eq!(sizes, [(128.0, 6.0), (256.0, 12.0)]);
+}
+
+#[test]
 fn an_effect_that_writes_is_a_text_of_its_own() {
     let words = |text: &str| [set("Text", text), set("Size", 0.5), set("Line Width", 300)];
     let mut clip = film([0, 0], "a");
@@ -776,6 +811,11 @@ fn a_shape_is_as_large_as_the_width_of_its_clip_says() {
         Some(Place::from([442.3, 150.0, 115.5, 100.0]))
     );
     assert_eq!((hexagon.crop, hexagon.paint.share), ([0.0; 4], 1.0));
+    // One that nothing moves ends at its clip too.
+    let wide = [clear, set("Type", 3), set("Scale", 1.9)];
+    let cut = of(&wide, &[]);
+    assert_eq!(cut.place, Some(Place::from([310.0, 50.0, 380.0, 300.0])));
+    assert_eq!(cut.crop, [0.0, 0.1053, 0.0, 0.1053]);
 }
 
 #[test]

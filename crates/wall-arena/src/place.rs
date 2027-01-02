@@ -3,10 +3,12 @@
 //! clip has come to its place the whole composition. Nothing is seen outside of it.
 
 use crate::value::{Goes, Value};
-use wall_core::{Flip, Move, Of, Place};
+use wall_core::{Flip, Move, Of, Place, Vignette};
 
 /// So many points make no difference.
 const NEAR: f32 = 1.5;
+/// And so many when two of them come together.
+const TWICE: f32 = 3.0;
 /// As many degrees.
 const LEVEL: f32 = 0.05;
 /// A way around a point is made of so many straight parts.
@@ -462,10 +464,49 @@ impl Lay {
         self.crop
     }
 
+    /// Where the sides of its frame are on its own picture, in parts of all of it. When they are not along those
+    /// of the picture or do not stay there, they are its own.
+    pub fn framed(&self) -> [f32; 4] {
+        if quarters(self.turn).is_none() || !self.sways.is_empty() {
+            return Vignette::SIDES;
+        }
+        let [left, top, right, bottom] = around(self.frame);
+        let own = |corner: [f32; 2]| {
+            let corner = pairs(corner, self.middle, |side, by| side - by);
+            let corner = turned(corner, -self.turn);
+            [0, 1].map(|side| {
+                let [first, last] = [self.crop[side], self.crop[side + 2]];
+                let part = corner[side] / self.size[side];
+                let part = 0.5 + if self.flip[side] { -part } else { part };
+                first + part * (1.0 - first - last)
+            })
+        };
+        let (one, other) = (own([left, top]), own([right, bottom]));
+        let [first, last] = [pairs(one, other, f32::min), pairs(one, other, f32::max)];
+        [first[0], first[1], last[0], last[1]]
+    }
+
+    /// The same sides on what is left of the picture, as it is seen.
+    pub fn on_what_is_left(&self, sides: [f32; 4]) -> [f32; 4] {
+        let on = |at: usize| {
+            let (side, is_first) = (at % 2, at < 2);
+            // In a mirror its left is that of the right one.
+            let own = if self.flip[side] == is_first {
+                side + 2
+            } else {
+                side
+            };
+            let [first, last] = [self.crop[side], self.crop[side + 2]];
+            let part = (sides[own] - first) / (1.0 - first - last);
+            if self.flip[side] { 1.0 - part } else { part }
+        };
+        [0, 1, 2, 3].map(on)
+    }
+
     /// Whether its picture covers all of its frame and nothing of it moves.
     pub fn fills_its_frame(&self) -> bool {
         let (reach, frame) = (self.reach(), around(self.frame));
-        let is_near = |(one, other): (&f32, &f32)| (one - other).abs() <= 2.0 * NEAR;
+        let is_near = |(one, other): (&f32, &f32)| (one - other).abs() <= TWICE;
         self.sways.is_empty() && reach.iter().zip(&frame).all(is_near)
     }
 
@@ -592,6 +633,17 @@ mod tests {
             ..turn(90.0)
         });
         is_at(&lay, [350.0, 250.0, 200.0, 100.0], 90.0);
+    }
+
+    #[test]
+    fn what_grows_beyond_a_box_cannot_be_cut_there() {
+        let mut lay = lay();
+        lay.shift(&Shift {
+            size: swaying(1.0, 3.0),
+            ..Shift::default()
+        });
+        assert_eq!(lay.cut([-310.0, -160.0, 310.0, 160.0]), Ok(()));
+        assert!(lay.cut([-290.0, -160.0, 290.0, 160.0]).is_err());
     }
 
     #[test]

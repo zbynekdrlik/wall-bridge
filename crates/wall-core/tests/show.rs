@@ -160,6 +160,8 @@ fn a_number_that_nobody_can_draw_with_is_wrong() {
         to: 1.0,
         share: 0.5,
         clears: true,
+        corners: 0.0,
+        at: Vignette::SIDES,
     };
     let is_wrong = |paint: Paint| {
         let element = Element {
@@ -235,6 +237,30 @@ fn a_number_that_nobody_can_draw_with_is_wrong() {
     assert!(paints(2.0).into_iter().all(|paint| !is_wrong(paint)));
     for bad in [-0.1, f32::NAN, f32::INFINITY, 20_000.0] {
         assert!(paints(bad).into_iter().all(is_wrong), "{bad}");
+    }
+    // Along the sides it can begin before the middle.
+    let along = |corners: f32, from: f32, left: f32| Paint {
+        vignette: Some(Vignette {
+            from,
+            corners,
+            at: [left, 0.0, 1.0, 1.0],
+            ..dark
+        }),
+        ..plain.clone()
+    };
+    assert!(!is_wrong(along(0.6, -3.0, -2.0)));
+    assert!(is_wrong(along(0.0, -3.0, -2.0)));
+    for (corners, from, left) in [
+        (-0.6, 0.0, 0.0),
+        (f32::NAN, 0.0, 0.0),
+        (0.6, -2_000.0, 0.0),
+        (0.6, 0.0, f32::NAN),
+        (0.6, 0.0, -2_000.0),
+    ] {
+        assert!(
+            is_wrong(along(corners, from, left)),
+            "{corners} {from} {left}"
+        );
     }
     for bad in [-20_000.0, f32::NAN, 20_000.0] {
         for (right, down) in [(bad, 0.0), (0.0, bad)] {

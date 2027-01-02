@@ -161,6 +161,28 @@ pub struct Vignette {
     /// What is under it is seen there, instead of black.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clears: bool,
+    /// Without it this is an oval. With it, it goes along the sides and has round corners: 0.6 is usual, and the
+    /// smaller the number, the closer it keeps to the sides. Then `from` can be less than 0, and the middle is
+    /// darker too.
+    #[serde(default, skip_serializing_if = "is_usual")]
+    pub corners: f32,
+    /// Where its sides are: left, top, right and bottom, in parts of what is seen of the picture. They lie
+    /// beyond it when the picture was larger and is cut.
+    #[serde(default = "sides", skip_serializing_if = "are_its_sides")]
+    pub at: [f32; 4],
+}
+
+impl Vignette {
+    /// Those of the picture itself.
+    pub const SIDES: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+}
+
+fn sides() -> [f32; 4] {
+    Vignette::SIDES
+}
+
+fn are_its_sides(at: &[f32; 4]) -> bool {
+    *at == Vignette::SIDES
 }
 
 impl Paint {
@@ -208,7 +230,12 @@ impl Paint {
             && grain.is_none_or(|one| {
                 long(&[one.across, one.down]) && part(one.grey) && times(&[one.light])
             })
-            && vignette.is_none_or(|one| times(&[one.from, one.to, one.share]))
+            && vignette.is_none_or(|one| {
+                let least = if one.corners > 0.0 { -BRIGHTEST } else { 0.0 };
+                all(&[one.from, one.to], least, BRIGHTEST)
+                    && times(&[one.share, one.corners])
+                    && all(&one.at, -BRIGHTEST, BRIGHTEST)
+            })
             && shadow.iter().chain(second_shadow).all(|one| {
                 let way = [one.right, one.down];
                 times(&[one.share]) && long(&[one.blur]) && all(&way, -FARTHEST, FARTHEST)

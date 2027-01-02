@@ -405,6 +405,8 @@ fn a_vignette_is_dark_or_clear() {
             to: 1.0,
             share: 1.0,
             clears,
+            corners: 0.0,
+            at: Vignette::SIDES,
         });
         let (still, _) = still(&[green, red]);
         near(still.pixel(1290, 180), RED, 1);
@@ -412,6 +414,52 @@ fn a_vignette_is_dark_or_clear() {
     };
     near(corner(false), BLACK, 1);
     near(corner(true), GREEN, 1);
+}
+
+/// Measured in Arena: with x and y from -1 to 1 in the box of its Vignette, so much is left of a picture.
+fn left_by_arena(x: f32, y: f32) -> f32 {
+    let (roundness, size, softness) = (0.3_f32, 0.1, 0.96);
+    let p = (1.0 - x * x) * (1.0 - y * y);
+    (44.0 * (1.0 - softness) * (p.max(0.0).powf(2.0 * roundness) - size)).clamp(0.0, 1.0)
+}
+
+#[test]
+fn a_vignette_along_the_sides_is_that_of_arena_also_of_a_picture_that_is_cut() {
+    let mut red = element(
+        "a",
+        Source::Colour(Colour([255, 0, 0])),
+        [1000.0, 0.0, 400.0, 360.0],
+    );
+    let dark = Vignette {
+        from: 0.9 - 1.0 / (44.0 * 0.04),
+        to: 0.9,
+        share: 1.0,
+        clears: false,
+        corners: 0.6,
+        at: Vignette::SIDES,
+    };
+    // The whole box, and the right half of one that begins 400 points further to the left.
+    for (left, wide, at) in [
+        (1000.0, 400.0, Vignette::SIDES),
+        (600.0, 800.0, [-1.0, 0.0, 1.0, 1.0]),
+    ] {
+        red.paint.vignette = Some(Vignette { at, ..dark });
+        let (still, _) = still(std::slice::from_ref(&red));
+        for (x, y) in [
+            (1200, 180),
+            (1020, 180),
+            (1350, 180),
+            (1390, 180),
+            (1200, 20),
+            (1375, 30),
+            (1395, 5),
+        ] {
+            let across = (x as f32 + 0.5 - left) / wide * 2.0 - 1.0;
+            let down = (y as f32 + 0.5) / 180.0 - 1.0;
+            let wanted = (255.0 * left_by_arena(across, down)).round() as u8;
+            near(still.pixel(x, y), [wanted, 0, 0, 255], 2);
+        }
+    }
 }
 
 #[test]
@@ -2343,6 +2391,13 @@ fn a_layer_can_mix_only_with_itself() {
     let half = seen("=hore", 0.5);
     near(half[0], [128, 128, 0, 255], 2);
     near(half[1], [128, 0, 255, 255], 2);
+    // Also when there is nothing else in it.
+    let mut wall = Layered::new(&card, &hall(), media.path(), &["dole", "=hore"]);
+    wall.go("dole", &[colour("dole", GREEN, ALL)], 0.0);
+    let mut alone = colour("a", RED, FIRST);
+    alone.blend = Blend::Add;
+    wall.go("hore", &[alone], 0.0);
+    assert_eq!(screens(&wall.draw(9.0))[0], RED);
 }
 
 #[test]

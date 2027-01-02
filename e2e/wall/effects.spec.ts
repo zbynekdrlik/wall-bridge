@@ -177,6 +177,8 @@ test("edges become clear or dark, what is blurred goes beyond them, and a shadow
   await slide("Končí", "100");
   await slide("Ako veľmi", "100");
   await expectColour(page, under(page), [0, 0, 0], CORNER);
+  await look.getByLabel("Ide popri stranách, nie v ovále").check();
+  await slide("Zaoblenie rohov", "80");
   await look.getByLabel("Okraje sú priehľadné, nie čierne").check();
   await expectColour(page, under(page), GREEN, CORNER);
   await expectColour(page, under(page), RED, [0.5, 0.5]);
@@ -198,7 +200,7 @@ test("edges become clear or dark, what is blurred goes beyond them, and a shadow
   expect(paint).toMatchObject({
     blur: 20,
     spills: true,
-    vignette: { to: 1, share: 1, clears: true },
+    vignette: { from: 0.4, to: 1, share: 1, clears: true, corners: 0.8 },
     shadow: { down: 6 },
     second_shadow: { down: 30 },
   });
