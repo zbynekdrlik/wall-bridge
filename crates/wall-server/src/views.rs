@@ -2,7 +2,7 @@
 
 use crate::ndi::Senders;
 use crate::owner;
-use crate::stills::Asked;
+use crate::stills::{Ask, Asked};
 use crate::store::Book;
 use axum::body::Bytes;
 use gpu_card::Still;
@@ -27,18 +27,14 @@ const PATIENCE: Duration = Duration::from_secs(60);
 #[derive(Clone)]
 pub struct Views {
     wall: mpsc::Sender<oneshot::Sender<Still>>,
-    stills: mpsc::Sender<Asked>,
+    stills: Ask,
     pub senders: Senders,
     /// The last one of the wall.
     last: Arc<tokio::sync::Mutex<Option<(Instant, Bytes)>>>,
 }
 
 impl Views {
-    pub fn new(
-        wall: mpsc::Sender<oneshot::Sender<Still>>,
-        stills: mpsc::Sender<Asked>,
-        senders: Senders,
-    ) -> Views {
+    pub fn new(wall: mpsc::Sender<oneshot::Sender<Still>>, stills: Ask, senders: Senders) -> Views {
         Views {
             wall,
             stills,
@@ -156,7 +152,7 @@ impl Views {
             at,
             who,
         };
-        let asked = self.stills.send(asked).await;
+        let asked = self.stills.send(Some(asked)).await;
         asked.map_err(|_| unavailable("nobody draws stills"))?;
         let still = timeout(PATIENCE, still).await.ok().and_then(Result::ok);
         let (still, is_whole) = still.ok_or_else(|| unavailable("no still could be drawn"))?;

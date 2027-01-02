@@ -5,7 +5,7 @@ use gpu_card::Still;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::thread;
+use std::thread::{self, JoinHandle};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
 use wall_core::{Layout, Look, Scene};
@@ -26,20 +26,23 @@ pub struct Asked {
     pub who: oneshot::Sender<(Still, bool)>,
 }
 
-/// It ends when nobody can ask any more.
+/// Where stills are asked for. Nothing ends it.
+pub type Ask = mpsc::Sender<Option<Asked>>;
+
+/// It is to be waited for when the program ends: until then it has a card open.
 pub fn start(
     card: Option<String>,
     media: PathBuf,
     fonts: PathBuf,
-) -> io::Result<mpsc::Sender<Asked>> {
-    let (ask, mut asked) = mpsc::channel::<Asked>(64);
+) -> io::Result<(Ask, JoinHandle<()>)> {
+    let (ask, mut asked) = mpsc::channel::<Option<Asked>>(64);
     let open = move |view: &Arc<Layout>| {
         let card = crate::card(card.as_deref()).map_err(|why| why.to_string())?;
         Stills::new(&card, view, &media, &fonts)
     };
     let work = move || {
         let mut stills: Option<Stills> = None;
-        while let Some(asked) = asked.blocking_recv() {
+        while let Some(Some(asked)) = asked.blocking_recv() {
             let Asked {
                 what,
                 layout,
@@ -85,6 +88,6 @@ pub fn start(
             }
         }
     };
-    thread::Builder::new().name("stills".into()).spawn(work)?;
-    Ok(ask)
+    let thread = thread::Builder::new().name("stills".into()).spawn(work)?;
+    Ok((ask, thread))
 }

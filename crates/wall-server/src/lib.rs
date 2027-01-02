@@ -146,7 +146,7 @@ pub async fn run(
         };
         thread::Builder::new().name("wall".into()).spawn(work)?
     };
-    let stills = stills::start(config.card.clone(), media, fonts)?;
+    let (stills, drawn_stills) = stills::start(config.card.clone(), media, fonts)?;
 
     let films = Films::new(&store, config.ffmpeg.clone(), config.keep_free_gb)?;
     let films = Arc::new(films);
@@ -163,7 +163,7 @@ pub async fn run(
     let silent = lines.silent.subscribe();
     let behind = Behind {
         films: films.clone(),
-        views: Views::new(pictures, stills, senders),
+        views: Views::new(pictures, stills.clone(), senders),
         rig: Rig::new(&config, programs, silent, is_on.clone(), pulse, https),
         end: Arc::new(Mutex::new(Some(end))),
         name: config.tls.as_ref().map(|tls| tls.name.clone()),
@@ -226,7 +226,10 @@ pub async fn run(
     // With this nobody gives orders any more, and so the wall ends: first the picture that is being sent, and
     // then the source.
     doors.end();
-    let joined = tokio::task::spawn_blocking(move || wall.join()).await;
+    // Pages may still be connected and ask.
+    let _ = stills.send(None).await;
+    let join = move || wall.join().and(drawn_stills.join());
+    let joined = tokio::task::spawn_blocking(join).await;
     let joined = joined.ok().and_then(Result::ok);
     let done = done.and(joined.context("the wall did not end well"));
     info!(?done, "the wall ends");
