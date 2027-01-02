@@ -29,7 +29,7 @@ fn layer(key: &str) -> Layer {
     Layer {
         key: key.into(),
         name: key.to_uppercase(),
-        aside: false,
+        ..Layer::default()
     }
 }
 

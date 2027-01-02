@@ -249,11 +249,8 @@ mod tests {
         let layer = |key: &str| wall_api::Playing {
             key: key.into(),
             name: key.into(),
-            aside: false,
-            on: None,
-            coming: None,
             share: 1.0,
-            faded: Default::default(),
+            ..wall_api::Playing::default()
         };
         state.layers = vec![layer(""), layer("hore")];
         let of = |state: &State| mark(state, at("2027-01-03"), &state.scenes[2]);

@@ -853,7 +853,7 @@ fn cropped(element: &Element, place: &Place, [width, height]: [f32; 2]) -> (Plac
     (place, cut)
 }
 
-/// Where a picture of this size lies, and the part of it that is seen. It is never stretched.
+/// Where a picture of this size lies, and the part of it that is seen.
 fn fit(fit: Fit, place: &Place, [width, height]: [f32; 2]) -> (Place, Cut) {
     let scales = [place.width / width, place.height / height];
     match fit {
@@ -881,6 +881,7 @@ fn fit(fit: Fit, place: &Place, [width, height]: [f32; 2]) -> (Place, Cut) {
             };
             (place, Cut::default())
         }
+        Fit::Stretch => (*place, Cut::default()),
     }
 }
 

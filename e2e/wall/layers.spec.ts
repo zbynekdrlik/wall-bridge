@@ -210,3 +210,49 @@ test("an element shows a layer that no panel has", async ({ page }) => {
   const done = await page.request.post("/api/v1/command", { data: { name: "change", args } });
   expect(done.ok(), await done.text()).toBe(true);
 });
+
+test("a layer begins by itself and goes on to its next scene", async ({ page }) => {
+  await page.goto("/");
+  await press(page, "Scény");
+  await press(page, "+ Nová vrstva");
+  await layers(page).getByLabel("Meno vrstvy").fill("Pozadie");
+  await layers(page).getByLabel("Meno vrstvy").press("Tab");
+  await layers(page).getByLabel("Jej prvá scéna príde sama, keď sa stena zapne").check();
+  const every = layers(page).getByLabel("Ďalšia scéna príde sama po sekundách, 0 je nikdy");
+  await expect(every).toHaveValue("0");
+  // A scene takes a second to come, and then it is to be seen for a while.
+  await every.fill("3");
+  await every.press("Tab");
+  await makeScene(page, "Zelená", "Pozadie");
+  await makeScene(page, "Čierna", "Pozadie");
+  await page.getByRole("region", { name: "Prvok", exact: true }).getByLabel("Farba", { exact: true }).fill("#000000");
+  await save(page);
+
+  await press(page, "Naživo");
+  await expect(lane(page, "Pozadie")).toContainText("ďalšia scéna príde sama po 3 s");
+  for (const on of [false, true]) {
+    const done = await page.request.post("/api/v1/command", { data: { name: "turn", args: { on } } });
+    expect(done.ok(), await done.text()).toBe(true);
+  }
+  await expectColour(page, onTheWall, GREEN);
+  await expectColour(page, onTheWall, BLACK);
+  await expectColour(page, onTheWall, GREEN);
+
+  // And no more when somebody says so.
+  await press(page, "Scény");
+  await every.fill("0");
+  await every.press("Tab");
+  await save(page);
+  await expect.poll(async () => (await state(page)).layers[1].every).toBeUndefined();
+  await press(page, "Naživo");
+  await lane(page, "Pozadie").getByRole("button", { name: "Zhasnúť" }).click();
+  await expect.poll(async () => (await layer(page, "Pozadie")).on).toBeNull();
+
+  const { scenes, layers: now } = await state(page);
+  const mine = scenes.filter((one: { scene: { name: string } }) => ["Zelená", "Čierna"].includes(one.scene.name));
+  const gone = mine.map(({ key, scene }: { key: string; scene: object }) => [key, { was: scene }]);
+  const was = [{ key: now[1].key, name: "Pozadie", begins: true }];
+  const args = { scenes: Object.fromEntries(gone), layers: { was } };
+  const done = await page.request.post("/api/v1/command", { data: { name: "change", args } });
+  expect(done.ok(), await done.text()).toBe(true);
+});

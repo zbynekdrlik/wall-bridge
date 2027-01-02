@@ -1803,6 +1803,41 @@ fn a_layer_that_no_panel_shows_is_seen_through_an_element_of_another_one() {
     server.end();
 }
 
+#[test]
+fn a_layer_begins_by_itself_and_goes_on_to_its_next_scene() {
+    let dir = folder_with_layers();
+    let show = "[[layer]]\nkey = \"mena\"\nname = \"Mená\"\nbegins = true\nevery = 1\n\
+         [[layer]]\nkey = \"loga\"\nname = \"Logá\"\n";
+    fs::write(dir.path().join("show.toml"), show).unwrap();
+    let server = Server::start(dir.path());
+    // The program itself began, and nothing was there before: that is not for it to change.
+    let mena = || server.state()["layers"][1].clone();
+    assert_eq!(
+        (&mena()["begins"], &mena()["every"]),
+        (&json!(true), &json!(1))
+    );
+    assert_eq!(
+        (&mena()["on"], &mena()["coming"]),
+        (&json!(null), &json!(null))
+    );
+    for on in [false, true] {
+        server.done("turn", json!({"on": on}));
+    }
+    // One after the other, and after the last one the first. The other layer waits for somebody.
+    for colour in [GREEN, RED, GREEN] {
+        until_it_is(&server, [colour, BLACK, BLACK]);
+    }
+    // What somebody has put out stays so.
+    server.done("clear", json!({"layer": "mena", "time": 0.0}));
+    until_it_is(&server, [BLACK, BLACK, BLACK]);
+    sleep(Duration::from_millis(1500));
+    assert_eq!(
+        (&mena()["on"], &mena()["coming"]),
+        (&json!(null), &json!(null))
+    );
+    server.end();
+}
+
 /// Somebody took the layer away in a file, so the scene is under all layers.
 #[test]
 fn a_scene_of_a_layer_that_is_gone_is_in_the_picture_of_those_in_none() {

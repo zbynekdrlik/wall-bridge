@@ -466,7 +466,7 @@ fn layer(key: &str, name: &str) -> Layer {
     Layer {
         key: key.into(),
         name: name.into(),
-        aside: false,
+        ..Layer::default()
     }
 }
 
@@ -596,4 +596,10 @@ fn layers_have_keys_and_names_of_their_own() {
         let found = wrong(&layers).unwrap();
         assert!(found.contains(what), "{found}");
     }
+    let every = |seconds| Layer {
+        every: Some(seconds),
+        ..layer("a", "A")
+    };
+    assert_eq!(wrong(&[every(1)]), None);
+    assert!(wrong(&[every(0)]).unwrap().contains("po 0 sekundách"));
 }

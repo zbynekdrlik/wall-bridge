@@ -13,7 +13,7 @@ pub fn lanes(layers: &[Layer]) -> Vec<Layer> {
     let ground = Layer {
         key: String::new(),
         name: GROUND.into(),
-        aside: false,
+        ..Layer::default()
     };
     layers.iter().rev().cloned().chain([ground]).collect()
 }
@@ -130,7 +130,7 @@ mod tests {
         let layer = |key: &str, name: &str| Layer {
             key: key.into(),
             name: name.into(),
-            aside: false,
+            ..Layer::default()
         };
         let of = |made: &[Layer]| lanes(made).into_iter().map(|one| (one.key, one.name));
         let ground = (String::new(), GROUND.to_owned());

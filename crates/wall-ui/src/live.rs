@@ -223,7 +223,13 @@ fn Lanes() -> impl IntoView {
     let is_on = move |key: &str| on.with(|on| on.iter().flatten().any(|on| on == key));
     let press = move |scene| page.remote.send(Command::Start { scene, day: None });
     let lane = move |layer: Layer| {
-        let Layer { key, name, aside } = layer.clone();
+        let Layer {
+            key,
+            name,
+            aside,
+            every,
+            ..
+        } = layer.clone();
         let label = format!("Vrstva {name}");
         let heading = move || match is_split.get() {
             Some(true) => name.clone(),
@@ -234,6 +240,10 @@ fn Lanes() -> impl IntoView {
                 <div class="lane-head">
                     <h2 class="lane-name">
                         {heading} {aside.then(|| view! { <small>" ukazujú ju len iné vrstvy"</small> })}
+                        {every
+                            .map(|every| {
+                                view! { <small>{format!(" ďalšia scéna príde sama po {every} s")}</small> }
+                            })}
                     </h2>
                     <LayerFader layer />
                 </div>
@@ -244,7 +254,7 @@ fn Lanes() -> impl IntoView {
     view! {
         <For
             each=move || shown.get().unwrap_or_default()
-            key=|one| (one.key.clone(), one.name.clone(), one.aside)
+            key=|one| (one.key.clone(), one.name.clone(), one.aside, one.every)
             children=lane
         />
     }

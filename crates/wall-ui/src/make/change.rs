@@ -349,7 +349,7 @@ impl Making {
         layers.push(Layer {
             key,
             name,
-            aside: false,
+            ..Layer::default()
         });
     }
 
@@ -362,11 +362,10 @@ impl Making {
         }
     }
 
-    /// Whether no panel shows it.
-    pub fn put_layer_aside(&mut self, key: &str, aside: bool) {
+    pub fn set_layer(&mut self, key: &str, set: impl FnOnce(&mut Layer)) {
         let mut layers = self.show.layers.iter_mut();
         if let Some(layer) = layers.find(|one| one.key == key) {
-            layer.aside = aside;
+            set(layer);
         }
     }
 
@@ -810,17 +809,13 @@ mod tests {
     /// Puts a scene on the wall, in front of what is there.
     fn put_on(state: &mut State, scene: &str) {
         state.layers.push(wall_api::Playing {
-            key: String::new(),
-            name: String::new(),
-            aside: false,
             on: Some(wall_api::On {
                 scene: scene.into(),
                 day: "2027-01-03".parse().unwrap(),
                 is_behind: false,
             }),
-            coming: None,
             share: 1.0,
-            faded: BTreeMap::new(),
+            ..wall_api::Playing::default()
         });
     }
 
@@ -980,8 +975,8 @@ mod tests {
             let key = now.show.layers.last().unwrap().key.clone();
             now.name_layer(&key, name.into());
         }
-        now.put_layer_aside("vrstva-1", true);
-        now.put_layer_aside("nie", true);
+        now.set_layer("vrstva-1", |layer| layer.aside = true);
+        now.set_layer("nie", |layer| layer.aside = true);
         let aside: Vec<bool> = now.show.layers.iter().map(|one| one.aside).collect();
         assert_eq!(aside, [true, false, false]);
         let of = |now: &Making, scene: &str| -> Vec<String> {

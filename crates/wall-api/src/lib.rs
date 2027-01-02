@@ -101,7 +101,7 @@ pub struct On {
 }
 
 /// A layer and what is in it now.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Playing {
     pub key: String,
@@ -109,6 +109,12 @@ pub struct Playing {
     /// No panel shows it, only elements of other layers do.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub aside: bool,
+    /// Its first scene comes by itself when somebody turns the wall on and nothing was in the layer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub begins: bool,
+    /// After so many seconds its next scene comes by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<u16>,
     pub on: Option<On>,
     pub coming: Option<String>,
     /// Where its fader is, from 0 to 1.
@@ -331,6 +337,8 @@ impl State {
             key: one.key.clone(),
             name: one.name.clone(),
             aside: one.aside,
+            begins: one.begins,
+            every: one.every,
         });
         layers.collect()
     }

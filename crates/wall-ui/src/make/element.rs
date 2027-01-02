@@ -569,7 +569,11 @@ fn On(one: One) -> impl IntoView {
 
 #[component]
 fn Paint(one: One) -> impl IntoView {
-    const FITS: &[(Fit, &str)] = &[(Fit::Cover, "Vyplniť a orezať"), (Fit::Whole, "Celý obraz")];
+    const FITS: &[(Fit, &str)] = &[
+        (Fit::Cover, "Vyplniť a orezať"),
+        (Fit::Whole, "Celý obraz"),
+        (Fit::Stretch, "Roztiahnuť"),
+    ];
     let is_picture = one.of(|one| {
         matches!(
             one.source,

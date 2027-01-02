@@ -14,7 +14,7 @@ pub struct Show {
 }
 
 /// Scenes of different layers are on the wall at the same time, one of each.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Layer {
@@ -24,6 +24,13 @@ pub struct Layer {
     /// No panel shows it. It is there for the elements of other layers that show its picture.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub aside: bool,
+    /// Its first scene comes by itself when somebody turns the wall on, or gives it to this show, and
+    /// nothing was in the layer before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub begins: bool,
+    /// After so many seconds its next scene comes by itself, and after the last one the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<u16>,
 }
 
 /// Where a layer is among these, from back to front. The scenes that are in none are behind them all.
@@ -76,19 +83,25 @@ impl Layer {
     pub fn wrong(layers: &[Layer]) -> Option<String> {
         let mut keys = BTreeSet::new();
         let mut names = BTreeSet::new();
-        layers.iter().find_map(|Layer { key, name, .. }| {
-            if !is_key(key) {
-                Some(format!("vrstva nemôže mať kľúč „{key}“"))
-            } else if name.trim().is_empty() {
-                Some("vrstva nemá meno".into())
-            } else if !keys.insert(key) {
-                Some(format!("dve vrstvy majú kľúč „{key}“"))
-            } else if !names.insert(name) {
-                Some(format!("dve vrstvy sa volajú „{name}“"))
-            } else {
-                None
-            }
-        })
+        layers.iter().find_map(
+            |Layer {
+                 key, name, every, ..
+             }| {
+                if !is_key(key) {
+                    Some(format!("vrstva nemôže mať kľúč „{key}“"))
+                } else if name.trim().is_empty() {
+                    Some("vrstva nemá meno".into())
+                } else if !keys.insert(key) {
+                    Some(format!("dve vrstvy majú kľúč „{key}“"))
+                } else if !names.insert(name) {
+                    Some(format!("dve vrstvy sa volajú „{name}“"))
+                } else if *every == Some(0) {
+                    Some(format!("vrstva „{name}“ nemôže ísť ďalej po 0 sekundách"))
+                } else {
+                    None
+                }
+            },
+        )
     }
 }
 

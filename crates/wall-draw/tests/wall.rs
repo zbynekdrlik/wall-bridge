@@ -204,7 +204,7 @@ fn elements_lie_over_each_other_where_they_say() {
 }
 
 #[test]
-fn a_picture_fills_its_place_or_is_seen_whole_but_is_never_stretched() {
+fn a_picture_fills_its_place_or_is_seen_whole_or_is_stretched() {
     // Twice as wide as high, into squares: half of it is cut off, or a quarter is empty at both ends.
     let filled = film("filled", "still.png", [0.0, 0.0, 200.0, 200.0]);
     let mut whole = film("whole", "still.png", [300.0, 0.0, 200.0, 200.0]);
@@ -212,7 +212,10 @@ fn a_picture_fills_its_place_or_is_seen_whole_but_is_never_stretched() {
     let mut high = film("high", "still.png", [600.0, 0.0, 400.0, 100.0]);
     high.fit = Fit::Whole;
     let wide = film("wide", "still.png", [1100.0, 0.0, 400.0, 100.0]);
-    let (still, troubles) = still(&[filled, whole, high, wide]);
+    let mut stretched = film("stretched", "still.png", [1600.0, 0.0, 400.0, 50.0]);
+    stretched.fit = Fit::Stretch;
+    stretched.crop = [0.25, 0.0, 0.0, 0.0];
+    let (still, troubles) = still(&[filled, whole, high, wide, stretched]);
     assert_eq!(troubles, [""; 0]);
     for (x, y, wanted) in [
         (5, 5, WHITE),
@@ -229,6 +232,11 @@ fn a_picture_fills_its_place_or_is_seen_whole_but_is_never_stretched() {
         (910, 50, BLACK),
         (1110, 5, WHITE),
         (1490, 95, BLUE),
+        // A third of what is left of it is white, and it fills its place to all four sides.
+        (1605, 5, WHITE),
+        (1715, 45, WHITE),
+        (1752, 5, BLUE),
+        (1995, 45, BLUE),
     ] {
         near(still.pixel(x, y), wanted, 2);
     }
@@ -1716,6 +1724,7 @@ impl Layered {
             key: key.trim_start_matches('-').into(),
             name: (*key).into(),
             aside: key.starts_with('-'),
+            ..wall_core::Layer::default()
         });
         let mut mix = Mix::default();
         mix.stand(layout, 0.0);

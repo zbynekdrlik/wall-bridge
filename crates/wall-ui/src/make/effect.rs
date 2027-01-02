@@ -64,7 +64,11 @@ pub fn FlipOf(
 /// Another picture that says where it is seen.
 #[component]
 pub fn MaskOf(one: One) -> impl IntoView {
-    const FITS: &[(Fit, &str)] = &[(Fit::Cover, "Vyplniť a orezať"), (Fit::Whole, "Celá maska")];
+    const FITS: &[(Fit, &str)] = &[
+        (Fit::Cover, "Vyplniť a orezať"),
+        (Fit::Whole, "Celá maska"),
+        (Fit::Stretch, "Roztiahnuť"),
+    ];
     let mask = one.of(|one| one.mask.clone());
     let has_mask = Memo::new(move |_| mask.with(Option::is_some));
     let file = Memo::new(move |_| mask.get().map(|mask| mask.file).unwrap_or_default());

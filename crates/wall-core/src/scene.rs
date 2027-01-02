@@ -244,6 +244,8 @@ pub enum Fit {
     Cover,
     /// All of it is seen, in the middle of the place.
     Whole,
+    /// It fills the place and all of it is seen, so it is wider or higher than it was made.
+    Stretch,
 }
 
 /// How an element is painted. Nothing is changed by default.

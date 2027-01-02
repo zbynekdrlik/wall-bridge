@@ -138,6 +138,23 @@ pub struct LayerOf {
     /// No panel shows it. Elements of layers before it can: with `layer` they have its picture.
     #[serde(default)]
     aside: bool,
+    /// Its first scene comes by itself when somebody turns the wall on and nothing was in the layer.
+    #[serde(default)]
+    begins: bool,
+    /// After so many seconds its next scene comes by itself, and after the last one the first.
+    every: Option<u16>,
+}
+
+impl From<LayerOf> for Layer {
+    fn from(of: LayerOf) -> Layer {
+        Layer {
+            key: of.key,
+            name: of.name,
+            aside: of.aside,
+            begins: of.begins,
+            every: of.every,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -405,10 +422,8 @@ impl Tools {
         Parameters(ChangeLayers { to, was, of }): Parameters<ChangeLayers>,
     ) -> Result<String, String> {
         let [to, was] = [to, was].map(|layers| {
-            let layers = layers
-                .into_iter()
-                .map(|LayerOf { key, name, aside }| Layer { key, name, aside });
-            Some(layers.collect::<Vec<_>>()).filter(|layers| !layers.is_empty())
+            let layers: Vec<Layer> = layers.into_iter().map(Layer::from).collect();
+            Some(layers).filter(|layers| !layers.is_empty())
         });
         let change = Change {
             layers: Some(Swap { to, was }),

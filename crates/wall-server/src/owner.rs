@@ -31,6 +31,8 @@ const WAITING: usize = 256;
 struct Lane {
     key: String,
     on: Option<Arc<Started>>,
+    /// Since when it is the scene that is on, or nothing came in its place.
+    since: Instant,
     /// The key of a scene.
     coming: Option<String>,
     share: f32,
@@ -42,6 +44,7 @@ impl Lane {
         Lane {
             key,
             on: None,
+            since: Instant::now(),
             coming: None,
             share: 1.0,
             faded: BTreeMap::new(),
@@ -53,6 +56,17 @@ impl Lane {
         let on = self.on.as_ref().map(|on| on.key.as_str());
         on == Some(scene) || self.coming.as_deref() == Some(scene)
     }
+}
+
+/// Why the scenes come that were on the wall last.
+#[derive(Clone, Copy, PartialEq)]
+enum Begin {
+    /// The program or its outputs began again, and nobody should see that.
+    Again,
+    /// Somebody turned the wall on.
+    On,
+    /// The show gets the wall from another one, so its scenes come instead of those.
+    Over,
 }
 
 /// What the owners of all shows have together.
@@ -130,7 +144,7 @@ impl Owner {
         match owner.power {
             // When nobody draws, that is told elsewhere.
             _ if !owner.has_wall => {}
-            PowerState::On => drop(owner.begin(false)),
+            PowerState::On => drop(owner.begin(Begin::Again)),
             PowerState::Off => info!("the wall stays off"),
         }
         owner.look_up();
@@ -138,9 +152,9 @@ impl Owner {
         owner
     }
 
-    /// Turns the drawing on, with the scenes that were on the wall last. Or it `goes_on` from another show,
-    /// and they come instead of those.
-    fn begin(&mut self, goes_on: bool) -> Result<(), Failed<Code>> {
+    /// Turns the drawing on, with the scenes that were on the wall last.
+    fn begin(&mut self, why: Begin) -> Result<(), Failed<Code>> {
+        let goes_on = why == Begin::Over;
         let (news, heard) = mpsc::unbounded_channel();
         self.order(Order::Hear(news))?;
         self.heard = heard;
@@ -173,11 +187,58 @@ impl Owner {
                 }
                 started.is_ok()
             });
-            if goes_on && !is_there {
+            if is_there {
+                continue;
+            }
+            let begins = |one: &Layer| one.begins && one.key == layer;
+            let begins = why != Begin::Again && self.layers.iter().any(begins);
+            if let Some(scene) = self.next(&layer, None).filter(|_| begins) {
+                info!(scene, layer, "it begins by itself");
+                let day = self.store.now().days.next((self.common.today)());
+                self.start(&scene, day, !goes_on)?;
+            } else if goes_on {
                 self.order(Order::Clear(layer, None))?;
             }
         }
         Ok(())
+    }
+
+    /// The scene of a layer that comes after this one, and after the last one the first.
+    fn next(&self, layer: &str, scene: Option<&str>) -> Option<String> {
+        let book = self.store.now();
+        let scenes = book.in_order();
+        let scenes = scenes.filter(|(_, scene)| Layer::of(&book.layers, scene) == layer);
+        let mut keys: VecDeque<&str> = scenes.map(|(key, _)| key).collect();
+        let at = scene.and_then(|scene| keys.iter().position(|key| *key == scene));
+        keys.rotate_left(at.map_or(0, |at| at + 1) % keys.len().max(1));
+        keys.front().map(|key| (*key).into())
+    }
+
+    /// When the next scene of a layer comes by itself, and of which one that is the soonest.
+    fn due(&self) -> Option<(Instant, String)> {
+        let lanes = self.lanes.iter().skip(1).zip(&self.layers);
+        let due = lanes.filter_map(|(lane, layer)| {
+            let every = Duration::from_secs(layer.every?.into());
+            let is_still = lane.on.is_some() && lane.coming.is_none();
+            is_still.then(|| (lane.since + every, lane.key.clone()))
+        });
+        due.min()
+    }
+
+    fn go_on(&mut self, layer: &str) {
+        let Some(lane) = self.lane(layer) else {
+            return;
+        };
+        lane.since = Instant::now();
+        let Some(on) = lane.on.clone() else {
+            return;
+        };
+        let next = self.next(layer, Some(&on.key));
+        if let Some(next) = next.filter(|next| *next != on.key)
+            && let Err(why) = self.start(&next, on.day, false)
+        {
+            warn!(next, ?why, "the next scene does not come");
+        }
     }
 
     /// The wall is this show's from now on.
@@ -190,7 +251,8 @@ impl Owner {
         self.has_wall = true;
         self.power = self.store.power();
         match self.power {
-            PowerState::On => self.begin(goes_on),
+            PowerState::On if goes_on => self.begin(Begin::Over),
+            PowerState::On => self.begin(Begin::On),
             PowerState::Off => Ok(()),
         }
     }
@@ -272,7 +334,8 @@ impl Owner {
             self.renamed.push_back(renamed.clone());
             self.order(Order::Stand(stage.clone(), renamed))
         } else {
-            self.order(Order::Off).and_then(|()| self.begin(false))
+            self.order(Order::Off)
+                .and_then(|()| self.begin(Begin::Again))
         };
         let told = told.and_then(|()| match self.state.is_test {
             true => self.test(true),
@@ -290,13 +353,9 @@ impl Owner {
     pub async fn run(mut self, mut requests: mpsc::Receiver<Request<Wall>>) {
         let mut changed = self.store.changes();
         loop {
-            let keep_at = self.keep_at;
-            let keep = async {
-                match keep_at {
-                    Some(at) => sleep_until(at).await,
-                    None => std::future::pending().await,
-                }
-            };
+            let keep = until(self.keep_at);
+            let due = self.due();
+            let (at, layer) = due.unzip();
             tokio::select! {
                 Some(request) = requests.recv() => self.answer(request),
                 Ok(()) = changed.changed() => self.look_up(),
@@ -306,6 +365,7 @@ impl Owner {
                 Ok(()) = self.common.is_on.changed() => self.look_up(),
                 Some(news) = self.heard.recv() => self.hear(news),
                 () = keep => self.keep(),
+                () = until(at) => self.go_on(&layer.unwrap_or_default()),
                 else => return,
             }
             self.tell();
@@ -371,7 +431,7 @@ impl Owner {
                 info!(to = to.name(), was = was.name(), "turned");
                 self.power = to;
                 match (was, to) {
-                    (PowerState::Off, PowerState::On) => self.begin(false),
+                    (PowerState::Off, PowerState::On) => self.begin(Begin::On),
                     (PowerState::On, PowerState::Off) => self.order(Order::Off),
                     _ => Ok(()),
                 }
@@ -559,6 +619,9 @@ impl Owner {
                 };
                 lane.coming.take_if(|key| *key == started.key);
                 lane.faded.clear();
+                if lane.on.as_ref().is_none_or(|on| on.key != started.key) {
+                    lane.since = Instant::now();
+                }
                 lane.on = Some(started.clone());
                 let last = self.kept.of(&started.layer);
                 (last.scene, last.day) = (Some(started.key.clone()), Some(started.day));
@@ -651,26 +714,23 @@ impl Owner {
         let found = self.found.iter().cloned();
         self.state.troubles = files.chain(lines).chain(found).collect();
         drop(silent);
-        let made = book.layers.iter();
-        let made = made.map(|layer| (layer.name.as_str(), layer.aside));
-        let made = [("", false)].into_iter().chain(made);
-        let layers = self
-            .lanes
-            .iter()
-            .zip(made)
-            .map(|(lane, (name, aside))| Playing {
-                key: lane.key.clone(),
-                name: name.into(),
-                aside,
-                on: lane.on.as_ref().map(|on| On {
-                    scene: on.key.clone(),
-                    day: on.day,
-                    is_behind: is_behind(&book, on),
-                }),
-                coming: lane.coming.clone(),
-                share: lane.share,
-                faded: lane.faded.clone(),
-            });
+        let made = [Layer::default()];
+        let made = made.iter().chain(&book.layers);
+        let layers = self.lanes.iter().zip(made).map(|(lane, layer)| Playing {
+            key: lane.key.clone(),
+            name: layer.name.clone(),
+            aside: layer.aside,
+            begins: layer.begins,
+            every: layer.every,
+            on: lane.on.as_ref().map(|on| On {
+                scene: on.key.clone(),
+                day: on.day,
+                is_behind: is_behind(&book, on),
+            }),
+            coming: lane.coming.clone(),
+            share: lane.share,
+            faded: lane.faded.clone(),
+        });
         self.state.layers = layers.collect();
         let first = &self.state.layers[0];
         (self.state.on, self.state.coming) = (first.on.clone(), first.coming.clone());
@@ -691,6 +751,13 @@ impl Owner {
             at_ms: None,
             set: now,
         });
+    }
+}
+
+async fn until(at: Option<Instant>) {
+    match at {
+        Some(at) => sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 
