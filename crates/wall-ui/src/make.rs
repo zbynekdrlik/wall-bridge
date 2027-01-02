@@ -289,10 +289,10 @@ fn Top() -> impl IntoView {
     } = here;
     let name = here.of(|scene| scene.name.clone());
     let is_ours = Memo::new(move |_| edit.is_ours());
-    let is_off = page.of(|state| Some(state.is_off));
+    let is_shown = page.is_shown();
     // Whether the wall shows this scene, and whether it was changed since.
     let on = page.of(move |state| Some(state.on(&scene.get()?)?.is_behind));
-    let can_show = move || !is_ours.get() && is_off.get() == Some(false) && on.get() != Some(false);
+    let can_show = move || !is_ours.get() && is_shown.get() && on.get() != Some(false);
     let show = move |_| {
         let Some(scene) = scene.get_untracked() else {
             return;
@@ -335,7 +335,7 @@ fn Top() -> impl IntoView {
                 type="button"
                 class="ws-button"
                 aria-pressed=move || edit.at_once.get().to_string()
-                disabled=move || on.get().is_none() || is_off.get() != Some(false)
+                disabled=move || on.get().is_none() || !is_shown.get()
                 on:click=at_once
             >
                 "Meniť naživo"

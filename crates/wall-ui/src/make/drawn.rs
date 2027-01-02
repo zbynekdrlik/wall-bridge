@@ -1,6 +1,7 @@
 //! Scenes as they are made here, drawn by the program before anybody saves them.
 
 use crate::Page;
+use crate::shows::at;
 use gloo_net::http::Request;
 use gloo_timers::future::TimeoutFuture;
 use js_sys::{Array, Uint8Array};
@@ -108,7 +109,7 @@ fn forget(address: String) {
 }
 
 async fn ask(draft: &Draft) -> Answer {
-    let Ok(request) = Request::post("/api/v1/draft").json(draft) else {
+    let Ok(request) = Request::post(&at("/api/v1/draft")).json(draft) else {
         return Answer::Refused;
     };
     let Ok(answer) = request.send().await else {

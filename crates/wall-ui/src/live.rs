@@ -1,6 +1,7 @@
 //! What is on the wall: the scenes that can be started in every layer, and the faders of what is there.
 
 use crate::lanes::{Scenes, cards, lanes};
+use crate::shows::{Take, at};
 use crate::{Page, Troubles, named, today, words};
 use leptos::prelude::*;
 use std::time::Duration;
@@ -41,8 +42,25 @@ fn prepared(state: &State) -> String {
         .join(", ")
 }
 
+/// The wall, when this show has it.
 #[component]
 pub fn Live() -> impl IntoView {
+    let page = expect_context::<Page>();
+    let has_wall = page.of(|state| Some(state.has_wall()));
+    move || match has_wall.get() {
+        Some(true) => view! { <OnTheWall /> }.into_any(),
+        _ => view! {
+            <section class="part" aria-label="Predstavenie nie je na stene">
+                <p class="hint">"Scény sa dajú spúšťať, len keď je na stene ich predstavenie."</p>
+                <Take />
+            </section>
+        }
+        .into_any(),
+    }
+}
+
+#[component]
+fn OnTheWall() -> impl IntoView {
     let page = expect_context::<Page>();
     let is_test = page.of(|state| Some(state.is_test));
     let name = page.of(|state| Some(names(state, |_| true)));
@@ -302,7 +320,7 @@ fn Now() -> impl IntoView {
     view! {
         <span class="wall">
             <img
-                src=move || format!("/api/v1/wall.jpg?n={}", round.get())
+                src=move || at(&format!("/api/v1/wall.jpg?n={}", round.get()))
                 alt="Stena"
                 on:load=move |_| next(PAUSE)
                 on:error=move |_| next(LATER)

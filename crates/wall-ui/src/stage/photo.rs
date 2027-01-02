@@ -5,6 +5,7 @@ use crate::Page;
 use crate::board::Photo;
 use crate::bring::Bring;
 use crate::field::{Select, Slide, Tick};
+use crate::shows::at;
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use wall_core::{Backdrop, Layout, Place};
@@ -27,7 +28,7 @@ fn address(file: &str, place: Place) -> String {
     let side = |side: f32| (side * scale).round().max(1.0);
     let (width, height) = (side(place.width), side(place.height));
     let file = js_sys::encode_uri_component(file);
-    format!("/api/v1/fitted/{width}/{height}/{file}")
+    at(&format!("/api/v1/fitted/{width}/{height}/{file}"))
 }
 
 /// Whether the computer has a file of this name.

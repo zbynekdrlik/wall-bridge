@@ -212,7 +212,7 @@ test("a new film comes from the computer of who prepares", async ({ page, compla
   writeFileSync(none, "no film at all");
   const parts: string[] = [];
   await page.route("**/api/v1/media/*/*/*", async (route) => {
-    parts.push(new URL(route.request().url()).pathname.split("/")[5]);
+    parts.push(new URL(route.request().url()).pathname.split("/").at(-2)!);
     // The network is away for the second one.
     await (parts.length === 2 ? route.abort() : route.continue());
   });

@@ -11,6 +11,7 @@ mod live;
 mod make;
 mod names;
 mod prepare;
+mod shows;
 mod stage;
 mod words;
 
@@ -18,10 +19,12 @@ use bring::Waiting;
 use draft::{Drafts, Letters, Spot};
 use edit::Edit;
 use gloo_timers::callback::Interval;
+use leptos::ev::beforeunload;
 use leptos::prelude::*;
 use live::Live;
 use make::{Drawn, Make, Making};
 use prepare::Prepare;
+use shows::{Elsewhere, Shows, Which, at};
 use stage::{Laying, Sample, Stage};
 use wall_api::{Code, Command, Named, State, Wall};
 use wall_core::{Day, Layout, Place};
@@ -40,6 +43,7 @@ pub enum Mode {
     Make,
     Stage,
     Live,
+    Shows,
 }
 
 /// What every part of the page needs.
@@ -71,6 +75,12 @@ impl Page {
         T: PartialEq + Send + Sync + 'static,
     {
         Memo::new(move |_| (self.remote.state).with(|state| what(state.as_deref()?)))
+    }
+
+    /// Whether the wall shows what this show gives it.
+    pub fn is_shown(self) -> Memo<bool> {
+        let is_shown = self.of(|state| Some(state.has_wall() && !state.is_off));
+        Memo::new(move |_| is_shown.get() == Some(true))
     }
 
     fn is_live(self) -> bool {
@@ -110,6 +120,7 @@ fn words(notice: Notice<'_, Wall>) -> String {
             Code::NotFound => "To už tu nie je, niekto to medzitým zmenil",
             Code::NotSaved => "Nedá sa to uložiť, disk počítača so stenou odmieta zápis",
             Code::Unfit => "Takto sa to uložiť nedá",
+            Code::NoWall => "Na stene je iné predstavenie",
             Code::Off => "Stena je vypnutá, najprv ju zapni",
             Code::Unavailable => "Program steny neodpovedá, skús to znova",
             _ => "Nepodarilo sa to",
@@ -166,7 +177,7 @@ fn still(page: Page, state: &State, named: &Named) -> String {
     let day = page.day_of(state, &named.key);
     let scene = js_sys::encode_uri_component(&named.key);
     let mark = words::mark(state, day, named);
-    format!("/api/v1/still/{day}/{scene}?v={mark}")
+    at(&format!("/api/v1/still/{day}/{scene}?v={mark}"))
 }
 
 /// A scene as people see it among the others.
@@ -205,12 +216,15 @@ fn Troubles() -> impl IntoView {
 
 #[component]
 fn App() -> impl IntoView {
-    let remote = Remote::<Wall>::start(Start {
-        client: format!("page {VERSION}"),
-        version: VERSION,
-        status: "/api/status",
-        words,
-    });
+    let remote = Remote::<Wall>::start_at(
+        &at("/api/v1"),
+        Start {
+            client: format!("page {VERSION}"),
+            version: VERSION,
+            status: "/api/status",
+            words,
+        },
+    );
     let said = RwSignal::new(None);
     let page = Page {
         remote,
@@ -242,6 +256,13 @@ fn App() -> impl IntoView {
             said.set(Some(Said::new(How::Bad, words)));
         }
     });
+    // What was made here and is not saved is nowhere else.
+    let leaves = window_event_listener(beforeunload, move |event| {
+        if untrack(|| page.making.is_ours() || page.stage.is_ours()) {
+            event.prevent_default();
+        }
+    });
+    on_cleanup(move || leaves.remove());
     let mode = move |mode: Mode, words: &'static str| {
         view! {
             <button
@@ -266,6 +287,7 @@ fn App() -> impl IntoView {
     view! {
         <header>
             <h1>"wall-bridge "<small id="version">{move || format!("v{}", server())}</small></h1>
+            <Which />
             <div class="ws-modes" role="group" aria-label="Režim">
                 {mode(Mode::Prepare, "Príprava")}
                 {mode(Mode::Make, "Scény")}
@@ -276,6 +298,7 @@ fn App() -> impl IntoView {
         <Show when=move || remote.is_away.get()>
             <p class="away" role="alert">"Program steny neodpovedá, čo je tu, môže byť staré."</p>
         </Show>
+        <Elsewhere />
         <Show when=move || is_off.get() == Some(true)>
             <p class="off" role="alert">
                 "Stena je vypnutá, nič sa na ňu neposiela."
@@ -298,6 +321,7 @@ fn App() -> impl IntoView {
                     Mode::Make => view! { <Make /> }.into_any(),
                     Mode::Stage => view! { <Stage /> }.into_any(),
                     Mode::Live => view! { <Live /> }.into_any(),
+                    Mode::Shows => view! { <Shows /> }.into_any(),
                 }}
             </main>
         </Show>

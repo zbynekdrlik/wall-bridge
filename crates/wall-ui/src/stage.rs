@@ -10,6 +10,7 @@ use crate::board::{self, Board, Hands, Part, Photo, Wide};
 use crate::edit;
 use crate::field::{Four, Number, Slide, Tick, text};
 use crate::keys::{Keys, Wrong, trouble};
+use crate::shows::at;
 pub use arranged::Sample;
 use arranged::{Arranged, OneArrangement};
 use change::Id;
@@ -168,17 +169,17 @@ fn Top() -> impl IntoView {
     let edit = page.stage;
     let is_test = page.of(|state| Some(state.is_test));
     let is_test = move || is_test.get() == Some(true);
-    let is_off = page.of(|state| Some(state.is_off));
+    let is_shown = page.is_shown();
     // With other outputs the wall is dark for a moment.
     let has_others = edit.of_both(|now, was| !now.goes_on_as(was));
-    let is_dark = move || is_off.get() == Some(false) && has_others.get();
+    let is_dark = move || is_shown.get() && has_others.get();
     view! {
         <Keys edit name="Pódium".to_owned()>
             <button
                 type="button"
                 class="ws-button"
                 aria-pressed=move || is_test().to_string()
-                disabled=move || is_off.get() != Some(false)
+                disabled=move || !is_shown.get()
                 on:click=move |_| page.remote.send(Command::Test { on: !is_test() })
             >
                 "Testovací obraz"
@@ -744,7 +745,7 @@ fn FromArena() -> impl IntoView {
 
 async fn read(file: File) -> Result<Preset, String> {
     let away = "Program steny neodpovedá, skús to znova";
-    let request = Request::post("/api/v1/preset").body(file);
+    let request = Request::post(&at("/api/v1/preset")).body(file);
     let request = request.map_err(|_| "Súbor sa nedá prečítať")?;
     let answer = request.send().await.map_err(|_| away)?;
     if answer.ok() {

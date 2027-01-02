@@ -1,5 +1,6 @@
 //! New films and photos: from the computer of who prepares onto that of the wall.
 
+use crate::shows::at;
 use crate::{Page, words};
 use gloo_net::http::Request;
 use gloo_timers::future::TimeoutFuture;
@@ -54,7 +55,7 @@ impl Waiting {
             let part = file.slice_with_f64_and_f64(from, to);
             let part = part.map_err(|_| "súbor sa nedá prečítať")?;
             let place = js_sys::encode_uri_component(&name);
-            let address = format!("/api/v1/media/{place}/{from}/{of}");
+            let address = at(&format!("/api/v1/media/{place}/{from}/{of}"));
             // The network of a phone is sometimes away for a while.
             let mut pause = 1000;
             loop {

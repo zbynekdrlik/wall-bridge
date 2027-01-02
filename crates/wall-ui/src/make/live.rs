@@ -2,6 +2,7 @@
 
 use super::element::One;
 use crate::field::{Choose, Select, text};
+use crate::shows::at;
 use gloo_net::http::Request;
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
@@ -113,6 +114,6 @@ fn senders() -> RwSignal<Option<Option<Vec<String>>>> {
 }
 
 async fn ask() -> Option<Vec<String>> {
-    let answer = Request::get("/api/v1/senders").send().await.ok()?;
+    let answer = Request::get(&at("/api/v1/senders")).send().await.ok()?;
     answer.json().await.ok().filter(|_| answer.ok())
 }

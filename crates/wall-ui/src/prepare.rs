@@ -3,6 +3,7 @@
 use crate::draft::{self, Place, Spot};
 use crate::field::{Select, TextField};
 use crate::lanes::{InLayers, cards};
+use crate::shows::at;
 use crate::words::{self, Content};
 use crate::{Page, Picture, named};
 use leptos::prelude::*;
@@ -179,7 +180,12 @@ pub fn AllFilms(
     let film = move |file: String| {
         let of = StoredValue::new(file.clone());
         let name = String::from(js_sys::encode_uri_component(&file));
-        let address = move || format!("/api/v1/media/{name}?v={}", wall.get().unwrap_or_default());
+        let address = move || {
+            at(&format!(
+                "/api/v1/media/{name}?v={}",
+                wall.get().unwrap_or_default()
+            ))
+        };
         view! {
             <button
                 type="button"
