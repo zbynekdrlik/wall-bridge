@@ -448,6 +448,26 @@ fn words_that_change_in_the_middle_of_a_change_begin_where_they_are() {
     is(&stage, 12.5, &[("line:b", 1.0, false)]);
 }
 
+/// As SongPlayer writes them in Arena: a line stands there at once, however slowly its scene came.
+#[test]
+fn a_line_of_a_song_changes_at_once_and_its_title_in_a_second() {
+    let mut stage = Stage::default();
+    let both = [words("line", Words::LineSk), words("title", Words::Title)];
+    go(&mut stage, scene(3.0, &both), 0.0);
+    hear(&mut stage, Words::LineSk, "Prvý", 10.0);
+    is(&stage, 10.0, &[("line:Prvý", 1.0, false)]);
+    hear(&mut stage, Words::LineSk, "Druhý", 11.0);
+    is(&stage, 11.0, &[("line:Druhý", 1.0, false)]);
+    hear(&mut stage, Words::LineSk, "", 12.0);
+    is(&stage, 12.0, &[]);
+    hear(&mut stage, Words::Title, "Pieseň", 20.0);
+    is(&stage, 20.5, &[("title:Pieseň", 0.5, false)]);
+    is(&stage, 21.0, &[("title:Pieseň", 1.0, false)]);
+    hear(&mut stage, Words::Title, "", 30.0);
+    is(&stage, 30.5, &[("title:Pieseň", 0.5, false)]);
+    is(&stage, 31.0, &[]);
+}
+
 #[test]
 fn a_clock_changes_at_once() {
     let mut stage = Stage::default();

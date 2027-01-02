@@ -459,6 +459,27 @@ fn a_fader_of_a_clip_says_how_much_is_seen() {
     assert_eq!(moves.moves, [way]);
 }
 
+/// The programs that write into Arena pull these faders by themselves, and what was saved is where they were
+/// then.
+#[test]
+fn a_text_of_another_program_is_seen_although_its_fader_was_down() {
+    let of = |name: &'static str| {
+        let source = draws("BlockTextGenerator", &[set("Text", "text")]);
+        let mut clip = Clip::new([0, 0], name, source);
+        clip.more = vec![set("Opacity", 0)];
+        element(clip).0
+    };
+    for name in ["#sp-title", "#bible-a", "#timer"] {
+        let element = of(name);
+        assert_eq!((element.paint.share, element.waits), (1.0, false), "{name}");
+    }
+    // Presenter shows this one while there is no verse.
+    let title = of("NAZOV #bible-clear");
+    assert_eq!((title.paint.share, title.waits), (1.0, false));
+    assert!(title.gives_way);
+    assert!(!of("NAZOV").gives_way && of("NAZOV").waits);
+}
+
 #[test]
 fn a_film_keeps_its_name_and_another_one_of_that_name_gets_a_number() {
     let of = |at, path: &str| Clip::new(at, "a", file(path, [200, 100]));
