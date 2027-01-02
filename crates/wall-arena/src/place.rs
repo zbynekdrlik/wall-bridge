@@ -150,7 +150,7 @@ fn pairs(one: [f32; 2], other: [f32; 2], by: impl Fn(f32, f32) -> f32) -> [f32; 
 /// How many quarters it is turned by, when it is no other turn.
 fn quarters(turn: f32) -> Option<usize> {
     let quarters = (turn / 90.0).round();
-    let is_it = (turn - quarters * 90.0).abs() < LEVEL;
+    let is_it = (..LEVEL).contains(&(turn - quarters * 90.0).abs());
     is_it.then_some(quarters.rem_euclid(4.0) as usize)
 }
 
@@ -858,6 +858,14 @@ mod tests {
         });
         assert_eq!(trouble, Some("je skosený, prevzatý je rovno"));
         is_at(&lay, [200.0, 50.0, 600.0, 300.0], 30.0);
+        // A little of it nobody sees.
+        let mut lay = self::lay();
+        lay.shift(&turn(30.0));
+        let hardly = lay.shift(&Shift {
+            sides: [10.0, 10.1].map(Value::of),
+            ..Shift::default()
+        });
+        assert_eq!(hardly, None);
     }
 
     #[test]
@@ -868,6 +876,12 @@ mod tests {
             ..Shift::default()
         });
         assert_eq!(ways(&lay), [(Of::Right, -0.5, 0.5), (Of::Down, -0.5, 0.5)]);
+        let mut lay = self::lay();
+        lay.shift(&Shift {
+            turn: swaying(-LEVEL / 2.0, LEVEL / 2.0),
+            ..Shift::default()
+        });
+        assert_eq!(lay.moves().len(), 1);
     }
 
     #[test]

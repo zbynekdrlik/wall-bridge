@@ -245,10 +245,10 @@ fn lanes(
     let is_shown = |from: Router| shown.iter().any(|(_, one)| *one == from);
     let has_clips = |at: &usize| clips.iter().any(|clip| clip.layer == *at);
     let group_of = |at: usize| layers[at].group.filter(|at| groups.get(*at).is_some());
+    // One in no group is never put together with others.
     let is_alone = |at: usize| {
         let layer = &layers[at];
-        let is_last = group_of(at).is_none();
-        is_last || layer.share == 0.0 || layer.every.is_some() || is_shown(Router::Layer(at))
+        layer.share == 0.0 || layer.every.is_some() || is_shown(Router::Layer(at))
     };
     let mut lanes: Vec<Lane> = Vec::new();
     for at in (0..layers.len()).filter(has_clips) {

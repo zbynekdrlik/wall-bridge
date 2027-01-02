@@ -308,6 +308,7 @@ fn what_is_only_there_for_others_is_as_large_as_the_stage() {
         text,
         boxed,
         low,
+        Clip::new([0, 3], "tvar", draws("ShaperGenerator", &[])),
         Clip::new([1, 0], "film", file("a.mov", [200, 100])),
         Clip::new([2, 0], "z bokom", router("3:1")),
         Clip::new([2, 1], "z panelov", router("3:2")),
@@ -328,6 +329,10 @@ fn what_is_only_there_for_others_is_as_large_as_the_stage() {
     assert!((text.paint.blur - blur).abs() < 1e-3, "{}", text.paint.blur);
     let letters = &read.letters[text.style.as_ref().unwrap()];
     assert_eq!((letters.size, letters.outline.unwrap().width), (32.0, 1.5));
+    let Source::Shape(shape) = of("tvar").source else {
+        panic!("{:?}", of("tvar").source)
+    };
+    assert_eq!(shape.outline.unwrap().width, 1.3);
     let boxed = of("obraz");
     assert_eq!((boxed.on.len(), boxed.mapped), (0, false));
     assert_eq!(boxed.place, Some(Place::from([0.0, 0.0, 50.0, 100.0])));

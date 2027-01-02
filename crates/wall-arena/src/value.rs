@@ -300,7 +300,7 @@ fn eased(curve: u32, part: f32) -> f32 {
     match (curve + 1) % 3 {
         0 => slow(part),
         1 => 1.0 - slow(1.0 - part),
-        _ if part < 0.5 => slow(2.0 * part) / 2.0,
+        _ if (..0.5).contains(&part) => slow(2.0 * part) / 2.0,
         _ => 1.0 - slow(2.0 - 2.0 * part) / 2.0,
     }
 }
