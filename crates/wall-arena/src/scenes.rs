@@ -117,7 +117,7 @@ pub fn deck(
         notes,
     };
     let mut show = Show::default();
-    for lane in &lanes {
+    for (at, lane) in lanes.iter().enumerate() {
         show.layers.push(lane.layer.clone());
         let in_it = |clip: &&Clip| lane.of.contains(&clip.layer);
         let columns: BTreeSet<usize> = clips.iter().filter(in_it).map(|clip| clip.column).collect();
@@ -158,6 +158,13 @@ pub fn deck(
             };
             let key = key_for(&scene.name, |key| show.scenes.contains_key(key));
             show.scenes.insert(key, scene);
+        }
+        // Presenter starts the clips of its verses by itself, and here nobody else would.
+        let its = show.scenes.values();
+        let its = its.filter(|one| one.layer == lane.layer.key);
+        let first = its.min_by_key(|one| one.order);
+        if first.is_some_and(|one| one.elements.iter().all(is_verse)) {
+            show.layers[at].begins = true;
         }
         // What goes takes the time of its layer. The scene that it goes for says it only when all of them have
         // the same.
@@ -355,6 +362,14 @@ fn name_of(clip: &Clip) -> Option<String> {
     let name = before.replace(['\n', '\r'], " ");
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     (!name.is_empty()).then_some(name)
+}
+
+fn is_verse(element: &Element) -> bool {
+    use wall_core::Words::{Verse, VerseEn, VersePlace, VersePlaceEn};
+    let Source::Words(words) = &element.source else {
+        return false;
+    };
+    matches!(words, Verse | VersePlace | VerseEn | VersePlaceEn)
 }
 
 /// The program for the verses hides it for them, by the tag in its name.
