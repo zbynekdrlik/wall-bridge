@@ -199,3 +199,35 @@ fn a_deck_stands_on_the_stage_of_its_preset() {
     assert_eq!(ask(&server, "ine", "take", json!({})).0, 404);
     server.end();
 }
+
+/// That one is laid out for what comes to the hall.
+#[test]
+fn a_deck_has_the_stage_of_the_hall_only_when_it_is_as_large_and_shows_all_as_it_is() {
+    let (dir, server) = with_arena();
+    server.end();
+    let stage = |more: &str| {
+        let text = format!(
+            "size = [2580, 360]\noutput = [{{ name = \"von\", size = [2580, 360] }}]\n\
+             [[panel]]\nname = \"jediný\"\nplace = [0, 0, 2580, 360]\n{more}"
+        );
+        fs::write(dir.path().join("stage.toml"), text).unwrap();
+        let arena = arena(dir.path());
+        let config = Config {
+            arena,
+            ..Config::default()
+        };
+        let server = Server::of(dir.path(), config);
+        assert_eq!(make(&server, &from(0, None)), (200, Value::Null));
+        let stage = state(&server, "leto")["stage"].clone();
+        server.end();
+        fs::remove_dir_all(dir.path().join("shows/leto")).unwrap();
+        fs::remove_file(dir.path().join("shows.toml")).unwrap();
+        (
+            stage["panel"][0]["name"].clone(),
+            stage["output"][0]["size"].clone(),
+        )
+    };
+    let size = json!([2580, 360]);
+    assert_eq!(stage(""), (json!("jediný"), size.clone()));
+    assert_eq!(stage("map = [0, 0, 100, 100]\n"), (json!("plocha"), size));
+}
