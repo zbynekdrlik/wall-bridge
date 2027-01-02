@@ -9,6 +9,7 @@ use crate::store::{Book, Kept, SaveError, Store};
 use rig_service::PowerState;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -418,13 +419,15 @@ impl Owner {
             }
             Command::Take {} => self.take(),
             Command::NewShow { key, name, copy } => {
-                let made = self.common.shows.make(&key, &name, &self.store, copy);
+                let give = |to: &Path| self.store.give(to, copy);
+                let made = self.common.shows.make(&key, &name, give);
                 made.map_err(failed)
             }
             Command::NameShow { key, name } => self.common.shows.name(&key, &name).map_err(failed),
             Command::PutAway { key, away } => {
                 self.common.shows.put_away(&key, away).map_err(failed)
             }
+            Command::NotesRead {} => self.store.notes_read().map_err(failed),
             Command::Turn { on } => {
                 let to = if on { PowerState::On } else { PowerState::Off };
                 self.store.turn(to).map_err(failed)?;
@@ -696,6 +699,7 @@ impl Owner {
         self.state.stage = Layout::clone(&book.stage);
         self.state.look = book.look.clone();
         self.state.media.clone_from(&book.media);
+        self.state.notes.clone_from(&book.notes);
         self.state.fonts.clone_from(&book.fonts);
         self.state.pictures = book.sources.pictures.keys().cloned().collect();
         let arriving = self.common.films.borrow_and_update();
@@ -720,6 +724,7 @@ impl Owner {
             key: lane.key.clone(),
             name: layer.name.clone(),
             aside: layer.aside,
+            apart: layer.apart,
             begins: layer.begins,
             every: layer.every,
             on: lane.on.as_ref().map(|on| On {
@@ -812,7 +817,7 @@ fn fields(state: &State) -> Map<String, Value> {
     fields
 }
 
-fn failed(why: SaveError) -> Failed<Code> {
+pub fn failed(why: SaveError) -> Failed<Code> {
     let code = match why {
         SaveError::Changed(_) | SaveError::Behind(_) => Code::Changed,
         SaveError::Nothing(_) => Code::NotFound,
@@ -829,10 +834,20 @@ mod tests {
     use std::fs;
     use std::sync::mpsc::channel;
 
-    /// The scene comes on while somebody saves the stage with a panel that has another name: the drawing has
-    /// told of the scene before it heard of the name, and that is heard here after the save.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn review_a_scene_that_comes_on_during_a_save_knows_the_new_name_of_its_panel() {
+    fn today() -> Day {
+        "2027-01-03".parse().unwrap()
+    }
+
+    /// What has to be there as long as an owner is: its folder, and who tells it things.
+    type Rest = (
+        tempfile::TempDir,
+        watch::Sender<Vec<crate::films::One>>,
+        watch::Sender<BTreeSet<crate::lines::Program>>,
+        watch::Sender<bool>,
+    );
+
+    /// The owner of a show with one scene, and what it orders of the drawing.
+    fn owner() -> (Owner, std::sync::mpsc::Receiver<Order>, Rest) {
         let dir = tempfile::tempdir().unwrap();
         for name in ["scenes", "days", "media"] {
             fs::create_dir(dir.path().join(name)).unwrap();
@@ -842,10 +857,9 @@ mod tests {
         fs::write(dir.path().join("look.toml"), "").unwrap();
         let store = Arc::new(Store::open(dir.path()).unwrap());
         let (orders, ordered) = channel();
-        let (_films, films) = watch::channel(Vec::new());
-        let (_silent, silent) = watch::channel(BTreeSet::new());
-        let (_is_on, is_on) = watch::channel(true);
-        let today = || "2027-01-03".parse().unwrap();
+        let (told, films) = watch::channel(Vec::new());
+        let (silence, silent) = watch::channel(BTreeSet::new());
+        let (on, is_on) = watch::channel(true);
         let common = Common {
             shows: Arc::new(Shows::open(dir.path(), orders).unwrap()),
             films,
@@ -853,7 +867,15 @@ mod tests {
             is_on,
             today,
         };
-        let mut owner = Owner::new(HALL.into(), store, common);
+        let owner = Owner::new(HALL.into(), store, common);
+        (owner, ordered, (dir, told, silence, on))
+    }
+
+    /// The scene comes on while somebody saves the stage with a panel that has another name: the drawing has
+    /// told of the scene before it heard of the name, and that is heard here after the save.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn review_a_scene_that_comes_on_during_a_save_knows_the_new_name_of_its_panel() {
+        let (mut owner, ordered, _rest) = owner();
         owner.start("logo", today(), false).unwrap();
         let drawn = ordered.try_iter().find_map(|order| match order {
             Order::Scene(scene, _) => Some(scene),
@@ -876,5 +898,28 @@ mod tests {
         let scene = &owner.lanes[0].on.as_ref().unwrap().scene;
         let on = (on.is_behind, scene.elements[0].on.clone());
         assert_eq!(on, (false, vec!["krídlo".to_owned()]));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wall_that_is_off_hears_nothing_of_what_is_changed() {
+        let (mut owner, ordered, _rest) = owner();
+        let change = |owner: &mut Owner, layer: &str, panel: &str| {
+            let about = format!("[[layer]]\nkey = \"{layer}\"\nname = \"{layer}\"\n");
+            fs::write(
+                owner.store.folder("media").with_file_name("show.toml"),
+                about,
+            )
+            .unwrap();
+            owner.store.look_again();
+            ordered.try_iter().for_each(drop);
+            owner.arrange();
+            let mut stage = Layout::default();
+            stage.panels[0].name = panel.into();
+            owner.stand(&Arc::new(stage), BTreeMap::new());
+            ordered.try_iter().count()
+        };
+        assert_eq!(change(&mut owner, "a", "a"), 2);
+        owner.obey(Command::Turn { on: false }).unwrap();
+        assert_eq!(change(&mut owner, "b", "b"), 0);
     }
 }

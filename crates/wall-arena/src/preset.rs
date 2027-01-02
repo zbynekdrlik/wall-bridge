@@ -8,6 +8,7 @@
 //! card that it was made for.
 
 use crate::ArenaError;
+use crate::xml::{child, number, param};
 use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 use wall_core::{Layout, Output, Panel, Place, Spot, To, Tone, Turn};
@@ -121,6 +122,50 @@ pub fn stage(text: &str) -> Result<Stage, ArenaError> {
     Ok(Stage { layout, notes })
 }
 
+/// What the effects of a composition can take a picture to.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Slices {
+    /// How many points the composition had that the preset is for.
+    pub canvas: Option<[f32; 2]>,
+    pub parts: Vec<Cutting>,
+}
+
+/// The part of the composition that a slice shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cutting {
+    /// The number by which an effect knows it. Names can be there twice.
+    id: String,
+    pub name: String,
+    pub place: Place,
+}
+
+impl Slices {
+    /// Reads them from the same file as a stage, those too that nobody sees.
+    pub fn read(text: &str) -> Result<Slices, ArenaError> {
+        let document = Document::parse(text)?;
+        let mut all = document.descendants();
+        let size = all.find(|one| one.has_tag_name("CurrentCompositionTextureSize"));
+        let side = |name| size?.attribute(name)?.parse::<f32>().ok();
+        let part = |one: Node| {
+            let place = rect(&points(child(one, "InputRect")?))?.place;
+            Some(Cutting {
+                id: one.attribute("uniqueId")?.into(),
+                name: param(one, "Name").unwrap_or("panel").trim().into(),
+                place: rounded(place, 10.0),
+            })
+        };
+        let canvas = side("width").zip(side("height"));
+        Ok(Slices {
+            canvas: canvas.map(|(width, height)| [width, height]),
+            parts: document.descendants().filter_map(part).collect(),
+        })
+    }
+
+    pub fn find(&self, id: &str) -> Option<usize> {
+        self.parts.iter().position(|one| one.id == id)
+    }
+}
+
 /// The slices that only name a place. Those that are switched off on an output can have the name of a
 /// panel, and then nothing is lost without them.
 fn spots(screens: &[Screen], panels: &[Panel], is_mapped: bool) -> Vec<Spot> {
@@ -135,22 +180,6 @@ fn spots(screens: &[Screen], panels: &[Panel], is_mapped: bool) -> Vec<Spot> {
         map: is_mapped.then_some(slice.from),
     });
     spots.collect()
-}
-
-fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
-    node.children().find(|one| one.has_tag_name(name))
-}
-
-/// A setting of a screen or a slice.
-fn param<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
-    let all = node.children().filter(|one| one.has_tag_name("Params"));
-    let mut ones = all.flat_map(|all| all.children());
-    let one = ones.find(|one| one.attribute("name") == Some(name))?;
-    one.attribute("value")
-}
-
-fn number(node: Node, name: &str) -> Option<f32> {
-    param(node, name)?.parse().ok()
 }
 
 fn points(node: Node) -> Vec<[f32; 2]> {

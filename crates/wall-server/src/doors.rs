@@ -1,6 +1,7 @@
 //! Every show has a door of its own: its files, their owner, and the page and the interface to them under
 //! `/show/<key>`. What is asked for without that is for the show that has the wall.
 
+use crate::arena::Arena;
 use crate::films::Films;
 use crate::http;
 use crate::mcp::Tools;
@@ -22,6 +23,7 @@ use wstack_state::Link;
 #[derive(Clone)]
 pub struct Behind {
     pub films: Arc<Films>,
+    pub arena: Arena,
     pub views: Views,
     pub rig: Rig,
     /// Ends the program.

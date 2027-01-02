@@ -6,7 +6,7 @@ use crate::store::{SaveError, Store};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::watch;
@@ -228,13 +228,12 @@ impl Shows {
         Ok(goes_on)
     }
 
-    /// Makes another show out of this one.
+    /// Makes another show. `give` puts into its folder what it begins with.
     pub fn make(
         &self,
         key: &str,
         name: &str,
-        like: &Store,
-        is_copy: bool,
+        give: impl FnOnce(&Path) -> io::Result<()>,
     ) -> Result<(), SaveError> {
         let _at_work = lock(&self.at_work);
         let mut all = All::clone(&self.now());
@@ -246,17 +245,17 @@ impl Shows {
             return Err(unfit(format!("predstavenie s kľúčom „{key}“ už je")));
         }
         let made = self.folder.path(MADE);
-        let give = || {
+        let make = || {
             // When the program ended while it made one, this is left of it.
             if made.exists() {
                 fs::remove_dir_all(&made)?;
             }
             fs::create_dir(&made)?;
-            like.give(&made, is_copy)?;
+            give(&made)?;
             fs::rename(&made, &path)
         };
-        give().map_err(|why| SaveError::File(format!("{FOLDER}/{key}"), why))?;
-        info!(key, name, is_copy, "a new show");
+        make().map_err(|why| SaveError::File(format!("{FOLDER}/{key}"), why))?;
+        info!(key, name, "a new show");
         all.shows.push(Show {
             key: key.into(),
             name,
@@ -353,5 +352,35 @@ mod tests {
         fs::remove_dir(dir.path().join(FOLDER).join("stena")).unwrap();
         shows.look_again();
         assert_eq!(keys(&shows.now()), [HALL, "tu", "stena", "rukou"]);
+    }
+
+    /// The drawing goes on only when it stands on the stage of the show that gets the wall.
+    #[test]
+    fn the_stage_that_is_drawn_is_known_by_what_was_ordered() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(FOLDER).join("tu")).unwrap();
+        let (orders, ordered) = std::sync::mpsc::channel();
+        let shows = Shows::open(dir.path(), orders).unwrap();
+        let hall = Layout::default();
+        let small = Layout::plain([100.0, 50.0]);
+        let take = |key: &str, stage: &Layout| {
+            let goes_on = shows.take(key, stage).unwrap();
+            (goes_on, ordered.try_iter().count())
+        };
+        // Nothing is drawn yet.
+        assert_eq!(take("tu", &hall), (false, 1));
+        let order = |order: Order| {
+            shows.order("tu", order).unwrap();
+            ordered.try_iter().for_each(drop);
+        };
+        order(Order::On(Arc::new(hall.clone())));
+        assert_eq!(take("tu", &hall), (true, 0));
+        assert_eq!(take("tu", &small), (false, 1));
+        order(Order::Stand(Arc::new(small.clone()), Default::default()));
+        // What is no stage changes nothing about it.
+        order(Order::Layers(Vec::new()));
+        assert_eq!(take("tu", &small), (true, 0));
+        order(Order::Off);
+        assert_eq!(take("tu", &small), (false, 1));
     }
 }

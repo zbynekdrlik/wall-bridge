@@ -1,5 +1,6 @@
 //! The shows: each has scenes, a stage and days of its own, and one of them has the wall.
 
+use crate::arena::OfArena;
 use crate::field::text;
 use crate::{Mode, Page};
 use leptos::prelude::*;
@@ -167,17 +168,25 @@ fn New() -> impl IntoView {
         called.with(|called| other(&state.shows, None, called).map(ToOwned::to_owned))
     });
     let is_busy = RwSignal::new(false);
-    let can = move || {
-        !is_busy.get() && !called.with(|name| name.trim().is_empty()) && taken.get().is_none()
-    };
-    let make = move |copy: bool| {
-        let name = called.get_untracked().trim().to_owned();
-        let key = page.remote.state.with_untracked(|state| {
+    // Its key and its name, when it can be called so.
+    let new = move || {
+        let name = called.with(|name| name.trim().to_owned());
+        if name.is_empty() || taken.get().is_some() {
+            return None;
+        }
+        let key = page.remote.state.with(|state| {
             let shows = state.as_deref().map(|state| &state.shows);
             key_for(&name, |key| {
                 shows.is_some_and(|all| all.iter().any(|one| one.key == key))
             })
         });
+        Some((key, name))
+    };
+    let can = move || !is_busy.get() && new().is_some();
+    let make = move |copy: bool| {
+        let Some((key, name)) = untrack(new) else {
+            return;
+        };
         is_busy.set(true);
         spawn_local(async move {
             let answer = page.remote.ask(Command::NewShow { key, name, copy }).await;
@@ -215,6 +224,7 @@ fn New() -> impl IntoView {
                 </button>
             </div>
             <p class="hint after">{hint}</p>
+            <OfArena new is_busy done=move || drop(called.try_set(String::new())) />
         </section>
     }
 }

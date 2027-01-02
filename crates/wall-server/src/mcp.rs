@@ -138,6 +138,10 @@ pub struct LayerOf {
     /// No panel shows it. Elements of layers before it can: with `layer` they have its picture.
     #[serde(default)]
     aside: bool,
+    /// What its elements do with what is under them, as to add their light, they do only with each other.
+    /// Then it lies over the other layers as one picture.
+    #[serde(default)]
+    apart: bool,
     /// Its first scene comes by itself when somebody turns the wall on and nothing was in the layer.
     #[serde(default)]
     begins: bool,
@@ -151,6 +155,7 @@ impl From<LayerOf> for Layer {
             key: of.key,
             name: of.name,
             aside: of.aside,
+            apart: of.apart,
             begins: of.begins,
             every: of.every,
         }

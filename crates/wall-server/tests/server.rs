@@ -1,5 +1,7 @@
 //! The whole program over the network, on the software card, with films of its own.
 
+mod arena;
+mod decks;
 mod folder;
 #[cfg(unix)]
 mod ndi;

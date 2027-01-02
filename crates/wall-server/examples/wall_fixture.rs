@@ -1,6 +1,8 @@
 //! `wall_fixture PORT`: the program with a folder of its own that is gone when it ends, for the tests
 //! of the page in a browser.
 
+#[path = "../tests/arena/mod.rs"]
+mod arena;
 #[path = "../tests/folder/mod.rs"]
 mod folder;
 #[path = "../tests/ndi/mod.rs"]
@@ -35,11 +37,18 @@ async fn main() -> anyhow::Result<()> {
     fs::create_dir(&cameras)?;
     fs::write(cameras.join("KAMERA (stred)"), "0 255 0")?;
     ndi::build(&library, &cameras);
+    // And an Arena with a film on its disk.
+    let arena = arena::arena(dir.path());
+    fs::copy(
+        dir.path().join("media/green.mov"),
+        dir.path().join("disk/Filmy/zelená.mov"),
+    )?;
     let settings = Settings {
         data: dir.path().into(),
         secrets: dir.path().join("tls"),
         config: Config {
             ffmpeg: folder::ffmpeg(),
+            arena,
             ndi: Some(Ndi {
                 name: dir.path().join("sent").display().to_string(),
                 library,

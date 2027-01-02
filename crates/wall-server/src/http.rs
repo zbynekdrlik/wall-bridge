@@ -1,11 +1,13 @@
 //! What can be asked over the network: for every show the door of `wstack_state` with the state and the
 //! commands, and the pictures.
 
+use crate::arena::Arena;
 use crate::doors::{Behind, Doors};
 use crate::films::NoPart;
 use crate::mcp::{self, Tools};
+use crate::owner::failed;
 use crate::rig::{Rig, Status};
-use crate::store::Store;
+use crate::store::{SaveError, Store};
 use crate::views::View;
 use aide::axum::ApiRouter;
 use aide::axum::routing::{get_with, post_with, put_with};
@@ -29,7 +31,7 @@ use std::time::Duration;
 use tokio::time::timeout;
 use tower::ServiceExt;
 use tracing::{error, info};
-use wall_api::{Code, Command, Draft, Preset, Wall};
+use wall_api::{ArenaDeck, ArenaHas, Code, Command, Draft, FromArena, Preset, Wall};
 use wall_core::Day;
 use wstack_state::{Body, Door, Failed, Link, Outcome, Place, Refused, Who};
 
@@ -55,6 +57,11 @@ struct Which {
     day: Day,
     /// Its key.
     scene: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Composition {
+    composition: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -190,6 +197,41 @@ async fn preset(text: String) -> Result<Json<Preset>, Failed<Code>> {
         stage: read.layout,
         notes,
     }))
+}
+
+/// Reads files of Arena, or makes something out of them. It takes a while.
+async fn arena<T: Send + 'static>(
+    own: &Own,
+    what: impl FnOnce(&Arena, &Store) -> Result<T, SaveError> + Send + 'static,
+) -> Result<T, Failed<Code>> {
+    let (arena, store) = (own.behind.arena.clone(), own.store.clone());
+    let done = tokio::task::spawn_blocking(move || what(&arena, &store)).await;
+    done.map_err(|_| unavailable("the files of Arena were not read"))?
+        .map_err(failed)
+}
+
+async fn arena_has(Shared(own): Shared<Own>) -> Result<Json<ArenaHas>, Failed<Code>> {
+    arena(&own, |arena, _| arena.has()).await.map(Json)
+}
+
+async fn arena_decks(
+    Shared(own): Shared<Own>,
+    Place(Composition { composition }): Place<Composition>,
+) -> Result<Json<Vec<ArenaDeck>>, Failed<Code>> {
+    let decks = arena(&own, move |arena, _| arena.decks(&composition)).await;
+    decks.map(Json)
+}
+
+/// The show is there with the answer, and its films come after that.
+async fn arena_make(
+    Shared(own): Shared<Own>,
+    Body(from): Body<FromArena>,
+) -> Result<(), Failed<Code>> {
+    let key = from.key.clone();
+    let films = arena(&own, move |arena, store| arena.make(&from, store)).await?;
+    let arena = own.behind.arena.clone();
+    tokio::task::spawn_blocking(move || arena.bring(&key, &films));
+    Ok(())
 }
 
 /// How the program is, for the icon beside the clock and for who watches over the rig.
@@ -384,6 +426,23 @@ pub fn show(link: Link<Wall>, store: Arc<Store>, behind: Behind, tools: Tools) -
             "/preset",
             post_with(preset, |op| {
                 op.summary("An output preset of Resolume Arena as a stage, which is not saved")
+            }),
+        )
+        .api_route(
+            "/arena",
+            get_with(arena_has, |op| {
+                op.summary("The compositions and the presets that Resolume Arena has here")
+            })
+            .post_with(arena_make, |op| {
+                op.summary(
+                    "Makes another show out of a deck of Arena, with its films and its fonts",
+                )
+            }),
+        )
+        .api_route(
+            "/arena/{composition}",
+            get_with(arena_decks, |op| {
+                op.summary("The decks of a composition of Arena")
             }),
         )
         .route("/stop", axum::routing::post(stop).layer(from_fn(near)))

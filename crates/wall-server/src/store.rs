@@ -42,6 +42,8 @@ pub struct Book {
     pub look: Look,
     pub came: Look,
     pub changed: BTreeMap<String, Left>,
+    /// What of it is not as it was in another program, until somebody has read it.
+    pub notes: Vec<String>,
     /// From back to front.
     pub layers: Vec<Layer>,
     /// By the name of their file, without its end.
@@ -61,8 +63,50 @@ pub struct Book {
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct About {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
     #[serde(rename = "layer")]
     layers: Vec<Layer>,
+}
+
+/// A show that comes from another program.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Came {
+    pub stage: Layout,
+    /// They come to those that there are.
+    pub styles: BTreeMap<String, Style>,
+    pub layers: Vec<Layer>,
+    pub scenes: BTreeMap<String, Scene>,
+    /// What is not as it was there. In Slovak, for people.
+    pub notes: Vec<String>,
+}
+
+impl Came {
+    /// Writes it into the folder of a show that nobody has opened yet.
+    pub fn write(self, to: &Path) -> io::Result<()> {
+        fn write(file: PathBuf, what: &impl Serialize) -> io::Result<()> {
+            fs::write(file, toml::to_string(what).map_err(io::Error::other)?)
+        }
+        let mut styles: BTreeMap<String, Left> = match fs::read_to_string(to.join(STYLES)) {
+            Err(why) if why.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+            text => toml::from_str(&text?).map_err(io::Error::other)?,
+        };
+        let new = self.styles.into_iter();
+        styles.extend(new.map(|(name, style)| (name, Left(Some(style)))));
+        write(to.join(STYLES), &styles)?;
+        let fitting = Fitting::try_from(self.stage).map_err(io::Error::other)?;
+        write(to.join(STAGE), &fitting)?;
+        let about = About {
+            notes: self.notes,
+            layers: self.layers,
+        };
+        write(to.join(SHOW), &about)?;
+        fs::create_dir_all(to.join("scenes"))?;
+        for (key, scene) in &self.scenes {
+            write(to.join(format!("scenes/{key}.toml")), scene)?;
+        }
+        Ok(())
+    }
 }
 
 /// What people left of a style: another one, or nothing, which is an empty table.
@@ -317,6 +361,21 @@ impl Store {
         self.write_all(&files)
     }
 
+    /// Takes the notes away: somebody has read them.
+    pub fn notes_read(&self) -> Result<(), SaveError> {
+        let _at_work = self.at_work.lock().unwrap_or_else(PoisonError::into_inner);
+        let book = self.now();
+        if book.notes.is_empty() {
+            return Ok(());
+        }
+        info!(notes = ?book.notes, "read by people");
+        let about = About {
+            notes: Vec::new(),
+            layers: book.layers.clone(),
+        };
+        self.write(SHOW, &about)
+    }
+
     /// The files of a book that are others with this show, and what is in them then.
     fn made(
         &self,
@@ -327,6 +386,7 @@ impl Store {
         let mut files = Vec::new();
         if show.layers != book.layers {
             let about = About {
+                notes: book.notes.clone(),
                 layers: show.layers.clone(),
             };
             files.push((SHOW.into(), toml::to_string(&about)?));
@@ -499,10 +559,12 @@ impl Store {
             }
         }
         let about = About {
+            notes: last.notes.clone(),
             layers: last.layers.clone(),
         };
         let about = (about != About::default()).then_some(about);
         let is: About = (self.own.part(SHOW, about.as_ref(), &mut trouble)).unwrap_or_default();
+        book.notes = is.notes;
         book.layers = match Layer::wrong(&is.layers) {
             None => is.layers,
             Some(wrong) => {

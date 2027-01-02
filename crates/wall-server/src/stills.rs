@@ -8,17 +8,15 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
-use wall_core::{Layout, Look, Scene};
-use wall_draw::Stills;
+use wall_core::{Layout, Look};
+use wall_draw::{Alone, Stills};
 
 pub struct Asked {
     /// For the log.
     pub what: String,
     /// The stage that it is on.
     pub layout: Arc<Layout>,
-    pub scene: Scene,
-    /// What is in the layers that it shows.
-    pub behind: Vec<Scene>,
+    pub alone: Alone,
     pub look: Arc<Look>,
     /// See [`wall_api::Draft::at`].
     pub at: Option<f32>,
@@ -46,8 +44,7 @@ pub fn start(
             let Asked {
                 what,
                 layout,
-                scene,
-                behind,
+                alone,
                 look,
                 at,
                 who,
@@ -69,7 +66,7 @@ pub fn start(
             let Some(by) = &mut stills else { continue };
             let stood = by.stand(&view);
             let taken = stood.and_then(|()| {
-                let taken = by.take_with(&scene, &look, &behind, at);
+                let taken = by.take_with(&alone, &look, at);
                 taken.map_err(|why| why.to_string())
             });
             match taken {

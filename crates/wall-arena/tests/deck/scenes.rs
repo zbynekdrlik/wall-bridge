@@ -1,0 +1,646 @@
+//! Decks of Arena, and the shows that they become.
+
+use crate::arena::*;
+use wall_arena::{ArenaError, Slices, deck, decks};
+use wall_core::{Blend, Colour, Element, Fit, Flip, How, Move, Of, OfLayer, Place, Source, Words};
+
+const RED: u32 = 0xff00_00ff;
+
+fn film(at: [usize; 2], name: &'static str) -> Clip {
+    Clip::new(at, name, file("a.mov", [200, 100]))
+}
+
+fn at(name: &str, file: &str, place: [f32; 4]) -> Element {
+    Element::new(name, Source::File(file.into()), Place::from(place))
+}
+
+/// In the middle of the composition.
+const MIDDLE: [f32; 4] = [400.0, 150.0, 200.0, 100.0];
+
+#[test]
+fn a_group_is_a_layer_and_what_starts_together_is_a_scene() {
+    let mut slow = Layer::new("Tieň", Some(0));
+    slow.fade = 0.5;
+    let layers = [
+        Layer::new("L# Film", Some(0)),
+        slow,
+        Layer::new("Text", Some(0)),
+        Layer::new("L# Logo", None),
+    ];
+    let columns = [
+        column(0, Some(0), "Úvod #"),
+        column(0, None, "Column #"),
+        column(1, None, "Záver"),
+        column(1, Some(1), "Nikde"),
+    ];
+    let clips = [
+        film([2, 0], "navrchu"),
+        film([0, 0], "a"),
+        film([1, 0], "a"),
+        film([0, 1], "b"),
+        film([3, 1], "logo"),
+        film([3, 4], "Naše\n logo #timer"),
+        film([3, 6], ""),
+    ];
+    let text = composition(&[group("G# Pozadie", 1.0, &[])], &layers, &columns, &clips);
+    let (scenes, read) = sorted(read(&text));
+    assert_eq!((read.name.as_str(), read.size), ("Koncert", SIZE));
+    let layers = read.show.layers.iter();
+    let layers = layers.map(|one| (one.key.as_str(), one.name.as_str(), one.apart));
+    assert_eq!(
+        layers.collect::<Vec<_>>(),
+        [("pozadie", "Pozadie", false), ("logo", "Logo", false)]
+    );
+    let found = scenes.iter().map(|one| {
+        let names = one.elements.iter().map(|one| one.name.as_str());
+        let names = names.collect::<Vec<_>>().join(", ");
+        (one.name.as_str(), one.layer.as_str(), one.order, names)
+    });
+    let found: Vec<_> = found.collect();
+    let of = |name, layer, order, names: &str| (name, layer, order, names.to_owned());
+    assert_eq!(found.len(), 5);
+    // What lies behind comes first, and nothing has the name of another thing.
+    assert!(found.contains(&of("Úvod", "pozadie", 1, "a, a 2, navrchu")));
+    assert!(found.contains(&of("Záver", "pozadie", 2, "b")));
+    assert!(found.contains(&of("Záver 2", "logo", 2, "logo")));
+    assert!(found.contains(&of("Naše logo", "logo", 5, "Naše logo")));
+    assert!(found.contains(&of("Logo 7", "logo", 7, "obraz")));
+    // Most of them need a second for the change.
+    let first = &read.show.scenes["uvod"];
+    let fades = first.elements.iter().map(|one| one.fade);
+    assert_eq!(first.fade, 1.0);
+    assert_eq!(fades.collect::<Vec<_>>(), [None, Some(0.5), None]);
+    assert_eq!(first.elements[0], at("a", "a.mov", MIDDLE));
+    assert_eq!(read.films, [("a.mov".into(), "a.mov".into())].into());
+    assert!(read.notes.is_empty(), "{:?}", read.notes);
+}
+
+#[test]
+fn a_list_of_decks_says_which_slices_each_one_names() {
+    let mut clip = film([0, 0], "a");
+    clip.effects = vec![onto(&["7", "8"], 2)];
+    let mut layer = Layer::new("Vrstva", None);
+    // What is done for all decks says nothing about one of them.
+    layer.effects = vec![onto(&["9"], 2)];
+    let text = composition(&[], &[layer], &[], &[clip]);
+    let found = decks(&text).unwrap();
+    let names: Vec<_> = found.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["Koncert", "Druhý"]);
+    assert_eq!(found[0].slices, ["7".to_owned(), "8".into()].into());
+    assert!(found[1].slices.is_empty());
+    let slices = Slices::default();
+    assert!(
+        deck(&text, 1, &slices, None)
+            .unwrap()
+            .show
+            .scenes
+            .is_empty()
+    );
+    let none = deck(&text, 2, &slices, None);
+    assert!(matches!(none, Err(ArenaError::NoDecks)), "{none:?}");
+    let none = decks("<Composition/>");
+    assert!(matches!(none, Err(ArenaError::NoDecks)), "{none:?}");
+    assert!(matches!(decks("nič"), Err(ArenaError::File(_))));
+}
+
+#[test]
+fn a_layer_says_how_its_clips_come() {
+    let begins = params(&[set("Trigger first clip on load", 1)]);
+    let every = |seconds: f32| {
+        format!(
+            r#"<Params name="AutoPilot"><Param name="Target"/>
+            <ParamRange name="Seconds" value="{seconds}"/></Params>"#
+        )
+    };
+    let link = |name: &str| {
+        format!(
+            r#"<ParamRange name="{name}" value="1"><Link linkId="/transitionphase"/></ParamRange>"#
+        )
+    };
+    let with = |name, more: &str, track: &[String]| Layer {
+        more: more.into(),
+        track: track.to_vec(),
+        ..Layer::new(name, None)
+    };
+    let layers = [
+        with("hneď", &begins, &[]),
+        with("samo", &every(12.4), &[]),
+        with("rastie", "", &[link("Opacity"), link("Scale")]),
+        with("bledne", "", &[link("Opacity"), set("Scale", 100)]),
+        with("plné", "", &[set("Auto Size", 1)]),
+        with("stojí", &every(5.0).replace("Target", "Iný"), &[]),
+    ];
+    let clips: Vec<Clip> = (0..6).map(|layer| film([layer, 0], "a")).collect();
+    let read = read(&composition(&[], &layers, &[], &clips));
+    let found = read.show.layers.iter().map(|one| (one.begins, one.every));
+    let usual = (false, None);
+    assert_eq!(
+        found.collect::<Vec<_>>(),
+        [(true, None), (false, Some(12)), usual, usual, usual, usual]
+    );
+    let of = |key: &str| {
+        let mut scenes = read.show.scenes.values();
+        let scene = scenes.find(|one| one.layer == key).unwrap();
+        scene.elements[0].clone()
+    };
+    assert_eq!(
+        of("rastie"),
+        Element {
+            swells: true,
+            ..at("a", "a.mov", MIDDLE)
+        }
+    );
+    assert!(!of("bledne").swells);
+    // So large that nothing is beside it, and nothing of it is cut.
+    assert_eq!(of("plne"), at("a", "a.mov", [0.0, -50.0, 1000.0, 500.0]),);
+}
+
+/// In a group all that begins or goes on by itself is a layer of its own.
+#[test]
+fn what_others_show_or_what_goes_on_alone_is_a_layer_of_its_own() {
+    let every = r#"<Params name="AutoPilot"><Param name="Target"/>
+        <ParamRange name="Seconds" value="0.2"/></Params>"#;
+    let hidden = |name, group| Layer {
+        share: 0.0,
+        ..Layer::new(name, group)
+    };
+    let layers = [
+        Layer::new("a", Some(0)),
+        Layer {
+            more: every.into(),
+            ..Layer::new("b", Some(0))
+        },
+        Layer::new("c", Some(0)),
+        Layer::new("d", Some(0)),
+        hidden("e", None),
+        hidden("f", None),
+        Layer::new("g", Some(1)),
+        Layer::new("h", Some(9)),
+    ];
+    let mut clips: Vec<Clip> = (0..8).map(|layer| film([layer, 0], "film")).collect();
+    // One shows the layer `c`, which is the third one, one the layer `e`, and one the group that is hidden.
+    for (column, input) in [(1, "3:3"), (2, "3:5"), (3, "1:2")] {
+        clips.push(Clip::new([7, column], "kópia", router(input)));
+    }
+    let groups = [group("Skupina", 1.0, &[]), group("Bokom", 0.0, &[])];
+    let read = read(&composition(&groups, &layers, &[], &clips));
+    let found = read.show.layers.iter();
+    let found = found.map(|one| (one.name.as_str(), one.aside, one.every));
+    assert_eq!(
+        found.collect::<Vec<_>>(),
+        [
+            ("e", true, None),
+            ("Bokom", true, None),
+            ("Skupina", false, None),
+            ("b", false, Some(1)),
+            ("c", false, None),
+            ("h", false, None),
+        ]
+    );
+    let of_group = |key: &str| {
+        let mut scenes = read.show.scenes.values();
+        scenes.find(|one| one.layer == key).unwrap().elements.len()
+    };
+    assert_eq!(of_group("skupina"), 2);
+    let copies = read.show.scenes.values().flat_map(|one| &one.elements);
+    let copies = copies.filter_map(|one| match &one.source {
+        Source::Layer(OfLayer { key, part }) => Some((one.name.as_str(), key.as_str(), *part)),
+        _ => None,
+    });
+    let all = Some([0.0, 0.0, 1000.0, 400.0]);
+    let mut copies: Vec<_> = copies.collect();
+    copies.sort_by_key(|(name, ..)| *name);
+    assert_eq!(
+        copies,
+        [
+            ("vrstva Bokom", "bokom", all),
+            ("vrstva c", "c", all),
+            ("vrstva e", "e", all)
+        ]
+    );
+    let lost = "v Arene má stiahnutý fader a žiadna iná vrstva ju neukazuje, nie je prevzatá";
+    assert_eq!(read.notes, [format!("{lost}: vrstva „f“")]);
+}
+
+#[test]
+fn what_lies_in_front_or_has_nothing_in_it_cannot_be_shown() {
+    let layers = ["a", "b", "c"].map(|name| Layer::new(name, None));
+    let clips = [
+        Clip::new([0, 0], "dopredu", router("3:3")),
+        Clip::new([0, 1], "do seba", router("3:1")),
+        Clip::new([1, 2], "prázdna", router("3:2")),
+        Clip::new([1, 3], "prázdna", router("3:9")),
+        film([2, 0], "film"),
+    ];
+    let read = read(&composition(&[], &layers, &[], &clips));
+    assert_eq!(read.show.scenes.len(), 1);
+    assert_eq!(
+        read.notes,
+        [
+            "ukazuje vrstvu, ktorá leží pred ním, nie je prevzatý: „do seba“ v scéne „do seba“, \
+             „dopredu“ v scéne „dopredu“, „prázdna“ v scéne „prázdna“",
+            "ukazuje vrstvu, v ktorej v tomto decku nič nie je: „prázdna“ v scéne „prázdna“",
+        ]
+    );
+}
+
+/// What is mixed in a group does nothing with what lies under the group.
+#[test]
+fn a_group_in_which_something_is_mixed_is_put_together_first() {
+    let layers = || {
+        let add = Layer {
+            blend: Some("Add50"),
+            ..Layer::new("svetlo", Some(1))
+        };
+        [
+            Layer::new("dole", Some(0)),
+            Layer::new("film", Some(1)),
+            add,
+            Layer::new("vedľa", None),
+        ]
+    };
+    let apart = |clips: &[Clip]| {
+        let groups = ["Prvá", "Druhá"].map(|name| group(name, 1.0, &[]));
+        let read = read(&composition(&groups, &layers(), &[], clips));
+        let found = read
+            .show
+            .layers
+            .into_iter()
+            .map(|one| (one.name, one.apart));
+        let blends = read.show.scenes.values().flat_map(|one| &one.elements);
+        let blends: Vec<Blend> = blends.map(|one| one.blend).collect();
+        (found.collect::<Vec<_>>(), blends)
+    };
+    let of = |name: &str, is| (name.to_owned(), is);
+    let (layers, blends) = apart(&[film([0, 0], "a"), film([1, 0], "b"), film([2, 0], "c")]);
+    assert_eq!(layers, [of("Prvá", false), of("Druhá", true)]);
+    assert_eq!(blends, [Blend::Over, Blend::Over, Blend::Add]);
+    // One that is in no group does it with all that is under it.
+    let mut alone = film([3, 0], "c");
+    alone.blend = Some("Multiply50");
+    let (layers, blends) = apart(&[film([0, 0], "a"), film([1, 0], "b"), alone]);
+    assert_eq!(
+        layers,
+        [of("Prvá", false), of("Druhá", false), of("vedľa", false)]
+    );
+    assert_eq!(blends, [Blend::Over, Blend::Over, Blend::Multiply]);
+}
+
+#[test]
+fn only_what_arena_calls_by_fifty_does_something_when_it_is_all_there() {
+    for (mode, blend) in [
+        ("Add50", Blend::Add),
+        ("Screen50", Blend::Screen),
+        ("Lighten50", Blend::Lighten),
+        ("Multiply50", Blend::Multiply),
+        ("Overlay50", Blend::Overlay),
+        ("SoftLight50", Blend::SoftLight),
+        ("Dodge50", Blend::Dodge),
+        ("Burn50", Blend::Burn),
+        ("Difference50", Blend::Difference),
+        ("Add", Blend::Over),
+        ("Alpha", Blend::Over),
+        ("Wipe50", Blend::Over),
+    ] {
+        let clip = Clip {
+            blend: Some(mode),
+            ..film([0, 0], "a")
+        };
+        assert_eq!(element(clip).0.blend, blend, "{mode}");
+    }
+}
+
+#[test]
+fn a_fader_of_a_clip_says_how_much_is_seen() {
+    let with = |more: Vec<String>, share| {
+        let clip = Clip {
+            more,
+            ..film([0, 0], "a")
+        };
+        let mut layer = Layer::new("Vrstva", None);
+        layer.share = share;
+        let read = read(&composition(&[], &[layer], &[], &[clip]));
+        let element = read.show.scenes.into_values().next();
+        element.map(|mut one| one.elements.remove(0))
+    };
+    let half = with(vec![set("Opacity", 0.5)], 0.5).unwrap();
+    assert_eq!((half.paint.share, half.waits), (0.25, false));
+    // Somebody pulls it up when it is needed.
+    let down = with(vec![set("Opacity", 0)], 0.5).unwrap();
+    assert_eq!((down.paint.share, down.waits), (0.5, true));
+    let moves = with(vec![moving("Opacity", [0.2, 0.8], 3.0)], 1.0).unwrap();
+    assert_eq!(moves.paint.share, 0.8);
+    let way = Move {
+        of: Of::Share,
+        from: 0.25,
+        to: 1.0,
+        time: 3.0,
+        how: How::Again,
+        smooth: false,
+        path: Vec::new(),
+    };
+    assert_eq!(moves.moves, [way]);
+}
+
+#[test]
+fn a_film_keeps_its_name_and_another_one_of_that_name_gets_a_number() {
+    let of = |at, path: &str| Clip::new(at, "a", file(path, [200, 100]));
+    let clips = [
+        of([0, 0], r"D:\Filmy\more.mov"),
+        of([0, 1], r"E:\Iné\More.mov"),
+        of([0, 2], r"D:\Filmy\more.mov"),
+        of([0, 3], "/Users/a/more.mp4"),
+    ];
+    let (scenes, read) = scenes(&clips);
+    let names = scenes.iter().map(|one| match &one.elements[0].source {
+        Source::File(name) => name.clone(),
+        other => panic!("{other:?}"),
+    });
+    let names: Vec<String> = names.collect();
+    assert_eq!(names, ["more.mov", "More 2.mov", "more.mov", "more.mp4"]);
+    assert_eq!(read.films["More 2.mov"], r"E:\Iné\More.mov");
+    assert_eq!(read.films.len(), 3);
+}
+
+#[test]
+fn each_source_is_taken_over_or_told() {
+    let named = |kind, tag, name, value| {
+        format!(
+            r#"<VideoSource type="{kind}" width="200" height="100"><In><{tag} {name}="{value}"/></In>
+            </VideoSource>"#
+        )
+    };
+    let of = |source: String| element(Clip::new([0, 0], "", source)).0;
+    let ndi = of(named(
+        "NDIVideoSource",
+        "NDIVideoInfo",
+        "sourceName",
+        "PC (Kamera)",
+    ));
+    assert_eq!(ndi.source, Source::Ndi("PC (Kamera)".into()));
+    let clip = Clip::new(
+        [0, 0],
+        "",
+        named("SpoutVideoSource", "SpoutInfo", "serverName", "Cez"),
+    );
+    let (spout, read) = element(clip);
+    assert_eq!(spout.source, Source::Live("Cez".into()));
+    assert_eq!(spout.name, "obraz");
+    assert_eq!(read.pictures, ["Cez".to_owned()].into());
+    let red = of(draws("SolidColor", &[]));
+    assert_eq!(red.source, Source::Colour(Colour([255, 0, 0])));
+    assert_eq!(
+        (red.name.as_str(), red.place),
+        ("farba", Some(Place::from(MIDDLE)))
+    );
+    let half = of(draws("SolidColor", &[set("Color", 0x8000_ff00_u32)]));
+    assert_eq!(half.source, Source::Colour(Colour([0, 255, 0])));
+    assert!((half.paint.share - 0.502).abs() < 0.001);
+    for (source, why) in [
+        (
+            "<VideoSource type=\"CaptureDeviceVideoSource\"/>".into(),
+            "ukazuje kameru alebo počítač cez kartu, treba ho pridať ručne",
+        ),
+        (
+            draws("ShaperGenerator", &[]),
+            "kreslí tvar (Shaper), nie je prevzatý",
+        ),
+        (
+            draws("LineScape", &[]),
+            "kreslí vzor Areny (čiary, drôty), nie je prevzatý",
+        ),
+        (
+            "<VideoSource type=\"Iný\"/>".into(),
+            "má zdroj, ktorý sa nedá prevziať",
+        ),
+    ] {
+        let (scenes, read) = scenes(&[Clip::new([0, 0], "vec", source)]);
+        assert!(scenes.is_empty());
+        assert_eq!(read.notes, [format!("{why}: „vec“ v scéne „vec“")]);
+    }
+    let (scenes, read) = scenes(&[Clip::new([0, 0], "nič", draws("Blank", &[]))]);
+    assert!(scenes.is_empty() && read.notes.is_empty());
+}
+
+#[test]
+fn a_gradient_goes_from_top_to_bottom_and_loses_what_is_cut_off() {
+    let of = |settings: &[String], effects: &[String]| {
+        let mut clip = Clip::new([0, 0], "", draws("Gradient", settings));
+        clip.effects = effects.to_vec();
+        element(clip).0
+    };
+    let colours = |one: &Element| match one.source {
+        Source::Gradient(gradient) => {
+            assert_eq!((gradient.turn, gradient.round), (90.0, false));
+            [gradient.from.0, gradient.to.0]
+        }
+        _ => panic!("{one:?}"),
+    };
+    let usual = of(&[], &[]);
+    assert_eq!(colours(&usual), [[255, 0, 0], [255, 128, 0]]);
+    assert_eq!(
+        (usual.name.as_str(), usual.paint.share),
+        ("prechod farieb", 1.0)
+    );
+    let black = set("Color 1", 0xff00_0000_u32);
+    let white = set("Color 2", 0x80ff_ffff_u32);
+    let crop = effect(
+        "Crop",
+        1.0,
+        &[set("Top", 20), set("Bottom", 60), set("Right", 200)],
+    );
+    let cut = of(&[black, white], &[crop]);
+    assert_eq!(colours(&cut), [[51; 3], [153; 3]]);
+    assert_eq!(cut.place, Some(Place::from([400.0, 170.0, 200.0, 40.0])));
+    assert_eq!((cut.crop, cut.paint.share), ([0.0; 4], 1.0));
+    // White stays white when all colours go round.
+    let hue = moving("Hue", [0.0, 0.5], 4.0);
+    let round = |colour: u32, name: &str| {
+        format!(r#"<ParamColor name="{name}" value="{colour}"><Params>{hue}</Params></ParamColor>"#)
+    };
+    let way = |settings: &[String]| {
+        let moves = of(settings, &[]).moves;
+        moves
+            .iter()
+            .map(|one| (one.of, one.from.round(), one.to.round()))
+            .collect::<Vec<_>>()
+    };
+    let (white, green) = (0xffff_ffff_u32, 0xff00_ff00_u32);
+    assert_eq!(
+        way(&[round(RED, "Color 1"), set("Color 2", white)]),
+        [(Of::Hue, 0.0, 180.0)]
+    );
+    assert_eq!(
+        way(&[set("Color 1", white), round(green, "Color 2")]),
+        [(Of::Hue, -120.0, 60.0)]
+    );
+    assert_eq!(
+        way(&[set("Color 1", green), round(RED, "Color 2")]),
+        [(Of::Hue, 0.0, 180.0)]
+    );
+    assert_eq!(way(&[set("Color 1", green), set("Color 2", RED)]), []);
+}
+
+#[test]
+fn a_picture_of_another_shape_is_stretched_and_cropped_as_it_was() {
+    let of = |source: [u32; 2], effects: &[String]| {
+        let mut clip = Clip::new([0, 0], "a", file("a.mov", source));
+        clip.effects = effects.to_vec();
+        element(clip).0
+    };
+    assert_eq!(of([400, 200], &[]), at("a", "a.mov", MIDDLE));
+    assert_eq!(of([400, 400], &[]).fit, Fit::Stretch);
+    assert_eq!(of([400, 201], &[]).fit, Fit::Cover);
+    let crop = |sides: [u32; 4]| {
+        let names = ["Left", "Top", "Right", "Bottom"];
+        let all = [0, 1, 2, 3].map(|side| set(names[side], sides[side]));
+        effect("Crop", 1.0, &all)
+    };
+    let cut = of([400, 200], &[crop([50, 0, 200, 75])]);
+    assert_eq!(cut.place, Some(Place::from([450.0, 150.0, 150.0, 75.0])));
+    assert_eq!((cut.crop, cut.fit), ([0.25, 0.0, 0.0, 0.25], Fit::Cover));
+    // As much on two sides that are opposite goes when it fills its place, too.
+    let even = of([400, 200], &[crop([50, 0, 150, 100])]);
+    assert_eq!((even.crop, even.fit), ([0.0; 4], Fit::Cover));
+    assert_eq!(even.place, Some(Place::from([450.0, 150.0, 100.0, 100.0])));
+    let even = of([400, 400], &[crop([50, 0, 150, 100])]);
+    assert_eq!(
+        (even.crop, even.fit),
+        ([0.25, 0.0, 0.25, 0.0], Fit::Stretch)
+    );
+    let both = of([400, 200], &[crop([50, 25, 150, 75])]);
+    assert_eq!(both.crop, [0.25; 4]);
+    // Without a number for the right and the lower side it goes to the end.
+    let open = of([400, 200], &[effect("Crop", 1.0, &[set("Left", 50)])]);
+    assert_eq!(open.place, Some(Place::from([450.0, 150.0, 150.0, 100.0])));
+    let mirror = of(
+        [400, 200],
+        &[effect("Flip", 1.0, &[]), crop([50, 0, 200, 100])],
+    );
+    assert_eq!(
+        (mirror.flip, mirror.crop),
+        (Flip::Across, [0.0, 0.0, 0.25, 0.0])
+    );
+}
+
+#[test]
+fn a_film_that_does_not_simply_go_on_is_told() {
+    let of = |path: &str, settings: &[String]| {
+        let all = params(settings);
+        let mut clip = Clip::new([0, 0], "a", file(path, [200, 100]));
+        clip.transport =
+            format!("<A><PhaseSourceTransportTimeline>{all}</PhaseSourceTransportTimeline></A>");
+        let notes = element(clip).1.notes;
+        let what = notes
+            .iter()
+            .map(|one| one.split(':').next().unwrap().to_owned());
+        what.collect::<Vec<_>>()
+    };
+    let none: [String; 0] = [];
+    assert_eq!(of("a.mov", &[]), none);
+    assert_eq!(of("a.mov", &[set("Speed", 1.01), set("PlayMode", 0)]), none);
+    assert_eq!(
+        of("a.MOV", &[set("PlayMode", 3)]),
+        ["hral v Arene raz a zastal, tu sa opakuje"]
+    );
+    assert_eq!(
+        of("a.mp4", &[set("PlayDirection", 0)]),
+        ["hral v Arene odzadu, tu hrá dopredu"]
+    );
+    assert_eq!(
+        of("a.avi", &[set("PlayDirection", 1)]),
+        ["v Arene stál, tu hrá"]
+    );
+    assert_eq!(
+        of("a.mov", &[set("Speed", 0.9)]),
+        ["hral v Arene inou rýchlosťou"]
+    );
+    // A still does not go on.
+    assert_eq!(of("a.png", &[set("PlayMode", 3)]), none);
+}
+
+#[test]
+fn a_note_names_only_some_of_those_it_is_about() {
+    let clips: Vec<Clip> = ["a", "b", "c", "d", "e", "f"]
+        .into_iter()
+        .enumerate()
+        .map(|(column, name)| {
+            let mut clip = film([0, column], name);
+            clip.effects = vec![effect("Radar", 1.0, &[])];
+            if column > 3 {
+                clip.effects.push(effect("Snow", 1.0, &[]));
+            }
+            clip
+        })
+        .collect();
+    let (_, read) = scenes(&clips);
+    assert_eq!(
+        read.notes,
+        [
+            "má efekt Radar, je bez neho: „a“ v scéne „a“, „b“ v scéne „b“, „c“ v scéne „c“, \
+             „d“ v scéne „d“ a ešte 2",
+            "má zriedkavý efekt, je bez neho: „e“ v scéne „e“, „f“ v scéne „f“",
+        ]
+    );
+}
+
+/// An effect of a layer or of a group is done after those of the clip.
+#[test]
+fn what_is_around_a_clip_is_done_with_it_too() {
+    let moved = |by: f32| {
+        let by = [set("Position X", by), set("Position Y", 0)];
+        pass("TransformEffect", &by)
+    };
+    let mut clip = film([0, 0], "a");
+    clip.effects = vec![moved(100.0)];
+    let mut layer = Layer::new("Vrstva", Some(0));
+    layer.effects = vec![effect("Flip", 1.0, &[])];
+    let group = group("Skupina", 1.0, &[moved(-50.0)]);
+    let read = read(&composition(&[group], &[layer], &[], &[clip]));
+    let scene = read.show.scenes.into_values().next().unwrap();
+    let mut wanted = at("a", "a.mov", [250.0, 150.0, 200.0, 100.0]);
+    wanted.flip = Flip::Across;
+    assert_eq!(scene.elements, [wanted]);
+}
+
+#[test]
+fn an_effect_that_writes_is_a_text_of_its_own() {
+    let words = |text: &str| [set("Text", text), set("Size", 0.5), set("Line Width", 300)];
+    let mut clip = film([0, 0], "a");
+    let moved = |by: f32| pass("TransformEffect", &[set("Position X", by)]);
+    let text = effect("TextBlock", 1.0, &words("Ahoj\nsvet"));
+    clip.effects = vec![moved(100.0), text, moved(-30.0)];
+    let (scenes, read) = scenes(&[clip]);
+    let [film, text] = &scenes[0].elements[..] else {
+        panic!("{scenes:?}");
+    };
+    assert_eq!(film.place, Some(Place::from([470.0, 150.0, 200.0, 100.0])));
+    assert_eq!(text.source, Source::Text("Ahoj\nsvet".into()));
+    assert_eq!(text.name, "a 2");
+    // Its box has the height of the whole composition, which is its frame by then.
+    assert_eq!(text.place, Some(Place::from([320.0, 0.0, 300.0, 400.0])));
+    let style = text.style.as_deref().unwrap();
+    assert_eq!(style, "Arial Bold 72");
+    assert_eq!(read.letters[style].height, 72.0);
+}
+
+#[test]
+fn words_of_a_program_are_known_by_the_name_of_their_clip() {
+    let source = || draws("BlockTextGenerator", &[set("Text", "00:00")]);
+    let of = |name| scenes(&[Clip::new([0, 0], name, source())]);
+    let (scenes, _) = of("#timer");
+    let element = &scenes[0].elements[0];
+    assert_eq!(element.source, Source::Words(Words::Countdown));
+    assert_eq!(
+        (element.name.as_str(), scenes[0].name.as_str()),
+        ("odpočet", "Vrstva 1")
+    );
+    let (scenes, read) = of("#bible-b");
+    assert!(scenes.is_empty() && read.notes.is_empty());
+    let (scenes, read) = of("Okno #pab-9");
+    assert!(scenes.is_empty());
+    assert_eq!(
+        read.notes,
+        ["má text z iného programu, ktorý tu nie je napojený: „Okno“ v scéne „Okno“"]
+    );
+}

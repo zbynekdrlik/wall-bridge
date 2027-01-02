@@ -27,6 +27,16 @@ pub fn title(file: &str) -> &str {
     file.rsplit_once('.').map_or(file, |(title, _)| title)
 }
 
+/// How many notes there are about a show that was made out of a deck of Arena.
+pub fn notes(count: usize) -> String {
+    let words = match count {
+        1 => "vec je iná",
+        2..=4 => "veci sú iné",
+        _ => "vecí je iných",
+    };
+    format!("{count} {words}, než to bolo v Arene")
+}
+
 /// How far a new film is.
 pub fn arriving(one: &Arriving) -> String {
     if let Some(trouble) = &one.trouble {
@@ -177,6 +187,7 @@ mod tests {
             down: Default::default(),
             line: 1.2,
             capitals: false,
+            firm: false,
         };
         let days = [("2027-01-03", "POKOJ"), ("2027-01-10", "RADOSŤ")];
         let days = days.map(|(day, title)| {
@@ -276,6 +287,7 @@ mod tests {
         let mask = wall_core::Mask {
             file: "maska.png".into(),
             fit: Default::default(),
+            by: Default::default(),
             inverted: false,
         };
         state.scenes[2].scene.elements[0].mask = Some(mask);
@@ -331,5 +343,13 @@ mod tests {
         other = first.clone();
         other.scenes.clear();
         assert_eq!(wall(&other), wall(&first));
+    }
+
+    #[test]
+    fn notes_are_counted_as_people_say_it() {
+        let of = |count| notes(count).replace(", než to bolo v Arene", "");
+        assert_eq!(notes(1), "1 vec je iná, než to bolo v Arene");
+        assert_eq!([of(2), of(4)], ["2 veci sú iné", "4 veci sú iné"]);
+        assert_eq!([of(5), of(12)], ["5 vecí je iných", "12 vecí je iných"]);
     }
 }

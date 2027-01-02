@@ -66,6 +66,9 @@ pub struct State {
     pub arriving: Vec<Arriving>,
     /// What is not as it should be. Empty when all is well.
     pub troubles: Vec<Trouble>,
+    /// What of a show that was made in another program is not as it was there, until somebody has read it.
+    /// In Slovak.
+    pub notes: Vec<String>,
     pub output: Output,
 }
 
@@ -109,6 +112,9 @@ pub struct Playing {
     /// No panel shows it, only elements of other layers do.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub aside: bool,
+    /// What its elements do with what is under them they do only with each other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub apart: bool,
     /// Its first scene comes by itself when somebody turns the wall on and nothing was in the layer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub begins: bool,
@@ -235,6 +241,8 @@ pub enum Command {
         key: String,
         away: bool,
     },
+    /// Takes the notes of this show away. Somebody has read them.
+    NotesRead {},
     /// Chooses a film or a text of a scene for a day. The wall stays as it is.
     Choose {
         day: Day,
@@ -284,6 +292,41 @@ pub struct Preset {
     pub stage: Layout,
     /// What of it could not be taken over. In Slovak, for people.
     pub notes: Vec<String>,
+}
+
+/// What Resolume Arena has on the computer, without the ends of the files. Nothing when it is not there.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct ArenaHas {
+    pub compositions: Vec<String>,
+    /// Of the Advanced Output.
+    pub presets: Vec<String>,
+}
+
+/// A deck of a composition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct ArenaDeck {
+    pub name: String,
+    /// The preset that has most of the slices which are used in it. None when no preset has any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+}
+
+/// A new show that is made out of a deck of Arena, with its films and its fonts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+pub struct FromArena {
+    /// Small letters without accents, digits and `-`. It stays when the show gets another name.
+    pub key: String,
+    pub name: String,
+    pub composition: String,
+    /// Which of its decks, counted from 0: two can have the same name.
+    pub deck: usize,
+    /// The stage that it was made for. Without one it has that of the show which is asked, when that is as
+    /// large as the composition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
 }
 
 /// Why something was not done.
@@ -337,6 +380,7 @@ impl State {
             key: one.key.clone(),
             name: one.name.clone(),
             aside: one.aside,
+            apart: one.apart,
             begins: one.begins,
             every: one.every,
         });

@@ -13,14 +13,14 @@ fn url(server: &Server, show: &str, path: &str) -> String {
     format!("http://{}/show/{show}{path}", server.address)
 }
 
-fn state(server: &Server, show: &str) -> Value {
+pub fn state(server: &Server, show: &str) -> Value {
     let mut answer = ureq::get(url(server, show, "/api/v1/state"))
         .call()
         .unwrap();
     answer.body_mut().read_json().unwrap()
 }
 
-fn ask(server: &Server, show: &str, name: &str, args: Value) -> (u16, Value) {
+pub fn ask(server: &Server, show: &str, name: &str, args: Value) -> (u16, Value) {
     let agent = ureq::Agent::config_builder().http_status_as_error(false);
     let agent: ureq::Agent = agent.build().into();
     let asked = agent.post(url(server, show, "/api/v1/command"));
@@ -31,7 +31,7 @@ fn ask(server: &Server, show: &str, name: &str, args: Value) -> (u16, Value) {
     (answer.status().as_u16(), said)
 }
 
-fn done(server: &Server, show: &str, name: &str, args: Value) {
+pub fn done(server: &Server, show: &str, name: &str, args: Value) {
     let (status, said) = ask(server, show, name, args);
     assert_eq!(status, 200, "{said}");
 }
@@ -43,7 +43,7 @@ fn refused(server: &Server, show: &str, name: &str, args: Value) -> (u16, String
     (status, code)
 }
 
-fn until(server: &Server, show: &str, is: impl Fn(&Value) -> bool) -> Value {
+pub fn until(server: &Server, show: &str, is: impl Fn(&Value) -> bool) -> Value {
     let end = Instant::now() + SOON;
     loop {
         let state = state(server, show);

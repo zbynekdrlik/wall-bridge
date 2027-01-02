@@ -26,6 +26,18 @@ pub struct Config {
     pub machine: Option<Machine>,
     /// Without it there is only the page on its own port.
     pub tls: Option<Tls>,
+    pub arena: Arena,
+}
+
+/// Where Resolume Arena has its files, for who makes a show out of a deck.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Arena {
+    /// Without it the one that it has in the documents of who runs the program.
+    pub folder: Option<PathBuf>,
+    /// Films that are not where a composition says are looked for in these folders, each with its whole
+    /// path but the letter of its disk. Fonts too, in `Fonts` and `Windows/Fonts`.
+    pub films: Vec<PathBuf>,
 }
 
 /// The page over HTTPS under its public name.
@@ -87,6 +99,7 @@ impl Default for Config {
             ndi: None,
             machine: None,
             tls: None,
+            arena: Arena::default(),
         }
     }
 }
@@ -175,6 +188,10 @@ addresses = ["10.77.9.26"]
 [tls]
 name = "wall.example.org"
 port = 8443
+
+[arena]
+folder = "D:/Arena"
+films = ["E:/Bridge SNV"]
 "#;
         std::fs::write(dir.path().join("config.toml"), text).unwrap();
         let wanted = Config {
@@ -196,6 +213,10 @@ port = 8443
                 name: "wall.example.org".into(),
                 port: 8443,
             }),
+            arena: Arena {
+                folder: Some("D:/Arena".into()),
+                films: vec!["E:/Bridge SNV".into()],
+            },
         };
         assert_eq!(Config::read(dir.path()).unwrap(), wanted);
     }

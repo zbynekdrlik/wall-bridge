@@ -12,7 +12,8 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, timeout};
 use wall_api::{Code, Draft};
-use wall_core::{Day, Element, Layout, Look, Place, Scene, Source};
+use wall_core::{Day, Element, Layout, Lies, Look, Place, Scene, Source};
+use wall_draw::Alone;
 use wstack_state::Failed;
 
 /// A picture on the page fits into this: half of the wall of the hall is as wide.
@@ -79,10 +80,13 @@ impl Views {
         let started = owner::prepared(book, key, day)
             .ok_or_else(|| Failed::new(Code::NotFound, format!("there is no scene {key:?}")))?;
         let what = format!("{day} {key}");
-        let behind = behind(book, &started.scene, Some(day));
+        let alone = Alone {
+            lies: lies(book, &started.scene),
+            behind: behind(book, &started.scene, Some(day)),
+            scene: started.scene,
+        };
         let layout = book.stage.clone();
-        self.still(what, layout, started.scene, behind, started.look, at)
-            .await
+        self.still(what, layout, alone, started.look, at).await
     }
 
     /// How a scene is that somebody is still at.
@@ -102,8 +106,12 @@ impl Views {
         };
         let behind = draft.behind;
         let behind = behind.unwrap_or_else(|| self::behind(book, &draft.scene, None));
-        self.still(what, layout, draft.scene, behind, look, draft.at)
-            .await
+        let alone = Alone {
+            lies: lies(book, &draft.scene),
+            behind,
+            scene: draft.scene,
+        };
+        self.still(what, layout, alone, look, draft.at).await
     }
 
     /// A film or a still alone, as it fills a place of this size, or all of the stage.
@@ -122,14 +130,14 @@ impl Views {
         let [width, height] = plain.size;
         let all = Place::from([0.0, 0.0, width, height]);
         let alone = Element::new(&file, Source::File(file.clone()), all);
-        let alone = Scene {
-            name: String::new(),
-            fade: 0.0,
-            order: 0,
-            layer: String::new(),
-            elements: vec![alone],
+        let alone = Alone {
+            scene: Scene {
+                elements: vec![alone],
+                ..Scene::default()
+            },
+            ..Alone::default()
         };
-        self.still(file, plain.into(), alone, Vec::new(), Arc::default(), None)
+        self.still(file, plain.into(), alone, Arc::default(), None)
             .await
     }
 
@@ -137,8 +145,7 @@ impl Views {
         &self,
         what: String,
         layout: Arc<Layout>,
-        scene: Scene,
-        behind: Vec<Scene>,
+        alone: Alone,
         look: Arc<Look>,
         at: Option<f32>,
     ) -> Result<View, Failed<Code>> {
@@ -146,8 +153,7 @@ impl Views {
         let asked = Asked {
             what,
             layout,
-            scene,
-            behind,
+            alone,
             look,
             at,
             who,
@@ -159,6 +165,15 @@ impl Views {
         let packed = jpeg(still).await;
         let packed = packed.ok_or_else(|| unavailable("the still could not be packed"))?;
         Ok(View { packed, is_whole })
+    }
+}
+
+/// How the layer of a scene lies for it alone. That of one that only others show is seen here too.
+fn lies(book: &Book, scene: &Scene) -> Lies {
+    let layer = book.layers.iter().find(|layer| layer.key == scene.layer);
+    match layer.map(wall_core::Layer::lies) {
+        Some(Lies::Apart | Lies::Aside) => Lies::Apart,
+        _ => Lies::Open,
     }
 }
 

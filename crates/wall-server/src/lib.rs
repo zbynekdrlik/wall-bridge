@@ -4,6 +4,7 @@
 //! ([`draw`]), one takes the pictures back from the card and sends them ([`send`]), and one draws the
 //! stills for the page on a card of its own ([`stills`]). The state has one owner ([`owner`]).
 
+mod arena;
 mod beat;
 pub mod config;
 mod count;
@@ -30,9 +31,11 @@ pub mod sources;
 mod spout;
 mod stills;
 pub mod store;
+mod typefaces;
 mod views;
 
 use anyhow::Context;
+use arena::Arena;
 use axum::Router;
 use axum::serve::ListenerExt;
 use config::{Config, Tls};
@@ -161,15 +164,17 @@ pub async fn run(
     let senders = Senders::new(config.ndi.as_ref().map(|ndi| ndi.library.clone()));
     let (told, https) = watch::channel(None);
     let silent = lines.silent.subscribe();
+    let shows = Arc::new(shows);
     let behind = Behind {
         films: films.clone(),
+        arena: Arena::new(config.arena.clone(), shows.clone(), films.clone()),
         views: Views::new(pictures, stills.clone(), senders),
         rig: Rig::new(&config, programs, silent, is_on.clone(), pulse, https),
         end: Arc::new(Mutex::new(Some(end))),
         name: config.tls.as_ref().map(|tls| tls.name.clone()),
     };
     let common = Common {
-        shows: Arc::new(shows),
+        shows,
         films: films.watch(),
         silent: lines.silent.subscribe(),
         is_on,

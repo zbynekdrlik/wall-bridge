@@ -124,6 +124,43 @@ test("shows are called as people want, and put away when nobody needs them", asy
   await expect(page.locator(".scene")).toHaveCount(0);
 });
 
+test("a deck of Arena becomes a show with its films, its stage and its notes", async ({ page }) => {
+  await page.goto("/");
+  await which(page).click();
+  const arena = show(page, "Z Resolume Areny");
+  await arena.getByLabel("Kompozícia").selectOption("Koncert");
+  const deck = arena.getByLabel("Deck");
+  await expect(deck.locator("option")).toHaveText(["Vyber deck", "1. Nedeľa", "2. Leto"]);
+  const stage = arena.getByLabel("Preset výstupov").locator("option:checked");
+  await deck.selectOption("2. Leto");
+  await expect(stage).toHaveText("Hala");
+  await deck.selectOption("1. Nedeľa");
+  await expect(stage).toHaveText("Pódium ako má toto predstavenie");
+  // It needs a name that no other show has.
+  const button = arena.getByRole("button", { name: "Vytvoriť z decku" });
+  await expect(button).toBeDisabled();
+  await page.getByLabel("Ako sa bude volať").fill("Sála");
+  await expect(button).toBeDisabled();
+  await page.getByLabel("Ako sa bude volať").fill("Leto z Areny");
+  await button.click();
+  await expect(show(page, "Leto z Areny")).toBeVisible();
+  await expect(page.getByLabel("Ako sa bude volať")).toHaveValue("");
+
+  await show(page, "Leto z Areny").getByRole("link", { name: "Otvoriť" }).click();
+  await expect(which(page)).toHaveText("Predstavenie: Leto z Areny");
+  // What is not as it was is said until somebody has read it.
+  const notes = page.getByText("2 veci sú iné, než to bolo v Arene");
+  await notes.click();
+  await expect(page.getByText("na disku nie je: E:\\Filmy\\nie je.mov")).toBeVisible();
+  await expect(page.getByText("tieto písma v počítači nie sú: Nexa Heavy")).toBeVisible();
+  await press(page, "Prečítané, už to neukazovať");
+  await expect(notes).toHaveCount(0);
+  await press(page, "Scény");
+  const scene = page.locator(".scene", { has: page.getByText("Pieseň", { exact: true }) });
+  const still = scene.locator("img");
+  await expectColour(page, async () => (await still.getAttribute("src"))!, GREEN);
+});
+
 test("who leaves the page with something that is not saved is asked", async ({ page }) => {
   await page.goto("/");
   await make(page, "Iné", "Prázdne");

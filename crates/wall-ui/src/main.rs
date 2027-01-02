@@ -1,5 +1,6 @@
 //! The page of the wall. In the preparation nothing touches the wall; live, every scene is a button.
 
+mod arena;
 mod board;
 mod bring;
 mod draft;
@@ -15,6 +16,7 @@ mod shows;
 mod stage;
 mod words;
 
+use arena::Notes;
 use bring::Waiting;
 use draft::{Drafts, Letters, Spot};
 use edit::Edit;
@@ -299,6 +301,7 @@ fn App() -> impl IntoView {
             <p class="away" role="alert">"Program steny neodpovedá, čo je tu, môže byť staré."</p>
         </Show>
         <Elsewhere />
+        <Notes />
         <Show when=move || is_off.get() == Some(true)>
             <p class="off" role="alert">
                 "Stena je vypnutá, nič sa na ňu neposiela."
