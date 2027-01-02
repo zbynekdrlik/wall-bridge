@@ -83,6 +83,7 @@ pub fn through(
         for seen in all {
             match effect.kind {
                 ONTO => onto(seen, effect.node, slices, troubles, &mut next),
+                "Mirror" => folded(seen, effect, troubles, &mut next),
                 _ => next.push(one(seen, effect, troubles)),
             }
         }
@@ -131,6 +132,27 @@ fn onto(seen: Seen, node: Node, slices: &Slices, troubles: &mut Troubles, all: &
         let trouble = with_its_lengths(&mut seen, |lay| lay.onto(at, &place, scaling));
         note(troubles, trouble);
         all.push(seen);
+    }
+}
+
+/// Twice, when a mirror stands in it.
+fn folded(seen: Seen, effect: &Effect, troubles: &mut Troubles, all: &mut Vec<Seen>) {
+    let share = effect.share.and_then(|one| number(one, "Opacity"));
+    let at = number(effect.node, "X").unwrap_or(0.0);
+    let halves = match at {
+        0.0 => return all.push(seen),
+        0.0..=0.5 if share.is_none_or(|share| share == 1.0) => seen.lay.clone().folded(at),
+        _ => Err("má efekt Mirror, je bez neho"),
+    };
+    match halves {
+        Ok(halves) => all.extend(halves.map(|lay| Seen {
+            lay,
+            ..seen.clone()
+        })),
+        Err(what) => {
+            note(troubles, what);
+            all.push(seen);
+        }
     }
 }
 

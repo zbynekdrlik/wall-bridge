@@ -326,6 +326,21 @@ impl Lay {
         self.slice = None;
     }
 
+    /// What is right of a line, and the same as in a mirror left of it. The line is in parts of the width of the
+    /// frame, and not beyond its middle. Beside it both show the same, so one goes a point below the other.
+    pub fn folded(mut self, at: f32) -> Result<[Lay; 2], &'static str> {
+        let [width, height] = self.frame;
+        let line = (at - 0.5) * width;
+        let [left, top, right, bottom] = around([width, height]);
+        let mut other = self.clone();
+        other.mirror(0);
+        other.middle[0] += 2.0 * line;
+        other.cut([left, top, line + 1.0, bottom])?;
+        self.slice = None;
+        self.cut([line, top, right, bottom])?;
+        Ok([other, self])
+    }
+
     /// The box that it never leaves, from the middle of the composition.
     fn reach(&self) -> [f32; 4] {
         let most = |of: fn(&Sway) -> [f32; 2]| -> f32 {

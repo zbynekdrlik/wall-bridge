@@ -737,6 +737,43 @@ fn a_picture_and_its_opposite_are_white_together() {
     assert!(!is_white(&[paler(0.4)], &blue));
 }
 
+/// Measured in Arena: what is left of the line is what is as far to the right of it.
+#[test]
+fn a_mirror_in_a_picture_makes_two_of_it() {
+    let of = |effects: &[String]| {
+        let mut clip = Clip::new([0, 0], "a", file("a.mov", [200, 100]));
+        clip.effects = effects.to_vec();
+        let (scenes, deck) = scenes(&[clip]);
+        (scenes[0].elements.clone(), deck.notes)
+    };
+    let mirror = |at: f32| effect("Mirror", 1.0, &[set("X", at)]);
+    let (both, notes) = of(&[mirror(0.4)]);
+    assert!(notes.is_empty(), "{notes:?}");
+    let [left, right] = &both[..] else {
+        panic!("{both:?}");
+    };
+    assert_eq!(left.place, Some(Place::from([400.0, 150.0, 81.0, 100.0])));
+    assert_eq!(right.place, Some(Place::from([480.0, 150.0, 120.0, 100.0])));
+    assert_eq!([left.flip, right.flip], [Flip::Across, Flip::None]);
+    // From 0.8 down to the line at 0.4, and the one point below the other half.
+    let crops = [
+        (left, [0.395, 0.0, 0.2, 0.0]),
+        (right, [0.4, 0.0, 0.0, 0.0]),
+    ];
+    for (half, wanted) in crops {
+        (0..4).for_each(|side| is_near(half.crop[side], wanted[side]));
+    }
+    assert_eq!(left.source, right.source);
+    let none: [String; 0] = [];
+    let (plain, notes) = of(&[mirror(0.0)]);
+    assert_eq!((plain.len(), &notes[..]), (1, &none[..]));
+    for other in [mirror(0.6), effect("Mirror", 0.5, &[set("X", 0.4)])] {
+        let (one, notes) = of(&[other]);
+        assert_eq!(one.len(), 1);
+        assert_eq!(notes, ["má efekt Mirror, je bez neho: „a“ v scéne „a“"]);
+    }
+}
+
 /// A text of its own in a clip as large as the composition.
 fn text(
     name: &'static str,
