@@ -913,3 +913,15 @@ fn words_of_a_program_are_known_by_the_name_of_their_clip() {
         ["má text z iného programu, ktorý tu nie je napojený: „Okno“ v scéne „Okno“"]
     );
 }
+
+#[test]
+fn a_layer_is_seen_as_much_as_both_of_its_faders_say() {
+    let layer = Layer {
+        share: 0.5,
+        track: vec![set("Opacity", 0.5)],
+        ..Layer::new("Logo", None)
+    };
+    let read = read(&composition(&[], &[layer], &[], &[film([0, 0], "a")]));
+    let scene = read.show.scenes.into_values().next().unwrap();
+    assert_eq!(scene.elements[0].paint.share, 0.25);
+}
