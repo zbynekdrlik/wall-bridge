@@ -57,6 +57,8 @@ pub struct Effect<'a, 'i> {
     pub node: Node<'a, 'i>,
     /// Where it says how much of it is seen. None when all of it always is.
     pub share: Option<Node<'a, 'i>>,
+    /// How it is mixed with what was there when only a part of it is seen. None for the usual way.
+    pub mode: Option<&'a str>,
 }
 
 /// Arena writes the lines of a text as they are into its file, and a reader of XML makes one line of them.
@@ -220,12 +222,16 @@ fn effects<'a, 'i>(track: Node<'a, 'i>) -> Vec<Effect<'a, 'i>> {
                 kind: node.attribute("type")?,
                 node,
                 share: Some(one),
+                mode: child(one, "ChoosableMixer")
+                    .and_then(|mixer| child(mixer, "RenderPass")?.attribute("type"))
+                    .filter(|mode| *mode != "Alpha"),
             })
         }
         kind => Some(Effect {
             kind,
             node: one,
             share: None,
+            mode: None,
         }),
     };
     all.filter(is_on).filter_map(effect).collect()

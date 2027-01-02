@@ -98,6 +98,11 @@ fn note(troubles: &mut Troubles, what: impl Into<Option<&'static str>>) {
     }
 }
 
+/// A colour that is only seen where the picture is clear.
+pub fn is_under(effect: &Effect) -> bool {
+    effect.kind == "SolidColorEffect" && number(effect.node, "Show Image") == Some(1.0)
+}
+
 /// The slices that an effect names.
 pub fn named<'a>(node: Node<'a, 'a>) -> impl Iterator<Item = &'a str> {
     let named = children(node, "Params").flat_map(|all| children(all, "ParamScreenLayers"));
@@ -184,6 +189,19 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
         None => Value::of(1.0),
     };
     if share.ends().iter().all(|end| *end <= 0.0) {
+        return seen;
+    }
+    // All of an effect is the same in every mixture, and what draws something is an element of its own.
+    let is_all = share.ends().iter().all(|end| *end > 0.995);
+    if effect.mode.is_some() && !is_all && !["TextBlock", "Shaper"].contains(&effect.kind) {
+        if !is_white(&seen.paint, effect, &share) {
+            note(
+                troubles,
+                "má efekt primiešaný inak, ako sa tu dá, je bez neho",
+            );
+            return seen;
+        }
+        bright(&mut seen.paint, 0.0, 1.0);
         return seen;
     }
     let read = |name, usual| Value::read(node, name, usual, [0.0, 1.0]);
@@ -316,6 +334,19 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
                 at: seen.lay.framed(),
             });
         }
+        "SolidColorEffect" => {
+            only_all = false;
+            let ink = Ink::read(node, "Color", [255, 0, 0]);
+            if of("Show Image", 0.0) == 1.0 {
+                note(troubles, "má pod obrazom farbu, je bez nej");
+            } else if ink.is_grey() {
+                let share = share.rest();
+                let grey = f32::from(ink.colour.0[0]) / 255.0;
+                bright(paint, 1.0 - share, share * grey);
+            } else {
+                note(troubles, "je zafarbený efektom Solid Color, je bez neho");
+            }
+        }
         // What they write or draw is an element of its own.
         "TextBlock" | "Shaper" => only_all = false,
         kind => {
@@ -329,6 +360,18 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
     seen
 }
 
+/// Arena mixes an effect with what was there as it mixes two pictures: at a half both are there as the mixture
+/// has them, before it that comes, and after it what was there goes. So a picture and its opposite are white,
+/// and what is light already is white with itself.
+fn is_white(paint: &Paint, effect: &Effect, share: &Value) -> bool {
+    let darkest = paint.brightness * (1.0 - paint.contrast) / 2.0;
+    let is_opposite = |side| number(effect.node, side).unwrap_or(1.0) == 1.0;
+    effect.kind == "InvertRGB"
+        && effect.mode == Some("Add")
+        && share.ends().iter().all(|end| (0.49..0.51).contains(end))
+        && (["R", "G", "B"].into_iter()).all(|side| is_opposite(side) || darkest >= 0.5)
+}
+
 /// What people call the effects that are not taken over.
 fn unknown(kind: &str) -> &'static str {
     match kind {
@@ -337,7 +380,6 @@ fn unknown(kind: &str) -> &'static str {
         "MetaShape" => "má efekt Shaper, je bez neho",
         "WireEffect" => "má efekt Wire, je bez neho",
         "Vibrance" => "má efekt Vibrance, je bez neho",
-        "SolidColorEffect" => "má efekt Solid Color, je bez neho",
         "ShiftRGB" | "ShiftGlitch" => "má efekt Shift, je bez neho",
         _ => "má zriedkavý efekt, je bez neho",
     }

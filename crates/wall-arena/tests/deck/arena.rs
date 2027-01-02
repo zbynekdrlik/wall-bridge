@@ -34,6 +34,16 @@ pub fn effect(kind: &str, share: f32, settings: &[String]) -> String {
     format!(r#"<RenderPass type="DryWetEffect"><Params>{share}</Params>{pass}</RenderPass>"#)
 }
 
+/// The same, mixed in another way with what was there.
+pub fn mixed(kind: &str, mode: &str, share: f32, settings: &[String]) -> String {
+    let mixer = format!(
+        r#"<ChoosableMixer name="Blend Mode"><RenderPass type="{mode}"/></ChoosableMixer>"#
+    );
+    let end = "</RenderPass>";
+    let effect = effect(kind, share, settings);
+    format!("{}{mixer}{end}", effect.strip_suffix(end).unwrap())
+}
+
 /// The effect that puts a picture into slices.
 pub fn onto(ids: &[&str], scaling: u32) -> String {
     let layers = ids

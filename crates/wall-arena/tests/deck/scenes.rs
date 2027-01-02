@@ -760,6 +760,24 @@ fn an_effect_that_writes_is_a_text_of_its_own() {
     assert_eq!(read.letters[style].size, 64.0);
 }
 
+#[test]
+fn what_an_effect_draws_is_seen_as_much_as_it_says() {
+    let share = |effect: String| {
+        let mut clip = film([0, 0], "a");
+        clip.effects = vec![effect];
+        scenes(&[clip]).0[0]
+            .elements
+            .get(1)
+            .map(|one| one.paint.share)
+    };
+    let text = [set("Text", "Ahoj")];
+    assert_eq!(share(effect("TextBlock", 0.6, &text)), Some(0.6));
+    assert_eq!(share(effect("TextBlock", 0.0, &text)), None);
+    for (part, seen) in [(0.2, 0.4), (0.5, 1.0), (0.9, 1.0)] {
+        assert_eq!(share(mixed("Shaper", "Lighten", part, &[])), Some(seen));
+    }
+}
+
 /// The numbers were measured in Arena, see #76.
 #[test]
 fn a_shape_is_as_large_as_the_width_of_its_clip_says() {

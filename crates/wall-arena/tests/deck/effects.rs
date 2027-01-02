@@ -646,7 +646,6 @@ fn each_effect_that_is_not_taken_over_has_its_name() {
         ("MetaShape", "má efekt Shaper, je bez neho"),
         ("WireEffect", "má efekt Wire, je bez neho"),
         ("Vibrance", "má efekt Vibrance, je bez neho"),
-        ("SolidColorEffect", "má efekt Solid Color, je bez neho"),
         ("ShiftGlitch", "má efekt Shift, je bez neho"),
         ("Snow", "má zriedkavý efekt, je bez neho"),
     ] {
@@ -654,6 +653,88 @@ fn each_effect_that_is_not_taken_over_has_its_name() {
         assert_eq!(element.paint, Paint::default());
         assert_eq!(notes, [name]);
     }
+}
+
+#[test]
+fn a_grey_over_a_picture_makes_it_paler_and_another_colour_is_told() {
+    let painted = |share, settings: &[String]| with(&[effect("SolidColorEffect", share, settings)]);
+    let none: [String; 0] = [];
+    for (share, grey, colour) in [(0.5, 1.0, 0xffff_ffff_u32), (0.25, 0.2, 0xff33_3333)] {
+        let (element, notes) = painted(share, &[set("Color", colour)]);
+        assert_eq!(notes, none);
+        for point in [0.0, 0.5, 1.0] {
+            let Paint {
+                brightness,
+                contrast,
+                ..
+            } = element.paint;
+            let ours = ((point - 0.5) * contrast + 0.5) * brightness;
+            is_near(ours, point + (grey - point) * share);
+        }
+    }
+    let plain = |share, settings: &[String], name: &str| {
+        let (element, notes) = painted(share, settings);
+        assert_eq!(element.paint, Paint::default());
+        assert_eq!(notes, [name]);
+    };
+    plain(0.5, &[], "je zafarbený efektom Solid Color, je bez neho");
+    plain(
+        1.0,
+        &[set("Show Image", 1)],
+        "má pod obrazom farbu, je bez nej",
+    );
+    // Nobody sees it under a film that has nothing clear.
+    for path in ["a.mp4", "b.JPG", "c.jpeg", "a.mp4.mov"] {
+        let mut clip = Clip::new([0, 0], "a", file(path, [200, 100]));
+        clip.effects = vec![effect("SolidColorEffect", 1.0, &[set("Show Image", 1)])];
+        let (element, deck) = element(clip);
+        assert_eq!((element.paint, deck.notes), (Paint::default(), vec![]));
+    }
+}
+
+/// How much is seen of an effect does not say all: Arena has as many mixtures for it as for two layers.
+#[test]
+fn an_effect_that_is_mixed_in_another_way_is_told() {
+    let name = "má efekt primiešaný inak, ako sa tu dá, je bez neho";
+    let of = |kind, mode, share, settings: &[String]| with(&[mixed(kind, mode, share, settings)]);
+    let inverted = |share| of("InvertRGB", "Add", share, &[]);
+    for (kind, mode, share) in [
+        ("HueRotate", "Add", 0.5),
+        ("InvertRGB", "Lighten", 0.5),
+        ("InvertRGB", "Add", 0.4),
+        ("InvertRGB", "Add", 0.6),
+    ] {
+        let (element, notes) = of(kind, mode, share, &[set("Hue Rotate", 0.5)]);
+        assert_eq!(element.paint, Paint::default());
+        assert_eq!(notes, [name]);
+    }
+    // All of it is the same in every mixture.
+    let (element, notes) = inverted(1.0);
+    assert_eq!((element.paint.invert, notes.len()), ([1.0; 3], 0));
+    let (element, notes) = of("InvertRGB", "Alpha", 0.5, &[]);
+    assert_eq!((element.paint.invert, notes.len()), ([0.5; 3], 0));
+}
+
+#[test]
+fn a_picture_and_its_opposite_are_white_together() {
+    let is_white = |before: &[String], sides: &[String]| {
+        let all = [before, &[mixed("InvertRGB", "Add", 0.5, sides)]].concat();
+        let (element, notes) = with(&all);
+        let Paint {
+            brightness,
+            contrast,
+            ..
+        } = element.paint;
+        let black = 0.5 * (1.0 - contrast) * brightness;
+        black >= 0.999 && notes.is_empty()
+    };
+    assert!(is_white(&[], &[]));
+    // Blue stays as it is, twice: that is white only when it is light already.
+    let blue = [set("B", 0)];
+    assert!(!is_white(&[], &blue));
+    let paler = |share| effect("SolidColorEffect", share, &[set("Color", 0xffff_ffff_u32)]);
+    assert!(is_white(&[paler(0.6)], &blue));
+    assert!(!is_white(&[paler(0.4)], &blue));
 }
 
 /// A text of its own in a clip as large as the composition.
@@ -777,8 +858,33 @@ fn what_letters_do_that_ours_do_not_is_told() {
         text("a", "BlockTextGenerator", &all).2
     };
     let comes = "má písmená, ktoré sa hýbu po jednom, prevzaté stoja";
-    assert_eq!(
-        notes(&[set("Animated", 1)]),
-        [format!("{comes}: „a“ v scéne „a“")]
-    );
+    let comes = [format!("{comes}: „a“ v scéne „a“")];
+    let is_on = set("Animated", 1);
+    let sways = moving("Animated Position X", [-10.0, 10.0], 1.0);
+    assert_eq!(notes(&[is_on.clone(), sways.clone()]), comes);
+    let grows = moving("Scale", [1.0, 1.5], 1.0);
+    assert_eq!(notes(&[is_on.clone(), grows]), comes);
+    // Nothing moves them when it is off, or when nothing is set to go anywhere.
+    let none: [String; 0] = [];
+    assert_eq!(notes(&[set("Animated", 0), sways]), none);
+    assert_eq!(notes(&[is_on, moving("Scale", [1.0; 2], 1.0)]), none);
+}
+
+#[test]
+fn letters_that_stopped_on_their_way_lie_beside_their_place() {
+    let place = |more: &[String]| {
+        let all = [&[set("Text", "A"), set("Position X", 20)], more].concat();
+        let (element, _, notes) = text("a", "BlockTextGenerator", &all);
+        assert!(notes.is_empty(), "{notes:?}");
+        let place = element.place.unwrap();
+        [place.left, place.top]
+    };
+    let aside = [
+        set("Animated Position X", -3.5),
+        set("Animated Position Y", 2),
+    ];
+    let [left, top] = place(&aside);
+    assert_eq!(place(&[]), [left, top]);
+    let all = [&aside[..], &[set("Animated", 1)]].concat();
+    assert_eq!(place(&all), [left - 3.5, top + 2.0]);
 }

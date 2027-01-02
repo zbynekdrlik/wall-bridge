@@ -5,7 +5,7 @@ use crate::colour::Ink;
 use crate::deck::Clip;
 use crate::place::{Lay, Shift};
 use crate::value::Value;
-use crate::xml::{child, number, param, said};
+use crate::xml::{child, children, number, param, said};
 use roxmltree::Node;
 use wall_core::{Across, Colour, Down, Form, Gradient, Move, Of, Outline, Shape, Words};
 
@@ -302,6 +302,15 @@ fn writer(name: &str) -> Writer {
     Writer::Program(words, capitals)
 }
 
+/// Whether one of its numbers goes from somewhere to somewhere else.
+fn moves(node: Node) -> bool {
+    let mut all = children(node, "Params").flat_map(|all| all.children());
+    all.any(|one| {
+        let [from, to] = Value::written(one, 0.0, [0.0; 2]).ends();
+        from != to
+    })
+}
+
 /// The text of a clip, or of an effect that writes on it. It lies in the middle of its frame.
 pub fn text(
     name: &str,
@@ -342,9 +351,15 @@ pub fn text(
             },
         ),
     };
-    if of("Animated", 0.0) == 1.0 {
+    // What each letter does after the one before it. All of them lie beside their place when nothing moves.
+    let by_one = of("Animated", 0.0) == 1.0;
+    if by_one && moves(node) {
         note("má písmená, ktoré sa hýbu po jednom, prevzaté stoja");
     }
+    let aside = |name| match by_one {
+        true => Value::read(node, name, 0.0, [0.0; 2]).rest(),
+        false => 0.0,
+    };
     let ink = Ink::read(node, "Color", [255; 3]);
     let border = Ink::read(node, "Outline Color", [255, 0, 0]);
     let wide = OUTLINE * of("Outline Width", 0.0) * times;
@@ -352,7 +367,10 @@ pub fn text(
         width: wide,
         colour: border.colour,
     });
-    let beside = [of("Position X", 0.0), of("Position Y", 0.0)];
+    let beside = [
+        of("Position X", 0.0) + aside("Animated Position X"),
+        of("Position Y", 0.0) + aside("Animated Position Y"),
+    ];
     let wide = if is_plain {
         frame[0]
     } else {

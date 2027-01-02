@@ -5,7 +5,7 @@
 //! behind all that is on the panels: nobody sees where it was.
 
 use crate::ArenaError;
-use crate::chain::{Seen, Troubles, longer, named, through};
+use crate::chain::{Seen, Troubles, is_under, longer, named, through};
 use crate::deck::{self, Clip, Effect, Group};
 use crate::place::{Lay, Shift};
 use crate::preset::Slices;
@@ -396,18 +396,19 @@ impl Reading<'_> {
             let mut note = |what| {
                 troubles.insert(what);
             };
-            match effect.kind {
-                "TextBlock" => {
-                    let text = source::text(clip.name, effect.node, frame, self.canvas, &mut note);
-                    all.extend(text.map(|shown| (shown, at + 1)));
+            let drawn = match effect.kind {
+                "TextBlock" => source::text(clip.name, effect.node, frame, self.canvas, &mut note),
+                "Shaper" => source::shape(effect.node, frame, self.canvas, &mut note),
+                "TransformEffect" if effect.share.is_none() => {
+                    frame = self.canvas;
+                    None
                 }
-                "Shaper" => {
-                    let shape = source::shape(effect.node, frame, self.canvas, &mut note);
-                    all.extend(shape.map(|shown| (shown, at + 1)));
-                }
-                "TransformEffect" if effect.share.is_none() => frame = self.canvas,
-                _ => {}
-            }
+                _ => None,
+            };
+            all.extend(drawn.map(|mut shown| {
+                shown.share *= drawn_share(effect);
+                (shown, at + 1)
+            }));
         }
         let mut elements = Vec::new();
         for (mut shown, from) in all {
@@ -415,8 +416,9 @@ impl Reading<'_> {
                 fill(&mut shown.lay, size, self.canvas);
             }
             let seen = Seen::new(shown.lay.clone());
-            let effects = &of.effects[from..];
-            let seen = through(seen, effects, self.slices, &mut troubles);
+            let mut effects = of.effects[from..].to_vec();
+            effects.retain(|one| !is_under(one) || !is_opaque(&shown.what));
+            let seen = through(seen, &effects, self.slices, &mut troubles);
             elements.extend(self.lay(of, &shown, seen, &mut troubles));
         }
         for what in troubles {
@@ -726,6 +728,27 @@ impl Reading<'_> {
         self.letters.insert(name.clone(), letters);
         name
     }
+}
+
+/// How much is seen of what an effect draws. In every mixture but the usual one all of it is there at a half.
+fn drawn_share(effect: &Effect) -> f32 {
+    let share = effect.share.and_then(|one| number(one, "Opacity"));
+    let share = share.unwrap_or(1.0);
+    match effect.mode {
+        Some(_) => (2.0 * share).min(1.0),
+        None => share,
+    }
+}
+
+/// Nothing that is under it can ever be seen. A film that was made out of another one has both endings.
+fn is_opaque(what: &What) -> bool {
+    let has_no_clear = |path: &String| {
+        let path = path.to_lowercase();
+        [".mp4", ".jpg", ".jpeg"]
+            .iter()
+            .any(|end| path.contains(end))
+    };
+    matches!(what, What::File(path) if has_no_clear(path))
 }
 
 /// Whether they have the same sides. Arena counts them in parts of a point.
