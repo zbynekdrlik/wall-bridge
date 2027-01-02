@@ -313,21 +313,19 @@ impl Wall {
                     }),
                 }
             }
-            let mixes = its.iter().any(|(blend, _)| *blend != Blend::Over);
-            match lane[0].laid.lies {
-                Lies::Aside => {}
-                Lies::Apart if mixes => {
-                    let onto = Onto::Outputs;
-                    let pieces = self.flat(encoder, its, onto, &mut rooms, &mut troubles);
-                    match self.put(encoder, onto, &pieces, &mut rooms) {
-                        Ok(picture) => drawn[at] = vec![(Blend::Over, vec![Piece::put(picture)])],
-                        Err(why) => troubles.push(Trouble {
-                            element: String::new(),
-                            what: why.to_string(),
-                        }),
-                    }
+            let lies = lane[0].laid.lies;
+            if lies == Lies::Apart && mixes(&its) {
+                let onto = Onto::Outputs;
+                let pieces = self.flat(encoder, its, onto, &mut rooms, &mut troubles);
+                match self.put(encoder, onto, &pieces, &mut rooms) {
+                    Ok(picture) => drawn[at] = vec![(Blend::Over, vec![Piece::put(picture)])],
+                    Err(why) => troubles.push(Trouble {
+                        element: String::new(),
+                        what: why.to_string(),
+                    }),
                 }
-                _ => drawn[at] = its,
+            } else if lies != Lies::Aside {
+                drawn[at] = its;
             }
         }
         self.letters.forget();
@@ -707,6 +705,12 @@ fn points(layout: &Layout, laid: &Laid) -> [f32; 2] {
 fn all(layout: &Layout) -> Place {
     let [width, height] = layout.points().map(|side| side as f32);
     Place::from([0.0, 0.0, width, height])
+}
+
+/// Whether something of a layer does more with what is under it than lie over it. Only then it matters what
+/// that is, and the layer needs a picture of its own.
+fn mixes(groups: &Groups) -> bool {
+    groups.iter().any(|(blend, _)| *blend != Blend::Over)
 }
 
 /// What is seen in each window, from back to front. Several windows after each other go to the same
@@ -1232,5 +1236,13 @@ mod tests {
             [71.878, -0.933, 40.0, 10.0],
         );
         assert_eq!(to.turn, 30.0);
+    }
+
+    #[test]
+    fn a_layer_needs_a_picture_of_its_own_only_when_something_mixes() {
+        let over = || (Blend::Over, Vec::new());
+        assert!(!mixes(&vec![]));
+        assert!(!mixes(&vec![over(), over()]));
+        assert!(mixes(&vec![over(), (Blend::Add, Vec::new())]));
     }
 }

@@ -408,6 +408,10 @@ mod tests {
     fn a_way_that_is_not_all_of_the_time_stands_before_and_after_it() {
         let middle = number(&[], &[[0.25, 0.0, 1.0], [0.75, 1.0, 1.0]]);
         assert_eq!(goes(&middle, 4.0), [10.0, 10.0, 30.0, 50.0, 50.0]);
+        let late = number(&[], &[[0.5, 0.0, 1.0], [1.0, 1.0, 1.0]]);
+        assert_eq!(goes(&late, 4.0), [10.0, 10.0, 10.0, 30.0, 50.0]);
+        let early = number(&[], &[[0.0, 0.0, 1.0], [0.5, 1.0, 1.0]]);
+        assert_eq!(goes(&early, 4.0), [10.0, 30.0, 50.0, 50.0, 50.0]);
         // Where nothing happens, and where it jumps, there is nothing between two points.
         let path = |points: &[[f32; 3]]| number(&[], points).goes.unwrap().path;
         let stands = path(&[[0.0, 0.5, 1.0], [0.5, 0.5, 4.0], [1.0, 1.0, 1.0]]);
