@@ -232,7 +232,11 @@ fn OneMove(one: One, at: usize) -> impl IntoView {
 /// A point more, behind the last one.
 fn longer(path: &mut Vec<[f32; 2]>) {
     let last = path.last().map_or(0.0, |[time, _]| *time);
-    let way = if path.len().is_multiple_of(2) { 0.0 } else { 1.0 };
+    let way = if path.len().is_multiple_of(2) {
+        0.0
+    } else {
+        1.0
+    };
     path.push([(last + 0.25).min(1.0), way]);
 }
 
