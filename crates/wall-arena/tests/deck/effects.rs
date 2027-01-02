@@ -645,6 +645,27 @@ fn a_picture_lies_where_a_transform_takes_it() {
     );
 }
 
+/// Recorded in Arena (#77): which of two sides is called the first one does not matter.
+#[test]
+fn a_crop_with_its_sides_changed_is_the_same() {
+    let crop = |[left, top, right, bottom]: [u32; 4]| {
+        let sides = [
+            ("Left", left),
+            ("Top", top),
+            ("Right", right),
+            ("Bottom", bottom),
+        ];
+        let (element, notes) = with(&[effect("Crop", 1.0, &sides.map(|(name, at)| set(name, at)))]);
+        assert!(notes.is_empty());
+        (element.place, element.crop)
+    };
+    let usual = crop([50, 20, 150, 80]);
+    assert_eq!(usual.1, [0.25, 0.2, 0.25, 0.2]);
+    for sides in [[150, 20, 50, 80], [50, 80, 150, 20], [150, 80, 50, 20]] {
+        assert_eq!(crop(sides), usual, "{sides:?}");
+    }
+}
+
 #[test]
 fn a_hole_and_a_crop_that_moves_are_told() {
     let hole = effect("Crop", 1.0, &[set("Invert", 1), set("Left", 50)]);
