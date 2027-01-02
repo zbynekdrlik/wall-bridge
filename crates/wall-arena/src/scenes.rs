@@ -668,6 +668,7 @@ impl Reading<'_> {
         element.blend = blend(of.clip.mode.or(of.layer.mode));
         element.fade = Some(of.layer.fade.clamp(0.0, 10.0));
         element.swells = of.layer.swells;
+        element.by_turns = of.layer.by_turns;
         element.paint = seen.paint.clone();
         longer(&mut element.paint, by);
         if let Some(dark) = &mut element.paint.vignette {

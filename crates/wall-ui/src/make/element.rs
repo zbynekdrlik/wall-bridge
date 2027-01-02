@@ -599,6 +599,11 @@ fn When(one: One) -> impl IntoView {
             |one| one.swells,
             |one, on| one.swells = on,
         )}
+        {one.tick(
+            "Strieda sa po jednom: najprv celé zmizne, až potom príde ďalšie",
+            |one| one.by_turns,
+            |one, on| one.by_turns = on,
+        )}
         <Tick
             name="Má vlastný čas prechodu"
             value=has_fade

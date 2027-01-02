@@ -7,9 +7,12 @@ use std::sync::Arc;
 
 /// How much larger than it is meant an element is that swells, when nothing of it is seen any more.
 const SWOLLEN: f32 = 0.2;
-/// Of the time of a change: until then what swells has gone, and from then on it comes.
-const GONE: f32 = 0.4;
-const COMES: f32 = 0.5;
+/// Of the time of a change by turns: until then the old one has gone, in the first one what swells. From the
+/// second one on the new one comes.
+const SWOLLEN_GONE: f32 = 0.4;
+const HALF: f32 = 0.5;
+/// So many seconds a verse needs to go when no other one comes. Who gave way to it is not seen through it.
+const VERSE_GOES: f64 = 0.5;
 
 /// The wall. All times are in seconds of one clock, which only the caller has.
 #[derive(Debug, Clone, Default)]
@@ -93,16 +96,15 @@ impl One {
         1.0 + more * hidden * hidden
     }
 
-    /// It goes, in a change that takes this long. With `is_first` it has gone before the other one comes.
-    fn leave(&mut self, at: f64, time: f32, is_first: bool) {
-        let time = if is_first { time * GONE } else { time };
-        self.share.turn(0.0, at, time);
+    /// It goes, in a change that takes this long, or in the first part of it.
+    fn leave(&mut self, at: f64, time: f32, first: Option<f32>) {
+        self.share.turn(0.0, at, time * first.unwrap_or(1.0));
     }
 
     /// It comes, or comes back. With `is_second` it waits until the other one has gone.
     fn come(&mut self, at: f64, is_second: bool) {
         let (wait, time) = match is_second {
-            true => (self.time * COMES, self.time * (1.0 - COMES)),
+            true => (self.time * HALF, self.time * HALF),
             false => (0.0, self.time),
         };
         // Who is still seen has nobody to wait for.
@@ -121,7 +123,11 @@ impl One {
 
     /// Its text turns into this one.
     fn say(&mut self, text: &str, at: f64) {
-        let time = self.change();
+        let is_by_turns = self.laid.element.by_turns && !text.is_empty();
+        let (wait, time) = match is_by_turns {
+            true => (self.change() * HALF, self.change() * HALF),
+            false => (0.0, self.change()),
+        };
         let mut is_there = false;
         for say in &mut self.says {
             let to = if say.text == text { 1.0 } else { 0.0 };
@@ -132,13 +138,23 @@ impl One {
         }
         if !is_there && !text.is_empty() {
             let mut share = Ramp::stays(0.0);
-            share.turn(1.0, at, time);
+            share.turn(1.0, at + f64::from(wait), time);
             self.says.push(Say {
                 text: text.into(),
                 share,
             });
         }
         self.says.retain(|say| !say.share.is_gone(at));
+    }
+}
+
+/// Nobody can read it through another one, so they come one after the other. Until this part of a change the
+/// old one has gone.
+fn goes_first(element: &Element) -> Option<f32> {
+    match element {
+        Element { swells: true, .. } => Some(SWOLLEN_GONE),
+        Element { by_turns: true, .. } => Some(HALF),
+        _ => None,
     }
 }
 
@@ -284,8 +300,10 @@ impl Stage {
             let time = element.fade.unwrap_or(scene.fade);
             let is_namesake = |one: &mut One| one.laid.element.name == element.name;
             let mut others: Vec<One> = old.extract_if(.., is_namesake).collect();
-            // Nobody can read one that swells through another one, so they come one after the other.
-            let is_apart = element.swells || others.iter().any(|one| one.laid.element.swells);
+            let first = others
+                .iter()
+                .filter_map(|one| goes_first(&one.laid.element));
+            let first = first.chain(goes_first(element)).reduce(f32::min);
             let is_it = |one: &One| is_alike(&one.laid.element, &one.look, element, look);
             let same = others.iter().position(is_it);
             // It comes already, and the others make room for it since then.
@@ -300,9 +318,9 @@ impl Stage {
                 }
                 match Some(index) == same {
                     true if goes_on => {}
-                    true => one.come(at, is_apart),
+                    true => one.come(at, first.is_some()),
                     false if goes_on && one.is_leaving() => {}
-                    false => one.leave(at, time, is_apart),
+                    false => one.leave(at, time, first),
                 }
             }
             // The same film in another place or of another look goes on and does not jump, and in one more
@@ -329,18 +347,19 @@ impl Stage {
                     veil: Ramp::stays(veil),
                     says: says.into_iter().collect(),
                 };
-                one.come(at, is_apart);
+                one.come(at, first.is_some());
                 self.ones.push(one);
             }
         }
         // What the new scene does not have goes where it was: above the one that it lay on.
         for mut one in old {
             if !one.is_leaving() {
-                let time = match one.laid.element.swells {
-                    true => one.time,
-                    false => one.laid.element.fade.unwrap_or(scene.fade),
+                let first = goes_first(&one.laid.element);
+                let time = match first {
+                    Some(_) => one.time,
+                    None => one.laid.element.fade.unwrap_or(scene.fade),
                 };
-                one.leave(at, time, one.laid.element.swells);
+                one.leave(at, time, first);
             }
             let name = &one.laid.element.name;
             let under = names.iter().take_while(|other| *other != name).last();
@@ -385,9 +404,11 @@ impl Stage {
                 one.say(said.get(which), at);
             }
             if was_covered != is_covered {
+                let now = one.veil.at(at);
                 // Turned round in the middle it goes back as fast as it came.
-                let time = one.change() * (one.veil.at(at) - to).abs();
-                one.veil.turn(to, at, time);
+                let time = one.change() * (now - to).abs();
+                let wait = if now == 0.0 { VERSE_GOES } else { 0.0 };
+                one.veil.turn(to, at + wait, time);
             }
         }
     }

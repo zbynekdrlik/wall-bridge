@@ -24,6 +24,8 @@ pub struct Layer<'a, 'i> {
     pub fade: f32,
     /// The old clip goes before the new one comes, and both are larger the less they are seen.
     pub swells: bool,
+    /// The old clip goes before the new one comes.
+    pub by_turns: bool,
     /// Its first clip comes by itself.
     pub begins: bool,
     /// After so many seconds the next clip comes by itself.
@@ -149,6 +151,7 @@ fn layer<'a, 'i>(one: Node<'a, 'i>) -> Layer<'a, 'i> {
             .and_then(|one| number(one, "Duration"))
             .unwrap_or(0.0),
         swells: follows("Opacity") && follows("Scale"),
+        by_turns: follows("Opacity") && !follows("Scale"),
         begins: param(one, "Trigger first clip on load") == Some("1"),
         every: every(one),
         fills: track.is_some_and(|track| number(track, "Auto Size") == Some(1.0)),
