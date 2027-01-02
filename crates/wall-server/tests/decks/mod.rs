@@ -132,13 +132,11 @@ fn a_deck_becomes_a_show_with_its_films_its_fonts_and_its_notes() {
     assert_eq!(style("piesen-2")["font"], "Anton-Regular.ttf");
     assert_eq!(style("koniec-2")["font"], "Nexa Heavy.ttf");
     assert!(dir.path().join("fonts/Anton-Regular.ttf").exists());
-    let notes = told["notes"].as_array().unwrap();
-    for wanted in [
+    let notes = [
         r"na disku nie je: E:\Filmy\nie je.mov",
         "tieto písma v počítači nie sú: Nexa Heavy",
-    ] {
-        assert!(notes.iter().any(|one| one == wanted), "{notes:?}");
-    }
+    ];
+    assert_eq!(told["notes"], json!(notes));
     assert_eq!(files(&dir.path().join("new")), [""; 0]);
 
     // Nothing of it was on the wall until now.
