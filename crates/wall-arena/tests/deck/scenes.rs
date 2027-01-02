@@ -153,6 +153,36 @@ fn a_layer_says_how_its_clips_come() {
     assert!(!of("bledne").swells);
     // So large that nothing is beside it, and nothing of it is cut.
     assert_eq!(of("plne"), at("a", "a.mov", [0.0, -50.0, 1000.0, 500.0]),);
+    let mut low = film([0, 0], "a");
+    low.size = [1000.0, 200.0];
+    let layers = [with("plné", "", &[set("Auto Size", 1)])];
+    let low = sorted(self::read(&composition(&[], &layers, &[], &[low]))).0;
+    let place = low[0].elements[0].place;
+    assert_eq!(place, Some(Place::from([-500.0, 0.0, 2000.0, 400.0])));
+}
+
+#[test]
+fn a_clip_without_a_size_is_nothing() {
+    for size in [[0.0, 100.0], [200.0, 0.0]] {
+        let mut clip = film([0, 0], "a");
+        clip.size = size;
+        let (scenes, _) = scenes(&[clip]);
+        assert!(scenes.iter().all(|one| one.elements.is_empty()));
+    }
+}
+
+#[test]
+fn a_scene_comes_in_the_time_that_most_of_its_layers_have() {
+    let layers = [3.0, 2.0, 2.0].map(|fade| Layer {
+        fade,
+        ..Layer::new("a", Some(0))
+    });
+    let clips: Vec<Clip> = (0..3).map(|layer| film([layer, 0], "a")).collect();
+    let groups = [group("Skupina", 1.0, &[])];
+    let (scenes, _) = sorted(read(&composition(&groups, &layers, &[], &clips)));
+    assert_eq!(scenes[0].fade, 2.0);
+    let own: Vec<_> = scenes[0].elements.iter().map(|one| one.fade).collect();
+    assert_eq!(own, [Some(3.0), None, None]);
 }
 
 /// In a group all that begins or goes on by itself is a layer of its own.
@@ -510,6 +540,13 @@ fn a_picture_of_another_shape_is_stretched_and_cropped_as_it_was() {
     );
     let both = of([400, 200], &[crop([50, 25, 150, 75])]);
     assert_eq!(both.crop, [0.25; 4]);
+    // What is cut off again is a part of what was left.
+    let again = of(
+        [400, 200],
+        &[crop([0, 0, 150, 100]), crop([0, 0, 100, 100])],
+    );
+    assert_eq!(again.crop, [0.0, 0.0, 0.5, 0.0]);
+    assert_eq!(again.place, Some(Place::from([400.0, 150.0, 100.0, 100.0])));
     // Without a number for the right and the lower side it goes to the end.
     let open = of([400, 200], &[effect("Crop", 1.0, &[set("Left", 50)])]);
     assert_eq!(open.place, Some(Place::from([450.0, 150.0, 150.0, 100.0])));
@@ -621,6 +658,14 @@ fn an_effect_that_writes_is_a_text_of_its_own() {
     assert_eq!(text.place, Some(Place::from([320.0, 0.0, 300.0, 400.0])));
     let style = text.style.as_deref().unwrap();
     assert_eq!(style, "Arial Bold 64");
+    // One that can be there in part keeps the frame of its clip.
+    let mut clip = self::film([0, 0], "a");
+    clip.effects = vec![
+        effect("TransformEffect", 1.0, &[set("Position X", 100)]),
+        effect("TextBlock", 1.0, &words("Ahoj")),
+    ];
+    let place = self::scenes(&[clip]).0[0].elements[1].place.unwrap();
+    assert_eq!((place.width, place.height), (300.0, 100.0));
     assert_eq!(read.letters[style].size, 64.0);
 }
 

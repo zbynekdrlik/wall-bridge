@@ -7,7 +7,7 @@ use crate::preset::Slices;
 use crate::value::Value;
 use crate::xml::{child, children, number, param};
 use roxmltree::Node;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use wall_core::{
     Bloom, COLOURS, Clear, Coarse, Colour, Fit, Grain, MaskBy, Move, Of, Paint, Shadow, Vignette,
 };
@@ -52,8 +52,8 @@ pub struct Masked {
     pub by: MaskBy,
 }
 
-/// What cannot be taken over, and with it how often that is so.
-pub type Troubles = BTreeMap<&'static str, usize>;
+/// What cannot be taken over.
+pub type Troubles = BTreeSet<&'static str>;
 
 impl Seen {
     pub fn new(lay: Lay) -> Seen {
@@ -94,7 +94,7 @@ pub fn through(
 
 fn note(troubles: &mut Troubles, what: impl Into<Option<&'static str>>) {
     if let Some(what) = what.into() {
-        *troubles.entry(what).or_default() += 1;
+        troubles.insert(what);
     }
 }
 
@@ -257,11 +257,7 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
         }
         "BrightnessContrast" => {
             let [contrast, more] = [of("Contrast", 0.0), of("Brightness", 0.0)];
-            let steep = if contrast < 0.0 {
-                1.0 + contrast
-            } else {
-                1.0 + 5.0 * contrast
-            };
+            let steep = 1.0 + contrast.min(0.0) + 5.0 * contrast.max(0.0);
             bright(paint, steep, more * steep);
         }
         "Colorize" => colorize(&mut seen, node, troubles),
@@ -351,7 +347,8 @@ fn transform(seen: &mut Seen, node: Node) -> Vec<&'static str> {
     let mut troubles = Vec::new();
     for (side, turn) in out {
         let halves = turn.now / 180.0;
-        if turn.goes.is_some() || (halves - halves.round()).abs() > 0.01 {
+        let is_flat = (-0.01..=0.01).contains(&(halves - halves.round()));
+        if turn.goes.is_some() || !is_flat {
             troubles.push("je otočený do priestoru, prevzatý je rovno");
         } else if halves.round() as i32 % 2 != 0 {
             with_its_lengths(seen, |lay| lay.mirror(side));

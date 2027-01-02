@@ -209,13 +209,10 @@ fn what_is_only_there_for_others_is_as_large_as_the_stage() {
         ),
     );
     text.size = SIZE;
-    let moved = [
-        effect("Blur", 1.0, &[]),
-        pass(
-            "TransformEffect",
-            &[moving("Position X", [0.0, 100.0], 3.0)],
-        ),
-    ];
+    // There and back, so that it begins on one side of where it is.
+    let way = moving("Position X", [0.0, 100.0], 3.0);
+    let way = way.replacen("<Params>", &format!("<Params>{}", set("PlayMode", 1)), 1);
+    let moved = [effect("Blur", 1.0, &[]), pass("TransformEffect", &[way])];
     text.effects = moved.to_vec();
     let mut boxed = Clip::new([0, 1], "obraz", file("a.mov", [200, 100]));
     boxed.effects = vec![onto(&["1"], 2)];
@@ -236,8 +233,8 @@ fn what_is_only_there_for_others_is_as_large_as_the_stage() {
     // The stage is a quarter as high as the composition.
     let text = of("text");
     assert!(!text.mapped);
-    assert_eq!(text.place, Some(Place::from([0.0, 0.0, 250.0, 100.0])));
-    assert_eq!((text.moves[0].from, text.moves[0].to), (0.0, 25.0));
+    assert_eq!(text.place, Some(Place::from([12.5, 0.0, 250.0, 100.0])));
+    assert_eq!((text.moves[0].from, text.moves[0].to), (-12.5, 12.5));
     let blur = 2.5 * 0.0485 * 0.05 * (1000.0_f32 * 400.0).sqrt() / 4.0;
     assert!((text.paint.blur - blur).abs() < 1e-3, "{}", text.paint.blur);
     let letters = &read.letters[text.style.as_ref().unwrap()];

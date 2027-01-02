@@ -164,15 +164,15 @@ fn goes(one: Node, range: [f32; 2]) -> Option<Goes> {
     }
     let at = |way: f32| from + (to - from) * way;
     let (first, last) = (points[0], points[points.len() - 1]);
-    let is_whole = first.time.abs() < SAME && (last.time - 1.0).abs() < SAME;
+    let is_whole = same(first.time, 0.0) && same(last.time, 1.0);
     // Most go there and back, or only there, and then it can be said without a path.
     let plain = match points[..] {
         [_, there] if is_whole => Some(([first.way, there.way], time, how, there.curve)),
         [_, there, back]
             if is_whole
                 && how == How::Again
-                && (there.time - 0.5).abs() < SAME
-                && (back.way - first.way).abs() < SAME
+                && same(there.time, 0.5)
+                && same(back.way, first.way)
                 && back.curve == there.curve =>
         {
             let ways = [first.way, there.way];
@@ -209,6 +209,10 @@ fn goes(one: Node, range: [f32; 2]) -> Option<Goes> {
         smooth: false,
         path,
     })
+}
+
+fn same(one: f32, other: f32) -> bool {
+    (-SAME..=SAME).contains(&(one - other))
 }
 
 /// How long the whole way takes, in seconds. Arena writes it twice, and that one counts which is not as it
@@ -263,10 +267,10 @@ fn straight(points: &[Point]) -> Vec<[f32; 2]> {
     let mut path = vec![[points[0].time, points[0].way]];
     for both in points.windows(2) {
         let (before, next) = (both[0], both[1]);
-        let is_bent = next.curve > 1 && (next.way - before.way).abs() > SAME;
+        let is_bent = next.curve > 1 && !same(next.way, before.way);
         if next.curve == 33 {
             path.push([next.time, before.way]);
-        } else if is_bent && next.time - before.time > SAME {
+        } else if is_bent && !same(next.time, before.time) {
             path.extend((1..LEGS).map(|leg| {
                 let part = leg as f32 / LEGS as f32;
                 [
@@ -393,6 +397,23 @@ mod tests {
             goes(&number(&[], &points), 4.0),
             [10.0, 35.0, 43.0, 27.0, 10.0]
         );
+    }
+
+    #[test]
+    fn a_way_that_is_not_all_of_the_time_stands_before_and_after_it() {
+        let middle = number(&[], &[[0.25, 0.0, 1.0], [0.75, 1.0, 1.0]]);
+        assert_eq!(goes(&middle, 4.0), [10.0, 10.0, 30.0, 50.0, 50.0]);
+        // Where nothing happens, and where it jumps, there is nothing between two points.
+        let path = |points: &[[f32; 3]]| number(&[], points).goes.unwrap().path;
+        let stands = path(&[[0.0, 0.5, 1.0], [0.5, 0.5, 4.0], [1.0, 1.0, 1.0]]);
+        assert_eq!(stands, [[0.0, 0.5], [0.5, 0.5], [1.0, 1.0]]);
+        let jumps = path(&[
+            [0.0, 0.0, 1.0],
+            [0.5, 0.0, 1.0],
+            [0.5, 1.0, 4.0],
+            [1.0, 1.0, 1.0],
+        ]);
+        assert_eq!(jumps, [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [1.0, 1.0]]);
     }
 
     #[test]

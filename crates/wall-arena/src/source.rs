@@ -81,7 +81,9 @@ fn source<'a, 'i>(clip: &Clip<'a, 'i>) -> Option<Node<'a, 'i>> {
 pub fn of(clip: &Clip, canvas: [f32; 2], troubles: &mut Troubles) -> Option<Shown> {
     let source = source(clip)?;
     let frame = size(clip)?;
-    let mut note = |what| *troubles.entry(what).or_default() += 1;
+    let mut note = |what| {
+        troubles.insert(what);
+    };
     let shown = |what: What| {
         let side = |name| source.attribute(name)?.parse::<f32>().ok();
         let own = side("width").zip(side("height"));

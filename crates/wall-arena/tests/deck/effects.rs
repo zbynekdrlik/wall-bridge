@@ -397,6 +397,9 @@ fn a_shadow_falls_where_it_did() {
     // One that lies behind its picture and has sharp edges is not seen.
     let hidden = [set("Distance", 0.4), set("Spread", 0)];
     assert_eq!(painted(&[of(&hidden)]).shadow, None);
+    // Half a point is seen.
+    let least = [set("Distance", 0.5), set("Spread", 0)];
+    assert!(painted(&[of(&least)]).shadow.is_some());
     let soft = [set("Distance", 0.4), set("Spread", 0.01)];
     assert!(painted(&[of(&soft)]).shadow.is_some());
     let clear = effect("DropShadow", 1.0, &[set("Color", 0)]);
@@ -414,6 +417,12 @@ fn a_shadow_falls_where_it_did() {
     let goes_round = of(&[moving("Angle", [0.0, 180.0], 3.0)]);
     let (element, _) = with(&[goes_round]);
     assert_eq!(element.moves, [way(Of::ShadowTurn, 0.0, -180.0, 3.0)]);
+    // All around, when nothing is said of from where to where.
+    let around = moving("Angle", [0.0, 0.0], 3.0);
+    let (begin, _) = around.split_once("<ValueRange").unwrap();
+    let around = of(&[format!("{begin}</ParamRange>")]);
+    let (element, _) = with(&[around]);
+    assert_eq!(element.moves, [way(Of::ShadowTurn, 0.0, -360.0, 3.0)]);
 }
 
 #[test]

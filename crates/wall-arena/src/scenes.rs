@@ -386,7 +386,9 @@ impl Reading<'_> {
         for (at, effect) in of.effects.iter().enumerate() {
             match effect.kind {
                 "TextBlock" => {
-                    let mut note = |what| *troubles.entry(what).or_default() += 1;
+                    let mut note = |what| {
+                        troubles.insert(what);
+                    };
                     let text = source::text(clip.name, effect.node, frame, self.canvas, &mut note);
                     all.extend(text.map(|shown| (shown, at + 1)));
                 }
@@ -404,7 +406,7 @@ impl Reading<'_> {
             let seen = through(seen, effects, self.slices, &mut troubles);
             elements.extend(self.lay(of, &shown, seen, &mut troubles));
         }
-        for what in troubles.into_keys() {
+        for what in troubles {
             let name = name_of(clip).unwrap_or_else(|| "klip bez mena".into());
             self.notes
                 .say(what, format!("„{name}“ v scéne „{}“", of.scene));
@@ -488,7 +490,9 @@ impl Reading<'_> {
             Router::Group(at) => lane.group == Some(at),
             Router::Layer(at) => lane.of.contains(&at),
         };
-        let mut note = |what| *troubles.entry(what).or_default() += 1;
+        let mut note = |what| {
+            troubles.insert(what);
+        };
         let own = self.lanes.iter().position(|lane| lane.of == of.lane.of);
         let found: Vec<(usize, &Lane)> = { self.lanes.iter().enumerate() }
             .filter(|(_, lane)| is_it(lane))
@@ -563,7 +567,9 @@ impl Reading<'_> {
     ) -> Option<Element> {
         let by = self.scale(of.lane);
         let (is_aside, lay) = (of.lane.layer.aside, &seen.lay);
-        let mut note = |what| *troubles.entry(what).or_default() += 1;
+        let mut note = |what| {
+            troubles.insert(what);
+        };
         let opacity = Value::read(of.clip.track, "Opacity", 1.0, [0.0, 1.0]);
         let most = opacity.ends()[0].max(opacity.ends()[1]);
         let layer = of.layer.share;
@@ -630,18 +636,7 @@ impl Reading<'_> {
         shape(&mut element, shown, lay);
         if let Some(slice) = lay.slice.filter(|_| !is_aside) {
             let name = self.names(&slice.place);
-            let fills = |one: &Place| {
-                let sides = |one: &Place| {
-                    [
-                        one.left,
-                        one.top,
-                        one.left + one.width,
-                        one.top + one.height,
-                    ]
-                };
-                let mut both = sides(one).into_iter().zip(sides(&slice.place));
-                one.turn == 0.0 && both.all(|(one, other)| (one - other).abs() <= NEAR)
-            };
+            let fills = |one: &Place| one.turn == 0.0 && is_same(one, &slice.place);
             match name {
                 Some(name) if fills(&place) && element.crop == [0.0; 4] && !has_way(&element) => {
                     element.place = None;
@@ -662,15 +657,7 @@ impl Reading<'_> {
     fn names(&self, slice: &Place) -> Option<Vec<String>> {
         let stage = self.stage?;
         let is_mapped = self.is_mapped();
-        let is_it = |place: &Place| {
-            let far = [
-                place.left - slice.left,
-                place.top - slice.top,
-                place.width - slice.width,
-                place.height - slice.height,
-            ];
-            far.iter().all(|far| far.abs() <= NEAR)
-        };
+        let is_it = |place: &Place| is_same(place, slice);
         let panel = stage.panels.iter().find(|one| is_it(&one.mapped()));
         let Some(panel) = panel else {
             let place = |is_mapped| match is_mapped {
@@ -718,6 +705,17 @@ impl Reading<'_> {
         self.letters.insert(name.clone(), letters);
         name
     }
+}
+
+/// Whether they have the same sides. Arena counts them in parts of a point.
+fn is_same(one: &Place, other: &Place) -> bool {
+    let far = [
+        one.left - other.left,
+        one.top - other.top,
+        one.width - other.width,
+        one.height - other.height,
+    ];
+    far.iter().all(|far| far.abs() <= NEAR)
 }
 
 /// What makes its place another one.
@@ -819,7 +817,9 @@ fn plays(clip: &Clip, troubles: &mut Troubles) {
     let Some(line) = lines.next().filter(|_| is_film(clip)) else {
         return;
     };
-    let mut note = |what| *troubles.entry(what).or_default() += 1;
+    let mut note = |what| {
+        troubles.insert(what);
+    };
     let of = |name, usual: f32| number(line, name).unwrap_or(usual);
     if of("PlayMode", 0.0) == 3.0 {
         note("hral v Arene raz a zastal, tu sa opakuje");
