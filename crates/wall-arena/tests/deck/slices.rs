@@ -160,7 +160,7 @@ map = [{left}, {top}, {width}, {height}]
 
 #[test]
 fn a_panel_a_little_beside_the_slice_is_another_place() {
-    let on_one = |[left, top]: [i32; 2]| {
+    let on_one = |[left, top, width, height]: [i32; 4]| {
         let stage = format!(
             r#"
 size = [500, 100]
@@ -168,7 +168,7 @@ output = [{{ name = "von", size = [500, 400] }}]
 [[panel]]
 name = "jediný"
 place = [0, 0, 50, 50]
-map = [{left}, {top}, 200, 100]
+map = [{left}, {top}, {width}, {height}]
 "#
         );
         let mut clip = Clip::new([0, 0], "a", file("a.mov", [200, 100]));
@@ -176,8 +176,15 @@ map = [{left}, {top}, 200, 100]
         let stage = toml::from_str(&stage).unwrap();
         on_stage(clip, &slices([1000, 400]), Some(&stage)).0
     };
-    assert_eq!(on_one([301, 99]), on(&["jediný"]));
-    for beside in [[290, 100], [310, 100], [300, 90], [300, 110]] {
+    assert_eq!(on_one([301, 99, 199, 101]), on(&["jediný"]));
+    for beside in [
+        [290, 100, 200, 100],
+        [310, 100, 200, 100],
+        [300, 90, 200, 100],
+        [300, 110, 200, 100],
+        [300, 100, 190, 100],
+        [300, 100, 200, 90],
+    ] {
         let place = at([300.0, 100.0, 200.0, 100.0]);
         assert_eq!(on_one(beside), place, "{beside:?}");
     }
@@ -244,8 +251,9 @@ fn what_moves_in_a_slice_has_a_place_there_and_ends_at_its_panel() {
     let (within, notes) = film(&[small, onto(&["4"], 1)]);
     assert!(within.on.is_empty() && notes.is_empty(), "{notes:?}");
     // And one that fills it has a place of its own as soon as it moves, by a point too.
-    let hardly = pass("TransformEffect", &[moving("Position X", [0.0, 8.0], 9.0)]);
+    let hardly = pass("TransformEffect", &[moving("Position X", [0.0, 5.0], 9.0)]);
     let mut large = Clip::new([0, 0], "a", file("a.mov", [1000, 400]));
+    large.size = [1000.0, 400.0];
     large.effects = vec![hardly, onto(&["3"], 3)];
     let (filling, _) = on_stage(large, &slices([1000, 400]), Some(&mapped()));
     assert!(filling.place.is_some(), "{filling:?}");
