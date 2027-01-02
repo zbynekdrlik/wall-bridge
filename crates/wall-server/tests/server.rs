@@ -1613,6 +1613,72 @@ fn a_scene_goes_to_its_new_layer_and_a_layer_in_use_stays() {
 }
 
 #[test]
+fn a_layer_that_no_panel_shows_is_seen_through_an_element_of_another_one() {
+    let dir = folder_with_layers();
+    let write = |file: &str, text: &str| fs::write(dir.path().join(file), text).unwrap();
+    let shows = |part: &str| {
+        format!(
+            "name = \"Kópia\"\nlayer = \"loga\"\nfade = 0.1\n[[element]]\nname = \"mená\"\n\
+             layer = {{ key = \"mena\"{part} }}\nplace = [860, 0, 860, 360]\n"
+        )
+    };
+    write("scenes/kopia.toml", &shows(", part = [0, 0, 860, 360]"));
+    let server = Server::start(dir.path());
+    for scene in ["oksana", "kopia"] {
+        server.done("start", json!({"scene": scene}));
+    }
+    until_it_is(&server, [GREEN, GREEN, BLACK]);
+
+    // Nobody takes it from the panels while something is in it.
+    let layers = |aside: bool| {
+        let mut names = json!({"key": "mena", "name": "Mená"});
+        if aside {
+            names["aside"] = json!(true);
+        }
+        json!([names, {"key": "loga", "name": "Logá"}])
+    };
+    let put = |to: bool, was: bool| json!({"layers": {"to": layers(to), "was": layers(was)}});
+    let (status, said) = server.ask("change", put(true, false));
+    assert_eq!(status, 422, "{said}");
+    let why = said["error"]["message"].as_str().unwrap();
+    assert!(why.contains("Mená") && why.contains("na paneloch"), "{why}");
+    server.done("clear", json!({"layer": "mena", "time": 0.0}));
+    until_it_is(&server, [BLACK, BLACK, BLACK]);
+    server.done("change", put(true, false));
+    assert_eq!(server.state()["layers"][1]["aside"], true);
+    server.done("start", json!({"scene": "oksana"}));
+    until_it_is(&server, [BLACK, GREEN, BLACK]);
+    let (status, said) = server.ask("change", put(false, true));
+    assert_eq!(status, 422, "{said}");
+
+    // Its picture for the page has the first scene of that layer, which is not the one on the wall.
+    let first = server.state()["scenes"].clone();
+    let first = first.as_array().unwrap().iter();
+    let first = first
+        .map(|one| &one["scene"])
+        .find(|one| one["layer"] == "mena");
+    assert_eq!(first.unwrap()["name"], "OKSANA");
+    let still = server.picture("/still/2027-01-03/kopia");
+    assert!(still.is(640, 90, GREEN) && still.is(200, 90, BLACK));
+
+    // It cannot lie behind what it shows.
+    let scenes = server.state()["scenes"].clone();
+    let was = scenes.as_array().unwrap().iter();
+    let was = was.clone().find(|one| one["key"] == "kopia").unwrap()["scene"].clone();
+    let mut to = was.clone();
+    to["layer"] = json!("mena");
+    let change = json!({"scenes": {"kopia": {"to": to, "was": was}}});
+    let (status, said) = server.ask("change", change);
+    assert_eq!(status, 422, "{said}");
+    server.end();
+
+    // After a restart the same.
+    let server = Server::start(dir.path());
+    until_it_is(&server, [BLACK, GREEN, BLACK]);
+    server.end();
+}
+
+#[test]
 fn a_preset_of_arena_is_read_and_changes_nothing() {
     let dir = folder();
     let server = Server::start(dir.path());

@@ -13,6 +13,7 @@ pub fn lanes(layers: &[Layer]) -> Vec<Layer> {
     let ground = Layer {
         key: String::new(),
         name: GROUND.into(),
+        aside: false,
     };
     layers.iter().rev().cloned().chain([ground]).collect()
 }
@@ -103,7 +104,7 @@ pub fn InLayers(
         let lanes = layers.with(|layers| lanes(layers)).into_iter();
         lanes.filter(|one| has_some(&one.key)).collect::<Vec<_>>()
     });
-    let lane = move |Layer { key, name }: Layer| {
+    let lane = move |Layer { key, name, .. }: Layer| {
         view! {
             <Show when=move || is_split.get()>
                 <h2 class="lane-name">{name.clone()}</h2>
@@ -129,6 +130,7 @@ mod tests {
         let layer = |key: &str, name: &str| Layer {
             key: key.into(),
             name: name.into(),
+            aside: false,
         };
         let of = |made: &[Layer]| lanes(made).into_iter().map(|one| (one.key, one.name));
         let ground = (String::new(), GROUND.to_owned());

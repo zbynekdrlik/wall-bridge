@@ -21,6 +21,47 @@ pub struct Layer {
     /// It stays when the layer gets another name, so its scenes know it by this.
     pub key: String,
     pub name: String,
+    /// No panel shows it. It is there for the elements of other layers that show its picture.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aside: bool,
+}
+
+/// Where a layer is among these, from back to front. The scenes that are in none are behind them all.
+fn depth(layers: &[Layer], key: &str) -> Option<usize> {
+    if key.is_empty() {
+        return Some(0);
+    }
+    let at = layers.iter().position(|layer| layer.key == key);
+    at.map(|at| at + 1)
+}
+
+/// What has to be drawn for the picture of this scene alone: of each layer that is shown in it, and in
+/// those, the first of these scenes. From back to front.
+pub fn behind<'a>(
+    scene: &Scene,
+    layers: &[Layer],
+    scenes: &[(&'a str, &'a Scene)],
+) -> Vec<(&'a str, &'a Scene)> {
+    let mut found: BTreeMap<usize, (&str, &Scene)> = BTreeMap::new();
+    let depth_of = |scene: &Scene| depth(layers, Layer::of(layers, scene)).unwrap_or(0);
+    let mut open = vec![scene];
+    while let Some(scene) = open.pop() {
+        for element in &scene.elements {
+            let Source::Layer(of) = &element.source else {
+                continue;
+            };
+            let at = depth(layers, &of.key).filter(|at| *at < depth_of(scene));
+            let Some(at) = at.filter(|at| !found.contains_key(at)) else {
+                continue;
+            };
+            let first = scenes.iter().find(|(_, scene)| depth_of(scene) == at);
+            if let Some((key, scene)) = first {
+                found.insert(at, (key, scene));
+                open.push(scene);
+            }
+        }
+    }
+    found.into_values().collect()
 }
 
 impl Layer {
@@ -35,7 +76,7 @@ impl Layer {
     pub fn wrong(layers: &[Layer]) -> Option<String> {
         let mut keys = BTreeSet::new();
         let mut names = BTreeSet::new();
-        layers.iter().find_map(|Layer { key, name }| {
+        layers.iter().find_map(|Layer { key, name, .. }| {
             if !is_key(key) {
                 Some(format!("vrstva nemôže mať kľúč „{key}“"))
             } else if name.trim().is_empty() {
@@ -165,6 +206,18 @@ impl Show {
         let mut wrong = scene.check(&self.look, layout);
         if Layer::of(&self.layers, scene) != scene.layer {
             wrong.push(Wrong::Layer(scene.layer.clone()));
+        }
+        let own = depth(&self.layers, Layer::of(&self.layers, scene));
+        for element in &scene.elements {
+            let Source::Layer(of) = &element.source else {
+                continue;
+            };
+            let at = depth(&self.layers, &of.key);
+            if at.is_none() || at >= own {
+                let named = self.layers.iter().find(|one| one.key == of.key);
+                let layer = named.map_or(&of.key, |one| &one.name);
+                wrong.push(Wrong::Behind(element.name.clone(), layer.clone()));
+            }
         }
         wrong
     }

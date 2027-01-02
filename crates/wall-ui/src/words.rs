@@ -2,7 +2,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use wall_api::{Arriving, Named, State, Step};
-use wall_core::{Day, Element, Source};
+use wall_core::{Day, Element, Scene, Source, behind};
 
 /// Such as `nedeľa 3. 1.`
 pub fn day(day: Day) -> String {
@@ -101,8 +101,20 @@ pub fn prepared(named: &Named) -> impl Iterator<Item = &Element> {
 /// Changes with everything that is seen in the still of a scene, so that the browser can keep it.
 pub fn mark(state: &State, day: Day, named: &Named) -> String {
     let scene = state.days.resolve(day, &named.key, &named.scene);
+    let all = state.scenes.iter().map(|one| (&*one.key, &one.scene));
+    let behind = behind(&scene, &state.made(), &all.collect::<Vec<_>>());
+    let behind = behind.into_iter();
+    let behind: Vec<_> = behind
+        .map(|(key, scene)| state.days.resolve(day, key, scene))
+        .collect();
+    marked(state, &scene, &behind)
+}
+
+/// The same for a scene that is not as the server has it, and what is in the layers that it shows.
+pub fn marked(state: &State, scene: &Scene, behind: &[Scene]) -> String {
     let mut mark = DefaultHasher::new();
-    for element in &scene.elements {
+    let scenes = behind.iter().chain([scene]);
+    for element in scenes.flat_map(|scene| &scene.elements) {
         // As it is in JSON: its numbers have no hash of their own.
         serde_json::to_string(element).ok().hash(&mut mark);
         let style = element.style.as_ref();
@@ -132,7 +144,7 @@ pub fn wall(state: &State) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wall_core::{Colour, Look, Prepared, Scene, Style};
+    use wall_core::{Colour, Look, Prepared, Style};
 
     fn at(text: &str) -> Day {
         text.parse().unwrap()
@@ -228,6 +240,36 @@ mod tests {
         assert_eq!(of("2027-01-10", 0), Content::Done);
         assert_eq!(of("2027-01-10", 1), Content::Never);
         assert_eq!(of("2027-01-10", 2), Content::Fixed);
+    }
+
+    /// So its still is drawn anew with what it shows of them.
+    #[test]
+    fn the_still_of_a_scene_changes_with_the_layers_that_it_shows() {
+        let mut state = state();
+        let layer = |key: &str| wall_api::Playing {
+            key: key.into(),
+            name: key.into(),
+            aside: false,
+            on: None,
+            coming: None,
+            share: 1.0,
+            faded: Default::default(),
+        };
+        state.layers = vec![layer(""), layer("hore")];
+        let of = |state: &State| mark(state, at("2027-01-03"), &state.scenes[2]);
+        let other = |state: &mut State| state.scenes[0].scene.elements[0].paint.hue += 10.0;
+        let before = of(&state);
+        other(&mut state);
+        assert_eq!(of(&state), before);
+        let shows = wall_core::OfLayer {
+            key: String::new(),
+            part: None,
+        };
+        state.scenes[2].scene.elements[0].source = Source::Layer(shows);
+        state.scenes[2].scene.layer = "hore".into();
+        let before = of(&state);
+        other(&mut state);
+        assert_ne!(of(&state), before);
     }
 
     /// So its still is drawn anew when the mask that was missing is brought.

@@ -490,6 +490,7 @@ fn layers_are_in_a_file_of_their_own_and_a_broken_one_takes_none_away() {
     let layer = |key: &str, name: &str| Layer {
         key: key.into(),
         name: name.into(),
+        aside: false,
     };
     let scene = store.now().scenes["uvitanie"].clone();
     let in_layer = Scene {

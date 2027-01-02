@@ -1,7 +1,7 @@
 //! Scenes over each other: one in each layer at a time, and every layer has a fader.
 
 use crate::ramp::Ramp;
-use crate::{Laid, Layout, Look, Said, Scene, Shown, Stage};
+use crate::{Laid, Layer, Layout, Look, Said, Scene, Shown, Stage};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -37,23 +37,25 @@ impl Default for Mix {
 }
 
 impl Mix {
-    /// There are these layers now, by their keys from back to front. What is in one that goes is gone at
-    /// once.
-    pub fn arrange(&mut self, keys: &[String]) {
+    /// There are these layers now, from back to front. What is in one that goes is gone at once.
+    pub fn arrange(&mut self, layers: &[Layer]) {
         let mut old = std::mem::take(&mut self.lanes);
-        let first = String::new();
-        let lanes = std::iter::once(&first).chain(keys).map(|key| {
-            let was = old.iter().position(|lane| lane.key == *key);
-            was.map(|at| old.swap_remove(at)).unwrap_or_else(|| {
+        let layers = layers.iter().map(|layer| (layer.key.as_str(), layer.aside));
+        let lanes = [("", false)].into_iter().chain(layers);
+        let lanes = lanes.map(|(key, is_aside)| {
+            let was = old.iter().position(|lane| lane.key == key);
+            let mut lane = was.map(|at| old.swap_remove(at)).unwrap_or_else(|| {
                 let mut stage = Stage::default();
                 stage.stand(&self.layout, 0.0);
                 stage.hear(&self.said, 0.0);
                 Lane {
-                    key: key.clone(),
+                    key: key.into(),
                     stage,
                     level: Ramp::stays(1.0),
                 }
-            })
+            });
+            lane.stage.put_aside(is_aside);
+            lane
         });
         self.lanes = lanes.collect();
     }
@@ -62,9 +64,14 @@ impl Mix {
         self.lanes.iter_mut().find(|lane| lane.key == key)
     }
 
-    /// Where a scene lies on the stage that there is.
+    /// Where a scene lies on the stage that there is, for [`Mix::show_panels`].
     pub fn lay(&self, scene: &Scene) -> Vec<Laid> {
         self.layout.lay(scene)
+    }
+
+    fn stage(&self, layer: &str) -> &Stage {
+        let lane = self.lanes.iter().find(|lane| lane.key == layer);
+        &lane.unwrap_or(&self.lanes[0]).stage
     }
 
     fn stages(&mut self) -> impl Iterator<Item = &mut Stage> {
@@ -125,9 +132,7 @@ impl Mix {
 
     /// See [`Stage::lacks`].
     pub fn lacks(&self, layer: &str, scene: &Scene, look: &Look, at: f64) -> Vec<Laid> {
-        let lane = self.lanes.iter().find(|lane| lane.key == layer);
-        let lane = lane.unwrap_or(&self.lanes[0]);
-        lane.stage.lacks(scene, look, at)
+        self.stage(layer).lacks(scene, look, at)
     }
 
     /// See [`Stage::listeners`].
@@ -141,6 +146,7 @@ impl Mix {
             let level = lane.level.at(at);
             let shown = lane.stage.at(at).into_iter();
             shown.map(move |one| Shown {
+                layer: Some(&lane.key),
                 share: one.share * level,
                 ..one
             })

@@ -296,5 +296,11 @@ fn an_ai_makes_layers_and_puts_scenes_into_them() {
     // Its scene would be in none.
     let why = tool(&server, "change_layers", json!({"to": [], "was": [names]})).unwrap_err();
     assert!(why.contains("Modrá") || why.contains("modra"), "{why}");
+    // One that only others show.
+    let aside = json!({"key": "zdroj", "name": "Zdroj", "aside": true});
+    let change = json!({"to": [aside, names], "was": [names]});
+    tool(&server, "change_layers", change).unwrap();
+    let told = told_json(&server, "scenes", sunday());
+    assert_eq!(told["layers"], json!([aside, names]));
     server.end();
 }

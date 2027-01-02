@@ -1,7 +1,7 @@
 //! A scene: a name, and what is on the wall in it.
 
 use crate::effect::is_usual;
-use crate::{Blend, Colour, Flip, Gradient, Layout, Look, Mask, Shadow, Turn};
+use crate::{Blend, Colour, Flip, Gradient, Layout, Look, Mask, OfLayer, Shadow, Turn};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
@@ -116,6 +116,8 @@ pub enum Source {
     Text(String),
     Colour(Colour),
     Gradient(Gradient),
+    /// What is in another layer.
+    Layer(OfLayer),
     /// The picture of another program, by the name that it has here.
     Live(String),
     /// Words that another program gives.
@@ -362,6 +364,8 @@ struct Written {
     #[serde(skip_serializing_if = "Option::is_none")]
     gradient: Option<Gradient>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    layer: Option<OfLayer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     live: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     words: Option<Words>,
@@ -416,6 +420,7 @@ impl TryFrom<Written> for Element {
             is.text.map(|text| ("text", Source::Text(text))),
             is.colour.map(|colour| ("colour", Source::Colour(colour))),
             (is.gradient).map(|gradient| ("gradient", Source::Gradient(gradient))),
+            is.layer.map(|of| ("layer", Source::Layer(of))),
             is.live.map(|live| ("live", Source::Live(live))),
             is.words.map(|words| ("words", Source::Words(words))),
         ];
@@ -423,7 +428,7 @@ impl TryFrom<Written> for Element {
         let source = match found.len() {
             1 => found.remove(0).1,
             0 => {
-                let choice = "file, film_of, text, colour, gradient, live, words";
+                let choice = "file, film_of, text, colour, gradient, layer, live, words";
                 return Err(format!("prvku „{}“ chýba jedno z: {choice}", is.name));
             }
             _ => {
@@ -480,6 +485,7 @@ impl From<Element> for Written {
             text: None,
             colour: None,
             gradient: None,
+            layer: None,
             live: None,
             words: None,
             style: is.style,
@@ -506,6 +512,7 @@ impl From<Element> for Written {
             Source::Text(text) => written.text = Some(text),
             Source::Colour(colour) => written.colour = Some(colour),
             Source::Gradient(gradient) => written.gradient = Some(gradient),
+            Source::Layer(of) => written.layer = Some(of),
             Source::Live(live) => written.live = Some(live),
             Source::Words(words) => written.words = Some(words),
         }
@@ -520,6 +527,8 @@ pub enum Wrong {
     NoName,
     /// It is in this layer, which is not there.
     Layer(String),
+    /// It is to show what is in this layer, which is not there or does not lie behind its own.
+    Behind(String, String),
     Nameless,
     Twice(String),
     /// It has no size, or something in it is no number.
@@ -548,6 +557,10 @@ impl fmt::Display for Wrong {
         match self {
             Wrong::NoName => write!(f, "scéna nemá meno"),
             Wrong::Layer(key) => write!(f, "scéna je vo vrstve „{key}“, ktorá nie je"),
+            Wrong::Behind(name, layer) => write!(
+                f,
+                "prvok „{name}“ má ukazovať vrstvu „{layer}“, ktorá neleží pod jeho vrstvou"
+            ),
             Wrong::Nameless => write!(f, "jeden z prvkov nemá meno"),
             Wrong::Twice(name) => write!(f, "dva prvky sa volajú „{name}“"),
             Wrong::Place(name) => write!(f, "prvok „{name}“ nemá miesto na stene"),
@@ -665,8 +678,13 @@ impl Scene {
             if !(0.0..=1.0).contains(&element.paint.share) {
                 wrong.push(Wrong::Share(name()));
             }
-            let is_askew =
-                matches!(&element.source, Source::Gradient(one) if !one.turn.is_finite());
+            let is_askew = match &element.source {
+                Source::Gradient(one) => !one.turn.is_finite(),
+                Source::Layer(OfLayer { part, .. }) => {
+                    part.is_some_and(|part| !Place::from(part).has_size())
+                }
+                _ => false,
+            };
             if is_askew || !element.paint.can_be_drawn() {
                 wrong.push(Wrong::Paint(name()));
             }

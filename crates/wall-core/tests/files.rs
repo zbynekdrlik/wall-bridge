@@ -1,8 +1,8 @@
 //! Scenes, the look and the days as people write them.
 
 use wall_core::{
-    Across, CANVAS, Colour, Day, Days, Down, Element, Fit, Gradient, Layout, Look, Place, Prepared,
-    Scene, Shadow, Source, Style, Words, Wrong,
+    Across, CANVAS, Colour, Day, Days, Down, Element, Fit, Gradient, Layer, Layout, Look, OfLayer,
+    Place, Prepared, Scene, Shadow, Source, Style, Words, Wrong,
 };
 
 const KAZEN: &str = r##"
@@ -217,6 +217,48 @@ fn a_gradient_is_written_with_its_two_colours() {
         ..wanted
     };
     assert_eq!(turned, Source::Gradient(wanted));
+}
+
+#[test]
+fn an_element_can_be_the_picture_of_a_layer() {
+    let of = |layer: &str| {
+        let text = format!(
+            "name = \"A\"\n[[element]]\nname = \"kópia\"\nplace = [0, 0, 10, 10]\nlayer = {layer}"
+        );
+        let scene: Scene = toml::from_str(&text).unwrap();
+        let written = toml::to_string(&scene).unwrap();
+        assert_eq!(toml::from_str::<Scene>(&written).unwrap(), scene);
+        let wrong = scene.check(&Look::default(), &Layout::default());
+        (scene.elements[0].source.clone(), wrong.len())
+    };
+    let source = |key: &str, part| {
+        Source::Layer(OfLayer {
+            key: key.into(),
+            part,
+        })
+    };
+    assert_eq!(of("{ key = \"loga\" }"), (source("loga", None), 0));
+    assert_eq!(of("{}"), (source("", None), 0));
+    let part = Some([-10.0, 0.0, 200.0, 50.0]);
+    assert_eq!(
+        of("{ key = \"loga\", part = [-10, 0, 200, 50] }"),
+        (source("loga", part), 0)
+    );
+    // A part without a size cannot be seen.
+    assert_eq!(of("{ part = [0, 0, 0, 50] }").1, 1);
+}
+
+#[test]
+fn a_layer_is_on_the_panels_when_nothing_else_is_said() {
+    let layer: Layer = toml::from_str("key = \"a\"\nname = \"A\"\n").unwrap();
+    assert!(!layer.aside);
+    assert!(!toml::to_string(&layer).unwrap().contains("aside"));
+    let aside = Layer {
+        aside: true,
+        ..layer
+    };
+    let written = toml::to_string(&aside).unwrap();
+    assert_eq!(toml::from_str::<Layer>(&written).unwrap(), aside);
 }
 
 #[test]

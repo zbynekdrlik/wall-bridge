@@ -370,6 +370,8 @@ pub struct Laid {
     pub is_mapped: bool,
     /// The panels that show it. Empty: all of them.
     pub on: Vec<String>,
+    /// No panel shows its layer. So it is wherever it lies, also beside the panels.
+    pub is_aside: bool,
 }
 
 impl Laid {
@@ -556,6 +558,30 @@ impl Layout {
         windows
     }
 
+    /// How the panels lie in a picture of this size that has a part of the stage.
+    pub fn within(&self, part: &Place, size: [f32; 2]) -> Vec<Window<'_>> {
+        let scale = [size[0] / part.width, size[1] / part.height];
+        let windows = self.panels.iter().filter_map(|panel| {
+            let at = Place::from([
+                (panel.place.left - part.left) * scale[0],
+                (panel.place.top - part.top) * scale[1],
+                panel.place.width * scale[0],
+                panel.place.height * scale[1],
+            ]);
+            let (to, seen) = inside(&at.on_points(), size)?;
+            Some(Window {
+                panel,
+                from: panel.place.part(seen),
+                map: panel.mapped().part(seen),
+                to,
+                turn: Turn::NONE,
+                brightness: 1.0,
+                is_overview: true,
+            })
+        });
+        windows.collect()
+    }
+
     /// The output that shows all of the stage and nothing beside it, and where it begins: an overview of
     /// the same shape, or one that is the stage point by point.
     pub fn whole(&self) -> Option<([u32; 2], &Output)> {
@@ -725,6 +751,7 @@ impl Layout {
                 place,
                 is_mapped,
                 on: names.filter(|_| !is_everywhere).collect(),
+                is_aside: false,
             }
         };
         if let Some(place) = element.place {

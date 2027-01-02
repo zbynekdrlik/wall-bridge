@@ -17,7 +17,7 @@ mod stage;
 
 pub use arrangement::{Arrangement, Part};
 pub use day::{Day, NoDay};
-pub use effect::{Blend, Flip, Gradient, Mask};
+pub use effect::{Blend, Flip, Gradient, Mask, OfLayer};
 pub use layout::{Backdrop, LARGEST, Laid, Layout, Output, Panel, Spot, To, Turn, Unfit, Window};
 pub use look::{Across, Colour, Down, Look, Outline, Shadow, Style};
 pub use mix::Mix;
@@ -25,7 +25,7 @@ pub use pattern::shade;
 pub use prepared::{Chosen, Days, Prepared};
 pub use said::Said;
 pub use scene::{Element, Fit, Paint, Place, Scene, Source, Vignette, Words, Wrong};
-pub use show::{Change, Layer, Show, Swap, in_order, is_key, key_for};
+pub use show::{Change, Layer, Show, Swap, behind, in_order, is_key, key_for};
 pub use stage::{Shown, Stage, is_alike};
 
 /// A screen of the wall in the hall is this wide. Its lengths are in these points, from the top left corner.

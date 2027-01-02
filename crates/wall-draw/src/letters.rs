@@ -33,13 +33,20 @@ pub struct Room {
 impl Room {
     /// None when no panel shows it.
     pub fn of(layout: &Layout, laid: &Laid, seam: f32) -> Option<Room> {
-        let bounds = layout.bounds(laid)?;
+        let (bounds, gaps) = match laid.is_aside {
+            true => {
+                let [width, height] = layout.size;
+                let stage = Place::from([0.0, 0.0, width, height]);
+                (stage.around(&laid.place), Vec::new())
+            }
+            false => (layout.bounds(laid)?, layout.gaps(laid)),
+        };
         // A picture of the card cannot be larger.
         let most = LARGEST as f32 / bounds.width.max(bounds.height);
         Some(Room {
             place: laid.place,
             bounds,
-            gaps: layout.gaps(laid),
+            gaps,
             seam,
             grain: layout.grain(laid).min(most),
         })
@@ -534,6 +541,7 @@ mod tests {
             place,
             is_mapped: false,
             on: Vec::new(),
+            is_aside: false,
         };
         Room::of(layout, &laid, 12.0).unwrap()
     }

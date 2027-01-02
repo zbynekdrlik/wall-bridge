@@ -1,7 +1,7 @@
 //! Scenes in layers: each comes and goes alone, and faders go over them.
 
 use std::sync::Arc;
-use wall_core::{Colour, Element, Layout, Look, Mix, Place, Said, Scene, Source, Words};
+use wall_core::{Colour, Element, Layer, Layout, Look, Mix, Place, Said, Scene, Source, Words};
 
 fn element(name: &str) -> Element {
     let colour = Source::Colour(Colour([1, 2, 3]));
@@ -25,10 +25,18 @@ fn scene(fade: f32, elements: &[Element]) -> Scene {
     }
 }
 
+fn layer(key: &str) -> Layer {
+    Layer {
+        key: key.into(),
+        name: key.to_uppercase(),
+        aside: false,
+    }
+}
+
 fn layers(keys: &[&str]) -> Mix {
     let mut mix = Mix::default();
-    let keys: Vec<String> = keys.iter().map(ToString::to_string).collect();
-    mix.arrange(&keys);
+    let layers: Vec<Layer> = keys.iter().map(|key| layer(key)).collect();
+    mix.arrange(&layers);
     mix
 }
 
@@ -220,7 +228,7 @@ fn other_layers_keep_what_is_in_them_when_one_is_made_or_goes() {
     go(&mut mix, "a", "áno", 0.0);
     go(&mut mix, "b", "bé", 0.0);
     mix.fade("b", None, 0.5, 0.0, 0.0);
-    let keys = ["b", "c", "a"].map(String::from);
+    let keys = ["b", "c", "a"].map(layer);
     mix.arrange(&keys);
     go(&mut mix, "c", "cé", 1.0);
     is(
@@ -242,7 +250,7 @@ fn a_new_layer_stands_on_the_same_stage_and_hears_what_was_said() {
     said.set(Words::Verse, "POKOJ");
     mix.hear(&said, 0.0);
     mix.stand(&Arc::new(Layout::plain([50.0, 20.0])), 0.0);
-    mix.arrange(&["hore".into()]);
+    mix.arrange(&[layer("hore")]);
     let verse = Element {
         source: Source::Words(Words::Verse),
         ..element("verš")
@@ -281,4 +289,44 @@ fn the_picture_of_the_panels_is_over_everything() {
     mix.hide_panels(2.0, 2.0);
     is(&mix, 3.0, &[("film", 1.0), ("logo", 1.0), ("okraj", 0.5)]);
     is(&mix, 4.0, &[("film", 1.0), ("logo", 1.0)]);
+}
+
+#[test]
+fn what_is_there_says_in_which_layer_it_is() {
+    let mut mix = layers(&["hore"]);
+    go(&mut mix, "hore", "logo", 0.0);
+    go(&mut mix, "", "film", 0.0);
+    mix.show_panels(scene(0.0, &[element("okraj")]), &Arc::default(), 0.0);
+    let found: Vec<_> = mix.at(1.0).iter().map(|one| one.layer).collect();
+    assert_eq!(found, [Some(""), Some("hore"), None]);
+}
+
+#[test]
+fn what_is_in_a_layer_that_no_panel_shows_says_so() {
+    let mut mix = layers(&["zdroj", "hore"]);
+    let aside = |mix: &Mix, at| -> Vec<bool> {
+        let shown = mix.at(at);
+        shown.iter().map(|one| one.laid.is_aside).collect()
+    };
+    go(&mut mix, "zdroj", "film", 0.0);
+    go(&mut mix, "hore", "logo", 0.0);
+    assert_eq!(aside(&mix, 1.0), [false, false]);
+    let put = |is_aside| {
+        let source = Layer {
+            aside: is_aside,
+            ..layer("zdroj")
+        };
+        [source, layer("hore")]
+    };
+    mix.arrange(&put(true));
+    assert_eq!(aside(&mix, 1.0), [true, false]);
+    // Also what comes into it later, and what a scene lacks there.
+    go(&mut mix, "zdroj", "iný", 2.0);
+    mix.stand(&Arc::new(Layout::plain([50.0, 20.0])), 2.0);
+    assert_eq!(aside(&mix, 3.0), [true, false]);
+    let next = scene(0.0, &[element("ďalší")]);
+    let lacks = |layer| mix.lacks(layer, &next, &Look::default(), 3.0)[0].is_aside;
+    assert_eq!([lacks("zdroj"), lacks("hore")], [true, false]);
+    mix.arrange(&put(false));
+    assert_eq!(aside(&mix, 3.0), [false, false]);
 }

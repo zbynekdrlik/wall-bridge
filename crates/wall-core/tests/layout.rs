@@ -687,3 +687,30 @@ fn a_turned_panel_and_one_over_the_edge_show_their_part_of_the_stage() {
     hall.panels[1].to[0].turn = Turn::new(180.0).unwrap();
     assert_eq!(hall.whole(), None);
 }
+
+#[test]
+fn a_part_of_the_stage_has_the_panels_where_they_hang() {
+    let layout = layout();
+    // Twice as large, from the left edge of the stripe to the middle of the one under it.
+    let windows = layout.within(&place([600.0, 100.0, 350.0, 250.0]), [700.0, 500.0]);
+    let found: Vec<_> = windows
+        .iter()
+        .map(|one| (&*one.panel.name, one.from, one.map, one.to))
+        .collect();
+    let wanted = [
+        (
+            "pás",
+            place([600.0, 120.0, 350.0, 50.0]),
+            place([1289.0, 0.0, 896.0, 128.0]),
+            place([0.0, 40.0, 700.0, 100.0]),
+        ),
+        (
+            "stred",
+            place([650.0, 250.0, 300.0, 100.0]),
+            place([1289.0, 320.0, 896.0, 256.0]),
+            place([100.0, 300.0, 600.0, 200.0]),
+        ),
+    ];
+    assert_eq!(found, wanted);
+    assert!(windows.iter().all(|one| one.brightness == 1.0));
+}

@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_core::{
-    Backdrop, Blend, Colour, Element, Fit, Flip, Gradient, Layout, Look, Mask, Paint, Place, Said,
-    Scene, Shadow, Source, Stage, Style, Words,
+    Backdrop, Blend, Colour, Element, Fit, Flip, Gradient, Layer, Layout, Look, Mask, Mix, OfLayer,
+    Paint, Place, Said, Scene, Shadow, Source, Stage, Style, Words,
 };
 use wall_draw::{FORMAT, Newest, Stills, Wall};
 
@@ -1441,4 +1441,268 @@ fn a_change_between_two_that_mix_has_no_dark_middle() {
     live.go(scene_of([0, 0, 200, 255], Blend::Over), 4.0);
     near(live.draw(4.5).pixel(400, 200), [30, 50, 130, 255], 2);
     near(live.draw(6.0).pixel(400, 200), [0, 0, 200, 255], 1);
+}
+
+/// Scenes in layers, as the program draws them.
+struct Layered {
+    live: Live,
+    mix: Mix,
+}
+
+const FIRST: [f32; 4] = [0.0, 0.0, 860.0, 360.0];
+const SECOND: [f32; 4] = [860.0, 0.0, 860.0, 360.0];
+const THIRD: [f32; 4] = [1720.0, 0.0, 860.0, 360.0];
+
+impl Layered {
+    /// The layers by their keys from back to front. No panel shows one that begins with a `-`.
+    fn new(card: &Card, layout: &Arc<Layout>, media: &Path, layers: &[&str]) -> Layered {
+        let layers = layers.iter().map(|key| Layer {
+            key: key.trim_start_matches('-').into(),
+            name: (*key).into(),
+            aside: key.starts_with('-'),
+        });
+        let mut mix = Mix::default();
+        mix.stand(layout, 0.0);
+        mix.arrange(&layers.collect::<Vec<_>>());
+        Layered {
+            live: Live::on(card, layout, media),
+            mix,
+        }
+    }
+
+    fn go(&mut self, layer: &str, elements: &[Element], at: f64) {
+        let scene = scene(elements);
+        let look = self.live.look.clone();
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let lacks = self.mix.lacks(layer, &scene, &look, at);
+            let lacks = lacks.iter().map(|laid| (laid, &*look));
+            if self.live.wall.get_ready(lacks, &self.live.said) {
+                break;
+            }
+            assert!(Instant::now() < end, "it was never ready");
+            self.draw(at);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.mix.go(layer, scene, &look, at);
+    }
+
+    fn draw(&mut self, at: f64) -> Still {
+        let live = &mut self.live;
+        let room = live.ring.room().unwrap().unwrap();
+        let mut encoder = live.card.device.create_command_encoder(&Default::default());
+        let shown = self.mix.at(at);
+        let troubles = (live.wall).draw(&mut encoder, &live.ring.view, &shown, at);
+        let drawn = live.ring.send(encoder, room).unwrap();
+        live.wall.sent();
+        assert_eq!(troubles, []);
+        drawn.try_into().unwrap()
+    }
+}
+
+/// The picture of a layer, or of a part of it.
+fn of(name: &str, layer: &str, part: Option<[f32; 4]>, place: [f32; 4]) -> Element {
+    let key = layer.into();
+    element(name, Source::Layer(OfLayer { key, part }), place)
+}
+
+/// What is at a quarter and at three quarters of each screen.
+fn screens(still: &Still) -> [[u8; 4]; 6] {
+    [215, 645, 1075, 1505, 1935, 2365].map(|x| still.pixel(x, 180))
+}
+
+#[test]
+fn an_element_shows_what_is_in_a_layer_behind_it() {
+    let (_one, card) = card();
+    let media = media();
+    let seen = |source: &str, what: &[Element]| {
+        let mut wall = Layered::new(&card, &hall(), media.path(), &[source, "hore"]);
+        wall.go("zdroj", &[film("film", "still.png", FIRST)], 0.0);
+        wall.go("hore", what, 0.0);
+        screens(&wall.draw(9.0))
+    };
+    let same = || of("kópia", "zdroj", Some(FIRST), SECOND);
+    let none = [BLACK, BLACK];
+    let both =
+        |a: [[u8; 4]; 2], b: [[u8; 4]; 2], c: [[u8; 4]; 2]| [a[0], a[1], b[0], b[1], c[0], c[1]];
+    assert_eq!(
+        seen("zdroj", &[same()]),
+        both([WHITE, BLUE], [WHITE, BLUE], none)
+    );
+    // Without panels of its own only the other one shows it, also more than once.
+    assert_eq!(seen("-zdroj", &[same()]), both(none, [WHITE, BLUE], none));
+    let mut mirrored = of("zrkadlo", "zdroj", Some(FIRST), THIRD);
+    mirrored.flip = Flip::Across;
+    assert_eq!(
+        seen("-zdroj", &[same(), mirrored]),
+        both(none, [WHITE, BLUE], [BLUE, WHITE])
+    );
+    // It is drawn again in another place, all of the stage point by point.
+    assert_eq!(
+        seen("-zdroj", &[of("celé", "zdroj", None, ALL)]),
+        both([WHITE, BLUE], none, none)
+    );
+    // Where nothing is in the layer, what is under it is seen.
+    let under = colour("pod", GREEN, ALL);
+    assert_eq!(
+        seen("-zdroj", &[under, of("celé", "zdroj", None, ALL)]),
+        both([WHITE, BLUE], [GREEN, GREEN], [GREEN, GREEN])
+    );
+}
+
+#[test]
+fn a_part_of_a_layer_fills_its_place_or_is_whole_in_it() {
+    let (_one, card) = card();
+    let media = media();
+    let mut wall = Layered::new(&card, &hall(), media.path(), &["-zdroj", "hore"]);
+    wall.go("zdroj", &[film("film", "still.png", FIRST)], 0.0);
+    // All of the stage in one screen is a stripe in the middle, a third as high.
+    let mut whole = of("celé", "zdroj", None, FIRST);
+    whole.fit = Fit::Whole;
+    // A part of the right half, where it is blue alone: the soft edge in the middle is not in it.
+    let half = of("pol", "zdroj", Some([460.0, 0.0, 387.0, 162.0]), SECOND);
+    wall.go("hore", &[whole, half], 0.0);
+    let still = wall.draw(9.0);
+    let stripe = [70, 210, 300].map(|x| still.pixel(x, 180));
+    assert_eq!(stripe, [WHITE, BLUE, BLACK]);
+    assert_eq!([still.pixel(70, 110), still.pixel(70, 250)], [BLACK, BLACK]);
+    assert_eq!([still.pixel(70, 125), still.pixel(70, 235)], [WHITE, WHITE]);
+    for x in [860, 1290, 1719] {
+        assert_eq!(still.pixel(x, 0), BLUE, "{x}");
+        assert_eq!(still.pixel(x, 359), BLUE, "{x}");
+    }
+}
+
+#[test]
+fn a_layer_can_show_one_that_shows_another_one() {
+    let (_one, card) = card();
+    let media = media();
+    let mut wall = Layered::new(&card, &hall(), media.path(), &["-a", "-b", "c"]);
+    wall.go("a", &[film("film", "still.png", FIRST)], 0.0);
+    let mut turned = of("z a", "a", Some(FIRST), SECOND);
+    turned.flip = Flip::Across;
+    wall.go("b", &[turned], 0.0);
+    wall.go("c", &[of("z b", "b", Some(SECOND), THIRD)], 0.0);
+    let seen = screens(&wall.draw(9.0));
+    assert_eq!(seen, [BLACK, BLACK, BLACK, BLACK, BLUE, WHITE]);
+}
+
+#[test]
+fn a_layer_that_does_not_lie_behind_is_not_shown() {
+    let (_one, card) = card();
+    let media = media();
+    let mut wall = Layered::new(&card, &hall(), media.path(), &["dole", "hore"]);
+    let ones = ["dole", "hore", "niet"].map(|key| of(key, key, Some(THIRD), FIRST));
+    wall.go("dole", &ones, 0.0);
+    wall.go("hore", &[colour("farba", GREEN, THIRD)], 0.0);
+    let seen = screens(&wall.draw(9.0));
+    assert_eq!(seen, [BLACK, BLACK, BLACK, BLACK, GREEN, GREEN]);
+}
+
+#[test]
+fn a_change_in_a_layer_is_seen_where_it_is_shown() {
+    let (_one, card) = card();
+    let media = media();
+    let mut wall = Layered::new(&card, &hall(), media.path(), &["-zdroj", "hore"]);
+    wall.go("zdroj", &[film("film", "red.mov", FIRST)], 0.0);
+    wall.go("hore", &[of("kópia", "zdroj", Some(FIRST), THIRD)], 0.0);
+    assert_eq!(screens(&wall.draw(5.0))[4], RED);
+    wall.go("zdroj", &[film("film", "green.mov", FIRST)], 5.0);
+    near(screens(&wall.draw(5.5))[4], [128, 128, 0, 255], 2);
+    assert_eq!(screens(&wall.draw(7.0))[4], GREEN);
+    // Its fader goes over it there too.
+    wall.mix.fade("zdroj", None, 0.5, 0.0, 7.0);
+    near(screens(&wall.draw(8.0))[4], [0, 128, 0, 255], 2);
+    wall.mix.clear("zdroj", Some(0.0), 8.0);
+    assert_eq!(screens(&wall.draw(9.0))[4], BLACK);
+}
+
+/// Two panels that hang apart and lie beside each other in a map, and a third one that shows a layer.
+const APART: &str = r#"
+size = [400, 100]
+
+[[output]]
+name = "von"
+size = [300, 100]
+
+[[panel]]
+name = "ľavý"
+place = [0, 0, 100, 100]
+map = [1000, 0, 100, 100]
+to = [{ output = "von", at = [0, 0, 100, 100] }]
+
+[[panel]]
+name = "stred"
+place = [150, 0, 100, 100]
+to = [{ output = "von", at = [100, 0, 100, 100] }]
+
+[[panel]]
+name = "pravý"
+place = [300, 0, 100, 100]
+map = [1100, 0, 100, 100]
+to = [{ output = "von", at = [200, 0, 100, 100] }]
+"#;
+
+#[test]
+fn what_is_only_on_some_panels_is_there_in_the_picture_of_its_layer() {
+    let (_one, card) = card();
+    let media = media();
+    let layout: Arc<Layout> = Arc::new(toml::from_str(APART).unwrap());
+    let mut wall = Layered::new(&card, &layout, media.path(), &["-zdroj", "hore"]);
+    let whole = [0.0, 0.0, 400.0, 100.0];
+    let mut right = colour("vpravo", GREEN, whole);
+    right.on = vec!["pravý".into()];
+    // White on the left panel and blue on the right one, which are beside each other in the map.
+    let mut mapped = film("mapa", "still.png", [1000.0, 0.0, 200.0, 100.0]);
+    mapped.mapped = true;
+    let copy = || {
+        let mut copy = of("kópia", "zdroj", None, [150.0, 0.0, 100.0, 100.0]);
+        copy.fit = Fit::Whole;
+        copy
+    };
+    // All of the stage is a quarter as large there, so the left panel is 25 points wide.
+    let seen = |still: &Still| [112, 140, 187].map(|x| still.pixel(x, 50));
+    wall.go("zdroj", &[mapped.clone()], 0.0);
+    wall.go("hore", &[copy()], 0.0);
+    assert_eq!(seen(&wall.draw(9.0)), [WHITE, BLACK, BLUE]);
+    wall.go("zdroj", &[mapped, right], 9.0);
+    assert_eq!(seen(&wall.draw(19.0)), [WHITE, BLACK, GREEN]);
+}
+
+#[test]
+fn letters_beside_the_panels_are_there_for_those_who_show_their_layer() {
+    let (_one, card) = card();
+    let media = media();
+    let mut wall = Layered::new(&card, &hall(), media.path(), &["-zdroj", "hore"]);
+    let beside = [0.0, 1000.0, 860.0, 360.0];
+    wall.go("zdroj", &[text("slovo", "MIER", beside)], 0.0);
+    wall.go("hore", &[of("kópia", "zdroj", Some(beside), SECOND)], 0.0);
+    let copied = wall.draw(9.0);
+    wall.go("hore", &[text("slovo", "MIER", SECOND)], 9.0);
+    let usual = wall.draw(19.0);
+    let count = |still: &Still| lit(still, [860, 0, 860, 360]).len();
+    let (copied, usual) = (count(&copied), count(&usual));
+    assert!(usual > 5000, "{usual}");
+    assert!(copied.abs_diff(usual) < usual / 50, "{copied} {usual}");
+}
+
+#[test]
+fn a_still_has_what_is_in_the_layers_behind_it() {
+    let (_one, card) = card();
+    let media = media();
+    let mut stills = Stills::new(&card, &hall(), media.path(), &fonts()).unwrap();
+    let source = Scene {
+        layer: "zdroj".into(),
+        ..scene(&[film("film", "still.png", FIRST)])
+    };
+    let shows = Scene {
+        layer: "hore".into(),
+        ..scene(&[of("kópia", "zdroj", Some(FIRST), SECOND)])
+    };
+    let (still, troubles) = stills.take_with(&shows, &look(), &[source]).unwrap();
+    assert_eq!(troubles, []);
+    let seen = screens(&still);
+    assert_eq!(seen, [BLACK, BLACK, WHITE, BLUE, BLACK, BLACK]);
+    let (still, _) = stills.take(&shows, &look()).unwrap();
+    assert_eq!(screens(&still), [BLACK; 6]);
 }

@@ -1,7 +1,7 @@
 //! The layers that the scenes come in.
 
 use super::{Here, chance};
-use crate::field::text;
+use crate::field::{Tick, text};
 use leptos::prelude::*;
 use wall_core::Layer;
 use wstack_look::page::Careful;
@@ -41,12 +41,22 @@ pub fn Layers() -> impl IntoView {
         let remove = move || edit.change(|now| now.remove_layer(&of.get_value()));
         let away = move || match is_used.get() {
             Some(true) => {
-                let why =
-                    "Je z nej scéna na stene. Odstrániť sa dá, keď ju v režime Naživo zhasneš.";
+                let why = "Je z nej scéna na stene. Odstrániť sa dá, keď ju v režime Naživo zhasneš. Vtedy sa dá aj zvoliť, či ju vidno na paneloch.";
                 view! { <p class="hint">{why}</p> }.into_any()
             }
             _ => view! { <Careful label="Odstrániť" sure="Naozaj odstrániť" press=remove /> }
                 .into_any(),
+        };
+        let is_aside = edit.of(move |now| {
+            let layers = &now.show.layers;
+            of.with_value(|key| layers.iter().any(|one| one.key == *key && one.aside))
+        });
+        let put_aside = move |aside| edit.change(|now| now.put_layer_aside(&of.get_value(), aside));
+        let aside = move || {
+            (is_used.get() != Some(true)).then(|| {
+                let name = "Na paneloch ju nevidno, ukazujú ju len iné vrstvy";
+                view! { <Tick name value=is_aside set=put_aside /> }
+            })
         };
         let go = move |is_up| edit.change(|now| now.raise_layer(&of.get_value(), is_up));
         view! {
@@ -55,6 +65,7 @@ pub fn Layers() -> impl IntoView {
                     <span>"Meno vrstvy"</span>
                     {text(name, set_name)}
                 </label>
+                {aside}
                 <div class="keys" role="group" aria-label=move || format!("Vrstva {}", name.get())>
                     <button
                         type="button"

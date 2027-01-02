@@ -21,7 +21,7 @@ use element::OneElement;
 use layers::Layers;
 use leptos::prelude::*;
 use letters::Styles;
-use wall_api::{Command, Draft, Named, State};
+use wall_api::{Command, Draft, State};
 use wall_core::{Element, Layer, Layout, Scene, Source, Turn, in_order};
 use wstack_look::page::Careful;
 
@@ -130,10 +130,14 @@ impl Here {
                 let days = days.as_ref()?;
                 self.edit.with(|now| {
                     let scene = now.scene(&key)?;
-                    let scene = now.days(days).resolve(day, &key, scene);
+                    let days = now.days(days);
+                    let scene = days.resolve(day, &key, scene);
+                    let behind = now.behind(&scene).into_iter();
+                    let behind = behind.map(|(key, scene)| days.resolve(day, key, scene));
                     let chosen = chosen.and_then(|at| Some(&*scene.elements.get(at)?.name));
                     let draft = Draft {
                         scene: scene.sample(chosen),
+                        behind: Some(behind.collect()),
                         look: now.show.look.clone(),
                         stage: None,
                     };
@@ -143,12 +147,8 @@ impl Here {
         });
         let mark = self.page.of(move |state| {
             let (_, draft) = what.get()?;
-            // What was chosen for a day is in it already.
-            let named = Named {
-                key: String::new(),
-                scene: draft.scene,
-            };
-            Some(words::mark(state, self.page.day.get(), &named))
+            let behind = draft.behind.unwrap_or_default();
+            Some(words::marked(state, &draft.scene, &behind))
         });
         Memo::new(move |_| {
             let (scene, draft) = what.get()?;
@@ -172,6 +172,7 @@ fn kind(source: &Source) -> &'static str {
         Source::Text(_) => "text",
         Source::Colour(_) => "farba",
         Source::Gradient(_) => "prechod farieb",
+        Source::Layer(_) => "obraz vrstvy",
         Source::Live(_) => "živý obraz",
         Source::Words(_) => "živé slová",
     }
@@ -443,6 +444,10 @@ fn Elements() -> impl IntoView {
         };
         view! { <button type="button" class="ws-button" on:click=press>{words}</button> }
     };
+    let has_behind = Memo::new(move |_| {
+        let scene = here.scene.get();
+        scene.is_some_and(|key| here.edit.with(|now| !now.layers_behind(&key).is_empty()))
+    });
     let many = Memo::new(move |_| rows.with(Vec::len));
     let go = move |is_up: bool| {
         if let Some(at) = here.at.get_untracked() {
@@ -487,6 +492,7 @@ fn Elements() -> impl IntoView {
                 {add("+ Farba", Kind::Colour)}
                 {add("+ Živý obraz", Kind::Live)}
                 {add("+ Živé slová", Kind::Words)}
+                <Show when=move || has_behind.get()>{add("+ Obraz vrstvy", Kind::Layer)}</Show>
             </div>
         </section>
     }

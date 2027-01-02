@@ -113,6 +113,20 @@ pub struct Gradient {
     pub round: bool,
 }
 
+/// The picture of a layer that lies behind, once more: all that is in it now, as much of it as its fader
+/// lets through.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct OfLayer {
+    /// Of the layer. Empty: the scenes that are in none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    /// Left, top, width and height on the stage. Without it all of the stage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<[f32; 4]>,
+}
+
 fn is_level(turn: &f32) -> bool {
     *turn == 0.0
 }

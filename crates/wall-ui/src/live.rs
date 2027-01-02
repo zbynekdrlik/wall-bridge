@@ -130,7 +130,7 @@ fn hundredths(share: f32) -> f64 {
 #[component]
 fn LayerFader(layer: Layer) -> impl IntoView {
     let page = expect_context::<Page>();
-    let Layer { key, name } = layer;
+    let Layer { key, name, .. } = layer;
     let share = of_layer(page, &key, |layer| Some(hundredths(layer.share)));
     let is_empty = of_layer(page, &key, |layer| {
         Some(layer.on.is_none() && layer.coming.is_none())
@@ -204,12 +204,9 @@ fn Lanes() -> impl IntoView {
     let on = page.of(|state| Some(state.on_the_wall().cloned().collect::<Vec<_>>()));
     let is_on = move |key: &str| on.with(|on| on.iter().flatten().any(|on| on == key));
     let press = move |scene| page.remote.send(Command::Start { scene, day: None });
-    let lane = move |Layer { key, name }: Layer| {
+    let lane = move |layer: Layer| {
+        let Layer { key, name, aside } = layer.clone();
         let label = format!("Vrstva {name}");
-        let layer = Layer {
-            key: key.clone(),
-            name: name.clone(),
-        };
         let heading = move || match is_split.get() {
             Some(true) => name.clone(),
             _ => "Scény".into(),
@@ -217,7 +214,9 @@ fn Lanes() -> impl IntoView {
         view! {
             <section class="lane" aria-label=label>
                 <div class="lane-head">
-                    <h2 class="lane-name">{heading}</h2>
+                    <h2 class="lane-name">
+                        {heading} {aside.then(|| view! { <small>" ukazujú ju len iné vrstvy"</small> })}
+                    </h2>
                     <LayerFader layer />
                 </div>
                 <Scenes cards layer=key press is_current=is_on />
@@ -227,7 +226,7 @@ fn Lanes() -> impl IntoView {
     view! {
         <For
             each=move || shown.get().unwrap_or_default()
-            key=|one| (one.key.clone(), one.name.clone())
+            key=|one| (one.key.clone(), one.name.clone(), one.aside)
             children=lane
         />
     }

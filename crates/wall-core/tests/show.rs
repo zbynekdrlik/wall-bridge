@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 use wall_core::{
-    Change, Colour, Days, Element, Gradient, Layer, Layout, Look, Paint, Prepared, Scene, Shadow,
-    Show, Source, Style, Swap, Vignette, Words, Wrong, in_order, is_key, key_for,
+    Change, Colour, Days, Element, Gradient, Layer, Layout, Look, OfLayer, Paint, Prepared, Scene,
+    Shadow, Show, Source, Style, Swap, Vignette, Words, Wrong, behind, in_order, is_key, key_for,
 };
 
 const LOOK: &str = "[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
@@ -442,7 +442,75 @@ fn layer(key: &str, name: &str) -> Layer {
     Layer {
         key: key.into(),
         name: name.into(),
+        aside: false,
     }
+}
+
+/// An element with the picture of this layer.
+fn of_layer(name: &str, key: &str) -> Element {
+    let of = OfLayer {
+        key: key.into(),
+        part: None,
+    };
+    element(name, Source::Layer(of))
+}
+
+#[test]
+fn a_scene_can_show_only_layers_that_lie_behind_its_own() {
+    let mut is = show();
+    let layout = Layout::default();
+    is.layers = vec![layer("dole", "Dole"), layer("hore", "Hore")];
+    let wrong = |own: &str, shown: &str| {
+        let scene = Scene {
+            layer: own.into(),
+            ..scene("Mená", vec![of_layer("kópia", shown)])
+        };
+        is.check(&scene, &layout)
+    };
+    let behind = |layer: &str| vec![Wrong::Behind("kópia".into(), layer.into())];
+    assert_eq!(wrong("hore", "dole"), []);
+    assert_eq!(wrong("hore", ""), []);
+    assert_eq!(wrong("dole", ""), []);
+    assert_eq!(wrong("hore", "hore"), behind("Hore"));
+    assert_eq!(wrong("dole", "hore"), behind("Hore"));
+    assert_eq!(wrong("", ""), behind(""));
+    assert_eq!(wrong("hore", "iná"), behind("iná"));
+}
+
+#[test]
+fn for_its_picture_a_scene_needs_the_first_scene_of_each_layer_that_it_shows() {
+    let in_layer = |layer: &str, elements| Scene {
+        layer: layer.into(),
+        ..scene("A", elements)
+    };
+    let layers = ["a", "b", "c"].map(|key| layer(key, key));
+    let plain = || vec![element("film", Source::File("a.mov".into()))];
+    let ground = in_layer("", plain());
+    let lost = in_layer("niet", plain());
+    let first = in_layer("a", vec![of_layer("dno", "")]);
+    let second = in_layer("a", plain());
+    let other = in_layer("b", plain());
+    let scenes = [
+        ("other", &other),
+        ("first", &first),
+        ("second", &second),
+        ("lost", &lost),
+        ("ground", &ground),
+    ];
+    let needs = |own: &str, shown: &[&str]| {
+        let elements = shown.iter().map(|key| of_layer(key, key)).collect();
+        let found = behind(&in_layer(own, elements), &layers, &scenes);
+        let keys: Vec<&str> = found.iter().map(|(key, _)| *key).collect();
+        keys.join(" ")
+    };
+    assert_eq!(needs("c", &[]), "");
+    assert_eq!(needs("c", &["b"]), "other");
+    // Also what is shown in those, from back to front. A scene whose layer is gone is in none.
+    assert_eq!(needs("c", &["b", "a", "b"]), "lost first other");
+    assert_eq!(needs("b", &["a"]), "lost first");
+    // What it cannot show is not needed.
+    assert_eq!(needs("b", &["b", "c", "niet"]), "");
+    assert_eq!(needs("", &[""]), "");
 }
 
 #[test]

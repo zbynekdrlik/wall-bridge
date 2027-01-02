@@ -5,7 +5,7 @@ use gpu_card::{Card, GpuError, Ring, Still};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wall_core::{Layout, Look, Said, Scene, Shown};
+use wall_core::{Laid, Layout, Look, Said, Scene, Shown};
 
 /// So long a still waits for its films and letters. What is not there by then is missing in it.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -51,8 +51,27 @@ impl Stills {
 
     /// The scene when all of it is there. This waits for the disk.
     pub fn take(&mut self, scene: &Scene, look: &Look) -> Result<(Still, Vec<Trouble>), GpuError> {
-        let laid = self.layout.lay(scene);
-        let elements = laid.iter().map(|laid| (laid, look));
+        self.take_with(scene, look, &[])
+    }
+
+    /// The same with these in the layers behind, each in that of which it says it is. They are seen only
+    /// where the scene shows their layer.
+    pub fn take_with(
+        &mut self,
+        scene: &Scene,
+        look: &Look,
+        behind: &[Scene],
+    ) -> Result<(Still, Vec<Trouble>), GpuError> {
+        let layout = self.layout.clone();
+        let laid = |scene: &'_ Scene, is_aside| {
+            let laid = layout.lay(scene).into_iter();
+            let laid = laid.map(move |laid| Laid { is_aside, ..laid });
+            laid.map(|laid| (scene.layer.clone(), laid)).collect()
+        };
+        let behind = behind.iter().map(|scene| laid(scene, true));
+        let laid: Vec<Vec<(String, Laid)>> = behind.chain([laid(scene, false)]).collect();
+        let laid: Vec<_> = laid.into_iter().flatten().collect();
+        let elements = laid.iter().map(|(_, laid)| (laid, look));
         self.wall.try_again();
         // What others will say nobody knows before.
         let said = Said::default();
@@ -61,8 +80,9 @@ impl Stills {
         while !self.wall.get_ready(elements.clone(), &said) && !is_over() {
             std::thread::sleep(Duration::from_millis(5));
         }
-        let shown = elements.map(|(laid, look)| Shown {
+        let shown = laid.iter().map(|(layer, laid)| Shown {
             laid,
+            layer: Some(layer),
             look,
             text: "",
             share: 1.0,

@@ -17,6 +17,8 @@ pub struct Asked {
     /// The stage that it is on.
     pub layout: Arc<Layout>,
     pub scene: Scene,
+    /// What is in the layers that it shows.
+    pub behind: Vec<Scene>,
     pub look: Arc<Look>,
     /// Gets also whether all of it is there.
     pub who: oneshot::Sender<(Still, bool)>,
@@ -40,6 +42,7 @@ pub fn start(
                 what,
                 layout,
                 scene,
+                behind,
                 look,
                 who,
             } = asked;
@@ -60,7 +63,7 @@ pub fn start(
             let Some(by) = &mut stills else { continue };
             let stood = by.stand(&view);
             let taken = stood.and_then(|()| {
-                let taken = by.take(&scene, &look);
+                let taken = by.take_with(&scene, &look, &behind);
                 taken.map_err(|why| why.to_string())
             });
             match taken {

@@ -156,3 +156,57 @@ test("an element waits for its fader, and a layer that is on the wall stays", as
   await press(page, "Naživo");
   await expect(card(page, "Modrá")).toHaveClass(/live/);
 });
+
+test("an element shows a layer that no panel has", async ({ page }) => {
+  const RIGHT: [number, number] = [0.9, 0.5];
+  await page.goto("/");
+  await press(page, "Scény");
+  for (const name of ["Zdroj", "Vpredu"]) {
+    await press(page, "+ Nová vrstva");
+    await layers(page).getByLabel("Meno vrstvy").first().fill(name);
+    await layers(page).getByLabel("Meno vrstvy").first().press("Tab");
+  }
+  const aside = layers(page).getByLabel("Na paneloch ju nevidno, ukazujú ju len iné vrstvy");
+  await aside.last().check();
+  await makeScene(page, "Plocha", "Zdroj");
+
+  await makeScene(page, "Kópia", "Vpredu");
+  await press(page, "+ Obraz vrstvy");
+  const element = page.getByRole("region", { name: "Prvok", exact: true });
+  const which = element.getByLabel("Ktorú vrstvu ukazuje");
+  // The nearest one that lies behind, and all of them that do.
+  await expect(which.locator("option:checked")).toHaveText("Zdroj");
+  await expect(which.locator("option")).toHaveText(["Zdroj", "Základ"]);
+  await element.getByRole("button", { name: "Výrez", exact: true }).click();
+  const part = element.getByRole("group", { name: "Výrez z pódia" });
+  const sides: [string, string][] = [["Zľava", "0"], ["Zhora", "0"], ["Šírka", "200"], ["Výška", "100"]];
+  for (const [name, value] of sides) {
+    await part.getByLabel(name).fill(value);
+    await part.getByLabel(name).press("Tab");
+  }
+  const under = async () => (await page.locator(".top .board image").getAttribute("href"))!;
+  await expectColour(page, under, GREEN, RIGHT);
+  await save(page);
+
+  await press(page, "Naživo");
+  await expect(lane(page, "Zdroj")).toContainText("ukazujú ju len iné vrstvy");
+  await card(page, "Modrá").click();
+  await card(page, "Plocha").click();
+  await expectColour(page, onTheWall, BLUE);
+  await expectColour(page, onTheWall, BLUE, RIGHT);
+  await card(page, "Kópia").click();
+  await expectColour(page, onTheWall, GREEN, RIGHT);
+  // As the layer goes, so does its picture.
+  await lane(page, "Zdroj").getByRole("button", { name: "Zhasnúť" }).click();
+  await expectColour(page, onTheWall, BLUE, RIGHT);
+  await lane(page, "Vpredu").getByRole("button", { name: "Zhasnúť" }).click();
+
+  const { scenes, layers: now } = await state(page);
+  const mine = scenes.filter((one: { scene: { name: string } }) => ["Plocha", "Kópia"].includes(one.scene.name));
+  const gone = mine.map(({ key, scene }: { key: string; scene: object }) => [key, { was: scene }]);
+  const was = now.filter((one: { key: string }) => one.key);
+  const made = was.map(({ key, name, aside }: { key: string; name: string; aside?: boolean }) => ({ key, name, aside: !!aside }));
+  const args = { scenes: Object.fromEntries(gone), layers: { was: made } };
+  const done = await page.request.post("/api/v1/command", { data: { name: "change", args } });
+  expect(done.ok(), await done.text()).toBe(true);
+});

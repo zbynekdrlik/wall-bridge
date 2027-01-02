@@ -87,6 +87,9 @@ pub struct On {
 pub struct Playing {
     pub key: String,
     pub name: String,
+    /// No panel shows it, only elements of other layers do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aside: bool,
     pub on: Option<On>,
     pub coming: Option<String>,
     /// Where its fader is, from 0 to 1.
@@ -210,6 +213,10 @@ pub enum Command {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Draft {
     pub scene: Scene,
+    /// What is in the layers that it shows, as the scene says it is in its own. Without it those scenes
+    /// that are there: of each of the layers the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind: Option<Vec<Scene>>,
     pub look: Look,
     /// A stage that may not be saved either. Without it the scene is on the one that is there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,6 +276,7 @@ impl State {
         let layers = layers.map(|one| Layer {
             key: one.key.clone(),
             name: one.name.clone(),
+            aside: one.aside,
         });
         layers.collect()
     }

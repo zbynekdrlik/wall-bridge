@@ -1,0 +1,220 @@
+//! The pictures of layers that elements of other layers show.
+
+use crate::{Piece, all, four, on, over, points};
+use layers::{Cut, Layer, Picture, Window};
+use wall_core::{Layout, OfLayer, Place, Shown, Source};
+
+/// Where things are put together.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Onto {
+    /// As the panels show them.
+    Outputs,
+    /// A part of the stage, in this part of the picture of all outputs.
+    Part { from: Place, to: Place },
+}
+
+/// A part of the stage with what one layer has there.
+pub struct View<'a> {
+    pub key: &'a str,
+    /// On the stage, and in the picture of all outputs.
+    pub from: Place,
+    pub to: Place,
+    /// None until it is drawn.
+    pub picture: Option<Picture>,
+}
+
+/// All that are needed for one picture of the wall, each of them once.
+pub struct Seen<'a> {
+    pub views: Vec<View<'a>>,
+}
+
+/// Where such a picture is in the one that it was drawn into.
+pub struct Its {
+    /// On the stage.
+    pub size: [f32; 2],
+    at: Cut,
+}
+
+impl Its {
+    /// The same part of it, in that one.
+    pub fn part(&self, cut: Cut) -> Cut {
+        let [width, height] = [self.at.right - self.at.left, self.at.bottom - self.at.top];
+        Cut {
+            left: self.at.left + cut.left * width,
+            top: self.at.top + cut.top * height,
+            right: self.at.left + cut.right * width,
+            bottom: self.at.top + cut.bottom * height,
+        }
+    }
+}
+
+fn part(layout: &Layout, of: &OfLayer) -> Place {
+    let [width, height] = layout.size;
+    Place::from(of.part.unwrap_or([0.0, 0.0, width, height]))
+}
+
+impl<'a> Seen<'a> {
+    /// What these elements show. Each is as fine as the one of them needs it that shows it largest, and
+    /// fits into the picture of all outputs.
+    pub fn of(layout: &Layout, shown: &[Shown<'a>]) -> Seen<'a> {
+        let room = all(layout);
+        let mut seen = Seen { views: Vec::new() };
+        for one in shown.iter().filter(|one| one.share > 0.0) {
+            let Source::Layer(of) = &one.laid.element.source else {
+                continue;
+            };
+            let from = part(layout, of);
+            let most = (room.width / from.width).min(room.height / from.height);
+            let [width, height] = points(layout, one.laid);
+            let scale = (width / from.width).max(height / from.height).min(most);
+            let long = |side: f32, most: f32| (side * scale).round().clamp(1.0, most);
+            let to = [long(from.width, room.width), long(from.height, room.height)];
+            let is_it = |view: &&mut View| view.key == of.key && view.from == from;
+            let to = Place::from([0.0, 0.0, to[0], to[1]]);
+            match seen.views.iter_mut().find(is_it) {
+                Some(view) if view.to.width >= to.width => {}
+                Some(view) => view.to = to,
+                None => seen.views.push(View {
+                    key: &of.key,
+                    from,
+                    to,
+                    picture: None,
+                }),
+            }
+        }
+        seen
+    }
+
+    /// None when nothing is in that layer, and when it is not one that lies behind.
+    pub fn picture(&self, layout: &Layout, of: &OfLayer) -> Option<(Picture, Its)> {
+        let from = part(layout, of);
+        let is_it = |view: &&View| view.key == of.key && view.from == from;
+        let view = self.views.iter().find(is_it)?;
+        let its = Its {
+            size: [from.width, from.height],
+            at: on(&view.to, &all(layout)),
+        };
+        Some((view.picture.clone()?, its))
+    }
+}
+
+/// What is seen of these in a part of the stage, from back to front. What is on some panels only, or laid
+/// in the map of films, is where those are.
+pub fn views(
+    layout: &Layout,
+    from: Place,
+    to: Place,
+    pieces: &[Piece],
+) -> Vec<(Window, Vec<Layer>)> {
+    let mut views: Vec<(Window, Vec<Layer>)> = Vec::new();
+    let panels = layout.within(&from, [to.width, to.height]);
+    let mut add = |from: Place, to: Place, layer: Layer| {
+        let window = Window {
+            from: four(from),
+            to: four(to),
+        };
+        match views.last_mut() {
+            Some((view, layers)) if *view == window => layers.push(layer),
+            _ => views.push((window, vec![layer])),
+        }
+    };
+    for piece in pieces {
+        let layer = &piece.layer;
+        match piece.laid {
+            Some(laid) if laid.is_mapped || !laid.on.is_empty() => {
+                let is_on = |name: &String| laid.on.is_empty() || laid.on.contains(name);
+                for panel in panels.iter().filter(|one| is_on(&one.panel.name)) {
+                    let from = if laid.is_mapped {
+                        panel.map
+                    } else {
+                        panel.from
+                    };
+                    add(from, panel.to, layer.clone());
+                }
+            }
+            Some(_) => add(from, to, layer.clone()),
+            // It is there already as it is here.
+            None => {
+                let whole = over(layer.picture.clone(), from, on(&to, &all(layout)));
+                let blend = layer.blend;
+                add(from, to, Layer { blend, ..whole });
+            }
+        }
+    }
+    views
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wall_core::{Element, Laid, Look};
+
+    fn laid(key: &str, part: Option<[f32; 4]>, place: [f32; 4]) -> Laid {
+        let place = Place::from(place);
+        let of = OfLayer {
+            key: key.into(),
+            part,
+        };
+        Laid {
+            element: Element::new("kópia", Source::Layer(of), place),
+            of: "kópia".into(),
+            place,
+            is_mapped: false,
+            on: Vec::new(),
+            is_aside: false,
+        }
+    }
+
+    fn sizes(laid: &[Laid], share: f32) -> Vec<(String, [f32; 2])> {
+        let look = Look::default();
+        let shown: Vec<_> = { laid.iter() }
+            .map(|laid| Shown {
+                laid,
+                layer: Some("hore"),
+                look: &look,
+                text: "",
+                share,
+                adds: false,
+                size: 1.0,
+                since: 0.0,
+            })
+            .collect();
+        let seen = Seen::of(&Layout::default(), &shown);
+        let views = seen.views.iter();
+        views
+            .map(|view| (view.key.to_owned(), [view.to.width, view.to.height]))
+            .collect()
+    }
+
+    #[test]
+    fn a_picture_is_as_fine_as_the_largest_that_shows_it_and_there_is_one_for_all() {
+        let part = Some([0.0, 0.0, 400.0, 100.0]);
+        let small = laid("a", part, [0.0, 0.0, 200.0, 50.0]);
+        let large = laid("a", part, [0.0, 0.0, 800.0, 100.0]);
+        let one = |size| vec![("a".to_owned(), size)];
+        assert_eq!(sizes(std::slice::from_ref(&small), 1.0), one([200.0, 50.0]));
+        for both in [[small.clone(), large.clone()], [large, small.clone()]] {
+            assert_eq!(sizes(&both, 1.0), one([800.0, 200.0]));
+        }
+        let others = [laid("b", part, [0.0; 4]), laid("a", None, [0.0; 4])];
+        assert_eq!(sizes(&others, 1.0).len(), 2);
+        // Nobody sees it.
+        assert_eq!(sizes(&[small], 0.0), []);
+    }
+
+    #[test]
+    fn a_picture_is_never_larger_than_there_is_room_for() {
+        let huge = laid(
+            "a",
+            Some([0.0, 0.0, 100.0, 100.0]),
+            [0.0, 0.0, 2580.0, 360.0],
+        );
+        assert_eq!(sizes(&[huge], 1.0)[0].1, [360.0, 360.0]);
+        let whole = laid(
+            "a",
+            Some([0.0, 0.0, 9000.0, 9000.0]),
+            [0.0, 0.0, 2580.0, 360.0],
+        );
+        assert_eq!(sizes(&[whole], 1.0)[0].1, [360.0, 360.0]);
+    }
+}

@@ -19,7 +19,7 @@ use std::time::Instant;
 use tokio::sync::{mpsc, oneshot, watch};
 use tracing::info;
 use wall_api::Output;
-use wall_core::{Day, Layout, Look, Mix, Said, Scene};
+use wall_core::{Day, Layer, Layout, Look, Mix, Said, Scene};
 use wall_draw::{Trouble, Wall};
 
 pub const RATE: u32 = 60;
@@ -40,7 +40,7 @@ pub enum Order {
     /// This scene comes, as if it had been there long ago or in its time.
     Scene(Arc<Started>, bool),
     /// There are these layers now, see [`Mix::arrange`].
-    Layers(Vec<String>),
+    Layers(Vec<Layer>),
     /// What is in a layer goes, or comes no more, see [`Mix::clear`].
     Clear(String, Option<f32>),
     Fade(Fade),
@@ -315,10 +315,10 @@ impl Drawing<'_> {
                         };
                         into.or_insert_with(Waiting::none).instead(next, now);
                     }
-                    Ok(Order::Layers(keys)) => {
-                        self.mix.arrange(&keys);
-                        self.coming
-                            .retain(|key, _| key.is_empty() || keys.contains(key));
+                    Ok(Order::Layers(layers)) => {
+                        self.mix.arrange(&layers);
+                        let is_there = |key: &str| layers.iter().any(|layer| layer.key == key);
+                        self.coming.retain(|key, _| key.is_empty() || is_there(key));
                     }
                     Ok(Order::Clear(layer, time)) => {
                         self.coming.remove(&layer);

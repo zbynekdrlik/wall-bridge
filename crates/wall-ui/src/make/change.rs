@@ -2,13 +2,14 @@
 
 use crate::board::place::around;
 use crate::edit::Work;
+use crate::lanes::lanes;
 use crate::names::{Names, Places, call, lose, name_before, names_since, of_what_is_there};
 use crate::words::free;
 use std::collections::{BTreeMap, BTreeSet};
 use wall_api::{Command, State};
 use wall_core::{
-    Change, Colour, Days, Element, Layer, Layout, Place, Scene, Show, Source, Style, Words,
-    in_order, key_for,
+    Change, Colour, Days, Element, Layer, Layout, OfLayer, Place, Scene, Show, Source, Style,
+    Words, behind, in_order, key_for,
 };
 
 /// From one scene to the next, when they get their order anew.
@@ -60,6 +61,8 @@ pub enum Kind {
     Colour,
     Live,
     Words,
+    /// The picture of another layer.
+    Layer,
 }
 
 /// Takes from one into another what is called so, also that there is none.
@@ -343,7 +346,11 @@ impl Making {
         let mut keys = std::iter::repeat_with(mark).map(|mark| format!("vrstva-{mark}"));
         let is_free = |key: &String| !layers.iter().any(|one| one.key == *key);
         let key = { &mut keys }.find(is_free).expect("marks do not end");
-        layers.push(Layer { key, name });
+        layers.push(Layer {
+            key,
+            name,
+            aside: false,
+        });
     }
 
     /// Its scenes are in none then.
@@ -353,6 +360,30 @@ impl Making {
         for scene in scenes.filter(|scene| scene.layer == key) {
             scene.layer.clear();
         }
+    }
+
+    /// Whether no panel shows it.
+    pub fn put_layer_aside(&mut self, key: &str, aside: bool) {
+        let mut layers = self.show.layers.iter_mut();
+        if let Some(layer) = layers.find(|one| one.key == key) {
+            layer.aside = aside;
+        }
+    }
+
+    /// The layers that this scene can show, the nearest first: those behind its own, and last the scenes
+    /// that are in none.
+    pub fn layers_behind(&self, scene: &str) -> Vec<Layer> {
+        let layers = &self.show.layers;
+        let Some(scene) = self.scene(scene) else {
+            return Vec::new();
+        };
+        let own = layers.iter().position(|one| one.key == scene.layer);
+        own.map_or_else(Vec::new, |own| lanes(&layers[..own]))
+    }
+
+    /// See [`wall_core::behind`].
+    pub fn behind(&self, scene: &Scene) -> Vec<(&str, &Scene)> {
+        behind(scene, &self.show.layers, &in_order(&self.show.scenes))
     }
 
     pub fn name_layer(&mut self, key: &str, name: String) {
@@ -409,6 +440,11 @@ impl Making {
                 middle(stage),
             ),
             Kind::Text => ("text", Source::Text("Text".into()), within(middle(stage))),
+            Kind::Layer => {
+                let nearest = self.layers_behind(key).into_iter().next();
+                let key = nearest.map(|one| one.key).unwrap_or_default();
+                ("vrstva", Source::Layer(OfLayer { key, part: None }), whole)
+            }
             Kind::Words => ("verš", Source::Words(Words::Verse), within(middle(stage))),
         };
         let has_letters = matches!(kind, Kind::Text | Kind::Words);
@@ -691,6 +727,7 @@ pub fn show_on(element: &mut Element, name: &str, stage: &Layout) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lanes::GROUND;
     use wall_api::Named;
     use wall_core::{Arrangement, Day, Part, Prepared, Spot};
 
@@ -756,6 +793,7 @@ mod tests {
         state.layers.push(wall_api::Playing {
             key: String::new(),
             name: String::new(),
+            aside: false,
             on: Some(wall_api::On {
                 scene: scene.into(),
                 day: "2027-01-03".parse().unwrap(),
@@ -911,6 +949,64 @@ mod tests {
             (layers.to, layers.was),
             (Some(now.show.layers.clone()), None)
         );
+    }
+
+    #[test]
+    fn a_scene_shows_the_picture_of_a_layer_behind_its_own() {
+        let was = making();
+        let mut now = was.clone();
+        let mut marks = mark();
+        for name in ["Zdroj", "Stred", "Vpredu"] {
+            now.add_layer(&mut marks);
+            let key = now.show.layers.last().unwrap().key.clone();
+            now.name_layer(&key, name.into());
+        }
+        now.put_layer_aside("vrstva-1", true);
+        now.put_layer_aside("nie", true);
+        let aside: Vec<bool> = now.show.layers.iter().map(|one| one.aside).collect();
+        assert_eq!(aside, [true, false, false]);
+        let of = |now: &Making, scene: &str| -> Vec<String> {
+            let behind = now.layers_behind(scene).into_iter();
+            behind.map(|one| one.name).collect()
+        };
+        assert_eq!(of(&now, "a"), [""; 0]);
+        now.show.scenes.get_mut("a").unwrap().layer = "vrstva-3".into();
+        assert_eq!(of(&now, "a"), ["Stred", "Zdroj", GROUND]);
+        now.show.scenes.get_mut("b").unwrap().layer = "vrstva-1".into();
+        assert_eq!(of(&now, "b"), [GROUND]);
+
+        // The nearest one first, over all of the stage and under the letters.
+        let at = now.add("a", Kind::Layer, &state());
+        let shown = |now: &Making| match &now.element("a", at).unwrap().source {
+            Source::Layer(of) => of.clone(),
+            other => panic!("{other:?}"),
+        };
+        let near = OfLayer {
+            key: "vrstva-2".into(),
+            part: None,
+        };
+        assert_eq!(shown(&now), near);
+        assert_eq!(now.element("a", at).unwrap().name, "vrstva");
+        assert_eq!(now.wrong(&was, &state()), [""; 0]);
+        let behind = |now: &Making| -> Vec<String> {
+            let behind = now.behind(now.scene("a").unwrap()).into_iter();
+            behind.map(|(key, _)| key.to_owned()).collect()
+        };
+        assert_eq!(behind(&now), [""; 0]);
+        let source = &mut now.element_mut("a", at).unwrap().source;
+        *source = Source::Layer(OfLayer {
+            key: "vrstva-1".into(),
+            part: None,
+        });
+        assert_eq!(behind(&now), ["b"]);
+        // It is told before it is saved that the layer is gone, or lies before the one that shows it.
+        now.raise_layer("vrstva-3", false);
+        now.raise_layer("vrstva-3", false);
+        assert_eq!(now.wrong(&was, &state()).len(), 1);
+        now.raise_layer("vrstva-3", true);
+        assert_eq!(now.wrong(&was, &state()), [""; 0]);
+        now.remove_layer("vrstva-1");
+        assert_eq!(now.wrong(&was, &state()).len(), 1);
     }
 
     #[test]

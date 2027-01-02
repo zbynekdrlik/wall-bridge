@@ -116,6 +116,9 @@ pub struct LayerOf {
     /// layer gets another name.
     key: String,
     name: String,
+    /// No panel shows it. Elements of layers before it can: with `layer` they have its picture.
+    #[serde(default)]
+    aside: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -351,7 +354,7 @@ impl Tools {
         let [to, was] = [to, was].map(|layers| {
             let layers = layers
                 .into_iter()
-                .map(|LayerOf { key, name }| Layer { key, name });
+                .map(|LayerOf { key, name, aside }| Layer { key, name, aside });
             Some(layers.collect::<Vec<_>>()).filter(|layers| !layers.is_empty())
         });
         let change = Change {

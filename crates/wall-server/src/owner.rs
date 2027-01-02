@@ -71,6 +71,8 @@ pub struct Owner {
     changes: broadcast::Sender<Change>,
     /// From back to front. The first one has the scenes that are in no layer, and its key is empty.
     lanes: Vec<Lane>,
+    /// The layers as the drawing knows them, in the same order.
+    layers: Vec<Layer>,
     /// As it goes to the disk, and when that is due.
     kept: Kept,
     keep_at: Option<Instant>,
@@ -103,6 +105,7 @@ impl Owner {
             power: store.power(),
             stage: store.now().stage.clone(),
             lanes: vec![Lane::new(String::new())],
+            layers: Vec::new(),
             kept: store.kept(),
             keep_at: None,
             store,
@@ -129,7 +132,7 @@ impl Owner {
     /// Turns the drawing on, with the scenes that were on the wall last.
     fn begin(&mut self) -> Result<(), Failed<Code>> {
         self.order(Order::On(self.stage.clone()))?;
-        self.order(Order::Layers(self.layers()))?;
+        self.order(Order::Layers(self.layers.clone()))?;
         for at in 0..self.lanes.len() {
             let layer = self.lanes[at].key.clone();
             let last = self.kept.of(&layer).clone();
@@ -155,22 +158,15 @@ impl Owner {
         Ok(())
     }
 
-    /// The keys of the layers, without the scenes that are in none.
-    fn layers(&self) -> Vec<String> {
-        let lanes = self.lanes.iter().skip(1);
-        lanes.map(|lane| lane.key.clone()).collect()
-    }
-
     /// Takes over the layers that there are in the files. What is in one that goes, goes too.
     fn arrange(&mut self) {
         let book = self.store.now();
-        let keys: Vec<&String> = book.layers.iter().map(|layer| &layer.key).collect();
-        let now = self.lanes.iter().skip(1).map(|lane| &lane.key);
-        if now.eq(keys.iter().copied()) {
+        if self.layers == book.layers {
             return;
         }
+        self.layers.clone_from(&book.layers);
         let mut old = self.lanes.split_off(1);
-        for key in keys {
+        for Layer { key, .. } in &self.layers {
             let was = old.iter().position(|lane| lane.key == *key);
             let was = was.map(|at| old.swap_remove(at));
             self.lanes
@@ -179,7 +175,7 @@ impl Owner {
         let kept = &mut self.kept.layers;
         kept.retain(|key, _| book.layers.iter().any(|layer| layer.key == *key));
         if self.power == PowerState::On
-            && let Err(why) = self.order(Order::Layers(self.layers()))
+            && let Err(why) = self.order(Order::Layers(self.layers.clone()))
         {
             warn!(?why, "the layers are as they were");
         }
@@ -412,6 +408,24 @@ impl Owner {
                     format!("vo vrstve „{name}“ je na stene scéna, tak sa nedá odstrániť"),
                 ));
             }
+            // It would be gone from the panels at once, or be there.
+            let turns = |lane: &&Lane| {
+                let is_used = lane.on.is_some() || lane.coming.is_some();
+                let of = |all: &[Layer]| {
+                    let it = all.iter().find(|one| one.key == lane.key);
+                    it.map(|one| one.aside)
+                };
+                is_used && of(&book.layers) != of(stay)
+            };
+            if let Some(lane) = self.lanes.iter().find(turns) {
+                let name = stay.iter().find(|one| one.key == lane.key);
+                let name = name.map_or(&lane.key, |one| &one.name);
+                let what = "je na stene scéna, tak sa nedá zmeniť, či ju vidno na paneloch";
+                return Err(Failed::new(
+                    Code::Unfit,
+                    format!("vo vrstve „{name}“ {what}"),
+                ));
+            }
         }
         // One that was seen otherwise is no longer what somebody wants to take away.
         let goes = by.scenes.iter().filter_map(|(key, swap)| {
@@ -556,20 +570,26 @@ impl Owner {
         let found = self.found.iter().cloned();
         self.state.troubles = files.chain(lines).chain(found).collect();
         drop(silent);
-        let names = [""].into_iter();
-        let names = names.chain(book.layers.iter().map(|layer| layer.name.as_str()));
-        let layers = self.lanes.iter().zip(names).map(|(lane, name)| Playing {
-            key: lane.key.clone(),
-            name: name.into(),
-            on: lane.on.as_ref().map(|on| On {
-                scene: on.key.clone(),
-                day: on.day,
-                is_behind: is_behind(&book, on),
-            }),
-            coming: lane.coming.clone(),
-            share: lane.share,
-            faded: lane.faded.clone(),
-        });
+        let made = book.layers.iter();
+        let made = made.map(|layer| (layer.name.as_str(), layer.aside));
+        let made = [("", false)].into_iter().chain(made);
+        let layers = self
+            .lanes
+            .iter()
+            .zip(made)
+            .map(|(lane, (name, aside))| Playing {
+                key: lane.key.clone(),
+                name: name.into(),
+                aside,
+                on: lane.on.as_ref().map(|on| On {
+                    scene: on.key.clone(),
+                    day: on.day,
+                    is_behind: is_behind(&book, on),
+                }),
+                coming: lane.coming.clone(),
+                share: lane.share,
+                faded: lane.faded.clone(),
+            });
         self.state.layers = layers.collect();
         let first = &self.state.layers[0];
         (self.state.on, self.state.coming) = (first.on.clone(), first.coming.clone());

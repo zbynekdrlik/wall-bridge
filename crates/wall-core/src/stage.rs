@@ -18,6 +18,8 @@ pub struct Stage {
     ones: Vec<One>,
     said: Said,
     layout: Arc<Layout>,
+    /// No panel shows it, see [`Laid::is_aside`].
+    is_aside: bool,
     /// The scene that came last, and its look.
     last: Option<(Scene, Arc<Look>)>,
     /// How much is to be seen of its elements, by their names, when somebody has moved a fader.
@@ -28,6 +30,9 @@ pub struct Stage {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shown<'a> {
     pub laid: &'a Laid,
+    /// The key of the layer that it is in, empty when its scene is in none. What stands over all layers
+    /// has none of these.
+    pub layer: Option<&'a str>,
     /// As it was when the element came. A change of it waits for the next scene, like every other.
     pub look: &'a Look,
     /// What it says, when it is one of words.
@@ -156,6 +161,25 @@ fn letters<'a>(element: &Element, look: &'a Look) -> Option<(f32, Option<&'a Sty
 }
 
 impl Stage {
+    /// Whether the panels show what is in it.
+    pub fn put_aside(&mut self, is_aside: bool) {
+        self.is_aside = is_aside;
+        for one in &mut self.ones {
+            one.laid.is_aside = is_aside;
+        }
+    }
+
+    fn put(&self, element: &Element) -> impl Iterator<Item = Laid> + use<> {
+        let is_aside = self.is_aside;
+        let laid = self.layout.put(element).into_iter();
+        laid.map(move |laid| Laid { is_aside, ..laid })
+    }
+
+    fn lay(&self, scene: &Scene) -> Vec<Laid> {
+        let elements = scene.elements.iter();
+        elements.flat_map(|element| self.put(element)).collect()
+    }
+
     /// The stage is another one from now on. What is there goes on at its new place; what came onto other
     /// panels by that comes as in a change of the scene.
     pub fn stand(&mut self, layout: &Arc<Layout>, at: f64) {
@@ -163,7 +187,7 @@ impl Stage {
         let Some((scene, look)) = self.last.clone() else {
             return;
         };
-        let laid = layout.lay(&scene);
+        let laid = self.lay(&scene);
         // What leaves does it where it was.
         self.ones.retain_mut(|one| {
             let name = &one.laid.element.name;
@@ -219,7 +243,7 @@ impl Stage {
         let Some(element) = scene.elements.iter().find(|one| one.name == element) else {
             return;
         };
-        let laid = self.layout.put(element);
+        let laid: Vec<Laid> = self.put(element).collect();
         for one in &mut self.ones {
             let name = &one.laid.element.name;
             if laid.iter().any(|laid| laid.element.name == *name) {
@@ -249,8 +273,7 @@ impl Stage {
         let veil = if self.is_covered() { 0.0 } else { 1.0 };
         let laid = scene.elements.iter().flat_map(|element| {
             let level = self.level(element);
-            let laid = self.layout.put(element).into_iter();
-            laid.map(move |laid| (laid, level))
+            self.put(element).map(move |laid| (laid, level))
         });
         for (laid, level) in laid.collect::<Vec<_>>() {
             let element = &laid.element;
@@ -346,7 +369,7 @@ impl Stage {
                 is_it || runs_on(&one.laid, laid)
             })
         };
-        let laid = self.layout.lay(scene).into_iter();
+        let laid = self.lay(scene).into_iter();
         laid.filter(|laid| !is_there(laid)).collect()
     }
 
@@ -389,6 +412,7 @@ impl Stage {
                 let before = shown.last();
                 shown.push(Shown {
                     laid: &one.laid,
+                    layer: None,
                     look: &one.look,
                     text,
                     share,

@@ -70,8 +70,10 @@ impl Views {
         let started = owner::prepared(book, key, day)
             .ok_or_else(|| Failed::new(Code::NotFound, format!("there is no scene {key:?}")))?;
         let what = format!("{day} {key}");
+        let behind = behind(book, &started.scene, Some(day));
         let layout = book.stage.clone();
-        self.still(what, layout, started.scene, started.look).await
+        self.still(what, layout, started.scene, behind, started.look)
+            .await
     }
 
     /// How a scene is that somebody is still at.
@@ -89,7 +91,9 @@ impl Views {
                 Arc::new(*stage)
             }
         };
-        self.still(what, layout, draft.scene, look).await
+        let behind = draft.behind;
+        let behind = behind.unwrap_or_else(|| self::behind(book, &draft.scene, None));
+        self.still(what, layout, draft.scene, behind, look).await
     }
 
     /// A film or a still alone, as it fills a place of this size, or all of the stage.
@@ -115,7 +119,8 @@ impl Views {
             layer: String::new(),
             elements: vec![alone],
         };
-        self.still(file, plain.into(), alone, Arc::default()).await
+        self.still(file, plain.into(), alone, Vec::new(), Arc::default())
+            .await
     }
 
     async fn still(
@@ -123,6 +128,7 @@ impl Views {
         what: String,
         layout: Arc<Layout>,
         scene: Scene,
+        behind: Vec<Scene>,
         look: Arc<Look>,
     ) -> Result<View, Failed<Code>> {
         let (who, still) = oneshot::channel();
@@ -130,6 +136,7 @@ impl Views {
             what,
             layout,
             scene,
+            behind,
             look,
             who,
         };
@@ -141,6 +148,20 @@ impl Views {
         let packed = packed.ok_or_else(|| unavailable("the still could not be packed"))?;
         Ok(View { packed, is_whole })
     }
+}
+
+/// The scenes that are seen in this one, as they are prepared for a day when there is one.
+fn behind(book: &Book, scene: &Scene, day: Option<Day>) -> Vec<Scene> {
+    let behind = wall_core::behind(scene, &book.layers, &book.in_order().collect::<Vec<_>>());
+    let of = |(key, scene): (&str, &Scene)| Scene {
+        // That of one which is not there any more is the one of none.
+        layer: wall_core::Layer::of(&book.layers, scene).into(),
+        ..match day {
+            Some(day) => book.days.resolve(day, key, scene),
+            None => scene.clone(),
+        }
+    };
+    behind.into_iter().map(of).collect()
 }
 
 /// How something will be.

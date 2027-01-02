@@ -10,7 +10,7 @@ use crate::named;
 use crate::prepare::{AllFilms, FilmFor};
 use crate::words::{self, prepared};
 use leptos::prelude::*;
-use wall_core::{Colour, Element, Fit, Layout, Place, Source, Vignette, Words};
+use wall_core::{Colour, Element, Fit, Layout, OfLayer, Place, Source, Vignette, Words};
 use web_sys::HtmlTextAreaElement;
 
 const SIDES: [&str; 4] = ["Zľava", "Zhora", "Šírka", "Výška"];
@@ -147,6 +147,7 @@ fn What(one: One) -> impl IntoView {
             Source::Text(_) => Some(view! { <Text one /> }.into_any()),
             Source::Colour(_) | Source::Gradient(_) => Some(view! { <ColourOf one /> }.into_any()),
             Source::Live(_) => Some(view! { <Live one /> }.into_any()),
+            Source::Layer(_) => Some(view! { <LayerOf one /> }.into_any()),
             Source::Words(_) => Some(view! { <Spoken one /> }.into_any()),
         }
     };
@@ -309,6 +310,62 @@ fn Live(one: One) -> impl IntoView {
             />
         </div>
         <p class="hint">"Na stene je, len keď ho ten program práve dáva. Tu je namiesto neho sivá plocha."</p>
+    }
+}
+
+/// Which layer it shows, and how much of the stage.
+#[component]
+fn LayerOf(one: One) -> impl IntoView {
+    const HOW: &[(bool, &str)] = &[(false, "Celé pódium"), (true, "Výrez")];
+    let of = one.of(|one| match &one.source {
+        Source::Layer(of) => Some(of.clone()),
+        _ => None,
+    });
+    let set = move |how: &dyn Fn(&mut OfLayer)| {
+        one.change(|one| {
+            if let Source::Layer(of) = &mut one.source {
+                how(of);
+            }
+        });
+    };
+    let all = Memo::new(move |_| {
+        let behind = |key: &String| one.here.edit.with(|now| now.layers_behind(key));
+        let behind = one.scene.try_with_value(behind).unwrap_or_default();
+        let behind = behind.into_iter().map(|one| (one.key, one.name));
+        behind.collect::<Vec<_>>()
+    });
+    let key = Signal::derive(move || of.get().map(|of| of.key).unwrap_or_default());
+    let part = Signal::derive(move || of.get().and_then(|of| of.part));
+    let stage = one.here.stage;
+    let whole = move || {
+        let [width, height] = stage.with_untracked(|stage| stage.size);
+        [0.0, 0.0, width, height]
+    };
+    view! {
+        <div class="field">
+            <Select
+                name="Ktorú vrstvu ukazuje"
+                all
+                value=key
+                set=move |key: String| set(&|of| of.key.clone_from(&key))
+            />
+        </div>
+        <Choose
+            name="Koľko z nej"
+            all=HOW
+            value=Signal::derive(move || part.get().is_some())
+            set=move |is_part: bool| set(&|of| of.part = is_part.then(whole))
+        />
+        <Show when=move || part.get().is_some()>
+            <div role="group" aria-label="Výrez z pódia">
+                <Four
+                    names=SIDES
+                    value=Signal::derive(move || part.get().unwrap_or([0.0, 0.0, 1.0, 1.0]))
+                    set=move |part| set(&|of| of.part = Some(part))
+                />
+            </div>
+        </Show>
+        <p class="hint">"Na stene ukazuje, čo je v tej vrstve práve teraz. Tu je v nej jej prvá scéna."</p>
     }
 }
 
@@ -531,7 +588,7 @@ fn Paint(one: One) -> impl IntoView {
     let is_picture = one.of(|one| {
         matches!(
             one.source,
-            Source::File(_) | Source::FilmOf(_) | Source::Live(_)
+            Source::File(_) | Source::FilmOf(_) | Source::Live(_) | Source::Layer(_)
         )
     });
     let fit = one.of(|one| one.fit);

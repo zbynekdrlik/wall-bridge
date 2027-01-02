@@ -66,6 +66,7 @@ fn wanted(page: Page, name: Memo<String>) -> Memo<Option<Wanted>> {
         };
         let draft = Draft {
             scene,
+            behind: None,
             look: look.get()?,
             stage: Some(Box::new(stage)),
         };
