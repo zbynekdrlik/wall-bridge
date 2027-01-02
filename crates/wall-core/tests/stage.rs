@@ -1,7 +1,10 @@
 //! What is on the wall at a moment: scenes come, go and turn into each other.
 
 use std::sync::Arc;
-use wall_core::{Colour, Element, Look, Place, Said, Scene, Shown, Source, Stage, Style, Words};
+use wall_core::{
+    Blend, Colour, Element, Fit, Flip, Look, Mask, Place, Said, Scene, Shown, Source, Stage, Style,
+    Words, is_alike,
+};
 
 fn file(name: &str, file: &str) -> Element {
     Element {
@@ -646,4 +649,37 @@ fn a_scene_lacks_what_has_gone() {
     go(&mut stage, scene(1.0, &[]), 10.0);
     let lacks = |at| stage.lacks(&first, &Look::default(), at).len();
     assert_eq!((lacks(10.5), lacks(11.0)), (0, 1));
+}
+
+/// What lies otherwise on what is under it, is mirrored or has another mask is no longer the same.
+#[test]
+fn another_way_to_mix_comes_as_a_change_and_the_film_goes_on() {
+    let plain = file("film", "a.mov");
+    let mask = |file: &str| Mask {
+        file: file.into(),
+        fit: Fit::Cover,
+        inverted: false,
+    };
+    let of = |how: &dyn Fn(&mut Element)| {
+        let mut one = plain.clone();
+        how(&mut one);
+        one
+    };
+    for next in [
+        of(&|one| one.blend = Blend::Add),
+        of(&|one| one.flip = Flip::Down),
+        of(&|one| one.mask = Some(mask("m.png"))),
+    ] {
+        assert!(
+            !is_alike(&plain, &Look::default(), &next, &Look::default()),
+            "{next:?}"
+        );
+        assert!(is_alike(&next, &Look::default(), &next, &Look::default()));
+        let mut stage = Stage::default();
+        go(&mut stage, scene(1.0, std::slice::from_ref(&plain)), 5.0);
+        go(&mut stage, scene(1.0, &[next]), 10.0);
+        let seen = stage.at(10.5);
+        assert_eq!(seen.len(), 2);
+        assert!(seen.iter().all(|one| one.since == 5.0), "{seen:?}");
+    }
 }

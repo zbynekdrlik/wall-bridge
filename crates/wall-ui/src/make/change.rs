@@ -1196,7 +1196,7 @@ mod tests {
         assert_eq!(one, was, "there is none");
         let part = |on: &str| Part {
             on: vec![on.into()],
-            place: None,
+            ..Part::default()
         };
         let arrangement = |name: &str, parts: &[&str]| Arrangement {
             name: name.into(),

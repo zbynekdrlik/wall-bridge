@@ -2,6 +2,7 @@
 
 mod change;
 mod drawn;
+mod effect;
 mod element;
 mod layers;
 mod letters;
@@ -15,6 +16,7 @@ use crate::{Card, Page, named, still, words};
 use change::{At, Kind};
 pub use change::{Making, same_place, seen};
 pub use drawn::{Drawn, Wanted};
+pub use effect::FlipOf;
 use element::OneElement;
 use layers::Layers;
 use leptos::prelude::*;
@@ -169,6 +171,7 @@ fn kind(source: &Source) -> &'static str {
         Source::FilmOf(_) => "ten istý film",
         Source::Text(_) => "text",
         Source::Colour(_) => "farba",
+        Source::Gradient(_) => "prechod farieb",
         Source::Live(_) => "živý obraz",
         Source::Words(_) => "živé slová",
     }

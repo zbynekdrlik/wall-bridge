@@ -3,6 +3,7 @@
 //! Whoever draws waits for nobody: films are read and letters are painted on threads of their own.
 //! Before a scene comes, [`Wall::get_ready`] says whether all of it is there.
 
+mod gradient;
 mod letters;
 mod lines;
 mod live;
@@ -12,6 +13,7 @@ mod still;
 mod upright;
 
 use gpu_card::Card;
+use gradient::Gradients;
 use layers::{Blend, Composer, Cut, Form, Ground, Layer, LayerError, Picture, Share, Window};
 use letters::{Letters, Room, Written};
 use live::Sources;
@@ -21,8 +23,8 @@ use std::path::Path;
 use std::sync::Arc;
 pub use still::Stills;
 use wall_core::{
-    Colour, Element, Fit, LARGEST, Laid, Layout, Look, Paint, Place, Said, Shadow, Shown, Source,
-    Style,
+    Colour, Element, Fit, Flip, LARGEST, Laid, Layout, Look, Paint, Place, Said, Shadow, Shown,
+    Source, Style,
 };
 
 /// What the wall is drawn into.
@@ -49,16 +51,17 @@ pub struct Wall {
     composer: Composer,
     reels: Reels,
     letters: Letters,
+    gradients: Gradients,
     live: Sources,
     /// In which the elements of one change are put together, one for each change at the same time.
     changes: Vec<(wgpu::TextureView, Picture)>,
 }
 
 /// What is drawn for an element, or for several that turn into each other.
-enum Piece<'a> {
-    One(Layer, &'a Laid),
-    /// As large as the picture of all outputs.
-    Change(Picture),
+struct Piece<'a> {
+    layer: Layer,
+    /// Without one it is a picture of all outputs, and is in each window what it has there.
+    laid: Option<&'a Laid>,
 }
 
 impl Wall {
@@ -79,6 +82,7 @@ impl Wall {
             composer: composer.map_err(|why| why.to_string())?,
             reels: Reels::new(card, media),
             letters: Letters::new(card, fonts),
+            gradients: Gradients::new(card),
             live: Sources::default(),
             changes: Vec::new(),
         })
@@ -123,22 +127,31 @@ impl Wall {
         said: &Said,
     ) -> bool {
         let mut is_ready = |(laid, look): (&Laid, &Look)| {
+            let mut is_read = |file: &str| {
+                let which = Which { file, since: None };
+                let now = self.reels.at(which, points(&self.layout, laid), 0.0);
+                now.frame.is_some() || now.trouble.is_some()
+            };
+            // Both have to begin.
+            let has_mask = laid
+                .element
+                .mask
+                .as_ref()
+                .is_none_or(|one| is_read(&one.file));
             let text = match &laid.element.source {
-                Source::File(file) => {
-                    let which = Which { file, since: None };
-                    let now = self.reels.at(which, points(&self.layout, laid), 0.0);
-                    return now.frame.is_some() || now.trouble.is_some();
-                }
+                Source::File(file) => return is_read(file) && has_mask,
                 Source::Text(text) => text,
                 Source::Words(which) => said.get(*which),
-                Source::Colour(_) | Source::Live(_) | Source::FilmOf(_) => return true,
+                Source::Colour(_) | Source::Gradient(_) | Source::Live(_) | Source::FilmOf(_) => {
+                    return has_mask;
+                }
             };
             let style = laid.element.style.as_ref();
             let Some(style) = style.and_then(|name| look.styles.get(name)) else {
-                return true;
+                return has_mask;
             };
             let written = self.written(text, style, laid, look.seam);
-            written.is_none_or(|written| written.is_done)
+            written.is_none_or(|written| written.is_done) && has_mask
         };
         // All of them have to begin, so this does not stop at the first one.
         let missing = elements.into_iter().filter(|one| !is_ready(*one)).count();
@@ -200,17 +213,20 @@ impl Wall {
     pub fn look_ahead(&mut self, shown: &[Shown], now: f64) {
         let mut names: Vec<&str> = Vec::new();
         for one in shown {
-            match &one.laid.element.source {
-                Source::File(file) => {
-                    let which = Which {
-                        file,
-                        since: Some(one.since),
-                    };
-                    // What is wrong with it is told when it is drawn.
-                    self.reels.at(which, points(&self.layout, one.laid), now);
-                }
+            let element = &one.laid.element;
+            let mut files = Vec::from_iter(element.mask.as_ref().map(|mask| &mask.file));
+            match &element.source {
+                Source::File(file) => files.push(file),
                 Source::Live(name) => names.push(name),
                 _ => {}
+            }
+            for file in files {
+                let which = Which {
+                    file,
+                    since: Some(one.since),
+                };
+                // What is wrong with it is told when it is drawn.
+                self.reels.at(which, points(&self.layout, one.laid), now);
             }
         }
         if let Some(live) = &mut self.live.live {
@@ -234,8 +250,9 @@ impl Wall {
         now: f64,
     ) -> Vec<Trouble> {
         let mut troubles = Vec::new();
-        // Those that turn into each other are together.
-        let mut groups: Vec<Vec<Piece>> = Vec::with_capacity(shown.len());
+        self.gradients.begin();
+        // Those that turn into each other are together, when they do the same with what is under them.
+        let mut groups: Vec<(Blend, Vec<Piece>)> = Vec::with_capacity(shown.len());
         for one in shown {
             let mut tell = |what| {
                 troubles.push(Trouble {
@@ -250,27 +267,37 @@ impl Wall {
             });
             // What is not seen yet was only to be looked for.
             let layer = layer.filter(|layer| layer.share != Share::NOTHING);
-            let piece = layer.map(|layer| Piece::One(layer, one.laid));
-            match groups.last_mut().filter(|_| one.adds) {
-                Some(group) => group.extend(piece),
-                None => groups.push(piece.into_iter().collect()),
+            let piece = layer.map(|layer| Piece {
+                layer,
+                laid: Some(one.laid),
+            });
+            let blend = blend(one.laid.element.blend);
+            match groups
+                .last_mut()
+                .filter(|(its, _)| one.adds && *its == blend)
+            {
+                Some((_, group)) => group.extend(piece),
+                None => groups.push((blend, piece.into_iter().collect())),
             }
         }
         self.letters.forget();
 
         let mut pieces = Vec::with_capacity(groups.len());
         let mut changes = 0;
-        for mut group in groups {
+        for (blend, mut group) in groups {
             // One alone is drawn at once, without a picture of its own.
             if let [_, _, ..] = group[..] {
                 for piece in &mut group {
-                    if let Piece::One(layer, _) = piece {
-                        layer.blend = Blend::Add;
-                    }
+                    piece.layer.blend = Blend::Add;
                 }
                 match self.change(encoder, changes, &group) {
                     Ok(picture) => {
-                        group = vec![Piece::Change(picture)];
+                        let layer = Layer {
+                            picture,
+                            blend,
+                            ..Default::default()
+                        };
+                        group = vec![Piece { layer, laid: None }];
                         changes += 1;
                     }
                     Err(why) => troubles.push(Trouble {
@@ -338,7 +365,17 @@ impl Wall {
         let element = &laid.element;
         let mut shadow = element.paint.shadow;
         let mut part = one.share * element.paint.share;
-        let (picture, place, cut) = match &element.source {
+        let all = laid.place;
+        let mask = match &element.mask {
+            Some(mask) => match self.mask(mask, one, now, tell) {
+                Some(mask) => Some(mask),
+                // Without it more would be seen than is meant.
+                None => return Ok(None),
+            },
+            None => None,
+        };
+        let mut has_letters = false;
+        let (picture, mut place, mut cut) = match &element.source {
             Source::File(file) => {
                 let which = Which {
                     file,
@@ -371,12 +408,18 @@ impl Wall {
                 let Some((picture, place)) = written.picture else {
                     return Ok(None);
                 };
-                let place = turned(place, &laid.place);
-                (picture.clone(), place, Cut::default())
+                has_letters = true;
+                (picture.clone(), *place, Cut::default())
             }
             Source::Colour(colour) => {
                 let picture = Picture::colour(number(*colour));
-                (picture, laid.place, Cut::default())
+                (picture, all, Cut::default())
+            }
+            Source::Gradient(gradient) => {
+                let shape = [all.width, all.height];
+                let picture = self.gradients.next(*gradient, shape);
+                let picture = picture.map_err(|why| why.to_string())?;
+                (picture, all, Cut::default())
             }
             // Which film that is stands in the scene that was made for the day.
             Source::FilmOf(name) => return Err(format!("prvok „{name}“ film nemá")),
@@ -394,15 +437,121 @@ impl Wall {
                 (picture, place, cut)
             }
         };
-        let place = grown(&place, &laid.place, one.size);
+        cut = mirrored(element.flip, cut);
+        if has_letters {
+            place = across(element.flip, &place, &all);
+        }
+        let mask = mask.map(|(picture, at, inverted)| layers::Mask {
+            picture,
+            at: mirrored(element.flip, on(&at, &place)),
+            inverted,
+        });
+        if has_letters {
+            place = turned(&place, &all);
+        }
+        let place = grown(&place, &all, one.size);
         Ok(Some(Layer {
             picture,
             place: placed(place),
             cut,
-            blend: Blend::Over,
+            mask,
+            blend: blend(element.blend),
             share: share(part),
             look: painted(&element.paint, shadow),
         }))
+    }
+
+    /// The picture of a mask, where all of it lies when nothing is turned, and whether it is inverted.
+    /// None when it is not there yet, or never will be.
+    fn mask(
+        &mut self,
+        mask: &wall_core::Mask,
+        one: &Shown,
+        now: f64,
+        tell: &mut impl FnMut(String),
+    ) -> Option<(Picture, Place, bool)> {
+        let which = Which {
+            file: &mask.file,
+            since: Some(one.since),
+        };
+        let points = points(&self.layout, one.laid);
+        let Now { frame, trouble } = self.reels.at(which, points, now);
+        trouble.into_iter().for_each(tell);
+        let Frame { picture, size } = frame?;
+        let (place, cut) = fit(mask.fit, &one.laid.place, size);
+        let [width, height] = [
+            place.width / (cut.right - cut.left),
+            place.height / (cut.bottom - cut.top),
+        ];
+        let all = Place {
+            left: place.left - cut.left * width,
+            top: place.top - cut.top * height,
+            width,
+            height,
+            turn: 0.0,
+        };
+        Some((picture, all, mask.inverted))
+    }
+}
+
+/// Where the sides of a place are on another one, in parts of that one.
+fn on(place: &Place, other: &Place) -> Cut {
+    let across = |x: f32| (x - other.left) / other.width;
+    let down = |y: f32| (y - other.top) / other.height;
+    Cut {
+        left: across(place.left),
+        top: down(place.top),
+        right: across(place.left + place.width),
+        bottom: down(place.top + place.height),
+    }
+}
+
+/// The same part of a picture as in a mirror.
+fn mirrored(flip: Flip, cut: Cut) -> Cut {
+    let (left, right) = match flip.across() {
+        true => (cut.right, cut.left),
+        false => (cut.left, cut.right),
+    };
+    let (top, bottom) = match flip.down() {
+        true => (cut.bottom, cut.top),
+        false => (cut.top, cut.bottom),
+    };
+    Cut {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+/// Where letters lie when all of their place is seen as in a mirror.
+fn across(flip: Flip, letters: &Place, place: &Place) -> Place {
+    let [x, y] = middle(place).map(|middle| 2.0 * middle);
+    Place {
+        left: match flip.across() {
+            true => x - letters.left - letters.width,
+            false => letters.left,
+        },
+        top: match flip.down() {
+            true => y - letters.top - letters.height,
+            false => letters.top,
+        },
+        ..*letters
+    }
+}
+
+fn blend(blend: wall_core::Blend) -> Blend {
+    match blend {
+        wall_core::Blend::Over => Blend::Over,
+        wall_core::Blend::Add => Blend::Add,
+        wall_core::Blend::Screen => Blend::Screen,
+        wall_core::Blend::Lighten => Blend::Lighten,
+        wall_core::Blend::Multiply => Blend::Multiply,
+        wall_core::Blend::Overlay => Blend::Overlay,
+        wall_core::Blend::SoftLight => Blend::SoftLight,
+        wall_core::Blend::Dodge => Blend::Dodge,
+        wall_core::Blend::Burn => Blend::Burn,
+        wall_core::Blend::Difference => Blend::Difference,
     }
 }
 
@@ -420,13 +569,12 @@ fn views(layout: &Layout, pieces: &[Piece]) -> Vec<(Window, Vec<Layer>)> {
     for window in layout.windows() {
         let first = views.len();
         for piece in pieces {
-            let (from, layer) = match piece {
-                Piece::One(_, laid)
-                    if !laid.on.is_empty() && !laid.on.contains(&window.panel.name) =>
-                {
+            let layer = &piece.layer;
+            let (from, layer) = match piece.laid {
+                Some(laid) if !laid.on.is_empty() && !laid.on.contains(&window.panel.name) => {
                     continue;
                 }
-                Piece::One(layer, laid) => {
+                Some(laid) => {
                     let (from, panel) = match laid.is_mapped {
                         true => (window.map, window.panel.mapped()),
                         false => (window.from, window.panel.place),
@@ -434,7 +582,7 @@ fn views(layout: &Layout, pieces: &[Piece]) -> Vec<(Window, Vec<Layer>)> {
                     (from, upright::layer(layer.clone(), &panel, window.turn))
                 }
                 // It is there already as it is in this window.
-                Piece::Change(picture) => {
+                None => {
                     let cut = Cut {
                         left: window.to.left / width,
                         top: window.to.top / height,
@@ -442,7 +590,12 @@ fn views(layout: &Layout, pieces: &[Piece]) -> Vec<(Window, Vec<Layer>)> {
                         bottom: (window.to.top + window.to.height) / height,
                     };
                     let from = window.from;
-                    (from, over(picture.clone(), from, cut))
+                    let layer = Layer {
+                        place: placed(from),
+                        cut,
+                        ..layer.clone()
+                    };
+                    (from, layer)
                 }
             };
             match views[first..].last_mut() {
@@ -506,18 +659,23 @@ fn dark(card: &Card, layout: &Layout) -> Result<Vec<Option<Picture>>, String> {
         let rgba = shape::dark(&window.panel.shape, size);
         let usage = wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST);
         let texture = card.target("the shape of a panel", FORMAT, size, usage);
-        let rows = wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(size[0] * 4),
-            rows_per_image: None,
-        };
-        let all = texture.size();
-        card.queue
-            .write_texture(texture.as_image_copy(), &rgba, rows, all);
+        write(card, &texture, size, &rgba);
         let picture = Picture::new(&texture, size, Form::Multiplied);
         picture.map(Some).map_err(|why| why.to_string())
     });
     dark.collect()
+}
+
+/// All points of a picture come to the card before what is drawn next.
+fn write(card: &Card, texture: &wgpu::Texture, [width, _]: [u32; 2], rgba: &[u8]) {
+    let rows = wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(width * 4),
+        rows_per_image: None,
+    };
+    let all = texture.size();
+    card.queue
+        .write_texture(texture.as_image_copy(), rgba, rows, all);
 }
 
 fn four(place: Place) -> [f32; 4] {
@@ -552,6 +710,8 @@ fn style<'a>(element: &Element, look: &'a Look) -> Result<&'a Style, String> {
 
 fn painted(paint: &Paint, shadow: Option<Shadow>) -> layers::Look {
     layers::Look {
+        hue: paint.hue,
+        invert: paint.invert,
         brightness: paint.brightness,
         contrast: paint.contrast,
         saturation: paint.saturation,
@@ -691,7 +851,10 @@ mod tests {
 
     fn piece(laid: &Laid) -> Piece<'_> {
         let layer = over(Picture::colour([1.0; 3]), laid.place, Cut::default());
-        Piece::One(layer, laid)
+        Piece {
+            layer,
+            laid: Some(laid),
+        }
     }
 
     #[test]

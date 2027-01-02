@@ -3,6 +3,7 @@
 
 mod arrangement;
 mod day;
+mod effect;
 mod layout;
 mod look;
 mod mix;
@@ -16,6 +17,7 @@ mod stage;
 
 pub use arrangement::{Arrangement, Part};
 pub use day::{Day, NoDay};
+pub use effect::{Blend, Flip, Gradient, Mask};
 pub use layout::{Backdrop, LARGEST, Laid, Layout, Output, Panel, Spot, To, Turn, Unfit, Window};
 pub use look::{Across, Colour, Down, Look, Outline, Shadow, Style};
 pub use mix::Mix;

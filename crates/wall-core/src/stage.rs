@@ -137,6 +137,7 @@ pub fn is_alike(one: &Element, its: &Look, other: &Element, look: &Look) -> bool
     let place = |one: &Element| (one.place, one.mapped, one.each, one.fit);
     (one.source == other.source && place(one) == place(other))
         && (&one.on, &one.arranged) == (&other.on, &other.arranged)
+        && (one.flip, one.blend, &one.mask) == (other.flip, other.blend, &other.mask)
         && one.paint == other.paint
         && letters(one, its) == letters(other, look)
 }

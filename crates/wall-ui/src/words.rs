@@ -108,7 +108,12 @@ pub fn mark(state: &State, day: Day, named: &Named) -> String {
         let style = element.style.as_ref();
         let style = style.and_then(|style| state.look.styles.get(style));
         serde_json::to_string(&style).ok().hash(&mut mark);
-        if let Source::File(file) = &element.source {
+        let film = match &element.source {
+            Source::File(file) => Some(file),
+            _ => None,
+        };
+        let mask = element.mask.as_ref().map(|mask| &mask.file);
+        for file in film.into_iter().chain(mask) {
             state.media.contains(file).hash(&mut mark);
         }
     }
@@ -223,6 +228,25 @@ mod tests {
         assert_eq!(of("2027-01-10", 0), Content::Done);
         assert_eq!(of("2027-01-10", 1), Content::Never);
         assert_eq!(of("2027-01-10", 2), Content::Fixed);
+    }
+
+    /// So its still is drawn anew when the mask that was missing is brought.
+    #[test]
+    fn the_still_of_a_scene_changes_when_its_mask_comes() {
+        let mut state = state();
+        let mask = wall_core::Mask {
+            file: "maska.png".into(),
+            fit: Default::default(),
+            inverted: false,
+        };
+        state.scenes[2].scene.elements[0].mask = Some(mask);
+        let of = |state: &State| mark(state, at("2027-01-03"), &state.scenes[2]);
+        let before = of(&state);
+        assert_eq!(of(&state), before);
+        state.media.push("iné.mov".into());
+        assert_eq!(of(&state), before);
+        state.media.push("maska.png".into());
+        assert_ne!(of(&state), before);
     }
 
     #[test]

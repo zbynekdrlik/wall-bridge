@@ -1,8 +1,8 @@
 //! Scenes, the look and the days as people write them.
 
 use wall_core::{
-    Across, CANVAS, Colour, Day, Days, Down, Element, Fit, Layout, Look, Place, Prepared, Scene,
-    Shadow, Source, Style, Words, Wrong,
+    Across, CANVAS, Colour, Day, Days, Down, Element, Fit, Gradient, Layout, Look, Place, Prepared,
+    Scene, Shadow, Source, Style, Words, Wrong,
 };
 
 const KAZEN: &str = r##"
@@ -149,7 +149,12 @@ place = [0.0, 1.0, 2.0, 3.0]
 "##;
     let scene: Scene = toml::from_str(plain).unwrap();
     assert_eq!(toml::to_string(&scene).unwrap(), plain);
-    for more in ["swells = true", "turn = 180.0"] {
+    for more in [
+        "swells = true",
+        "turn = 180.0",
+        "flip = \"across\"",
+        "blend = \"soft-light\"",
+    ] {
         let more = format!("{plain}{more}\n");
         let scene: Scene = toml::from_str(&more).unwrap();
         assert_eq!(toml::to_string(&scene).unwrap(), more);
@@ -159,6 +164,8 @@ place = [0.0, 1.0, 2.0, 3.0]
     assert_eq!(toml::to_string(&scene).unwrap(), of);
     for paint in [
         "share = 0.5",
+        "hue = -90.0",
+        "invert = [0.0, 1.0, 0.0]",
         "brightness = 0.5",
         "contrast = 0.5",
         "saturation = 0.5",
@@ -170,6 +177,46 @@ place = [0.0, 1.0, 2.0, 3.0]
         let scene: Scene = toml::from_str(&more).unwrap();
         assert_eq!(toml::to_string(&scene).unwrap(), more);
     }
+    for mask in [
+        "file = \"a.png\"\n",
+        "file = \"a.png\"\nfit = \"whole\"\ninverted = true\n",
+    ] {
+        let more = format!("{plain}\n[element.mask]\n{mask}");
+        let scene: Scene = toml::from_str(&more).unwrap();
+        assert_eq!(toml::to_string(&scene).unwrap(), more);
+    }
+}
+
+#[test]
+fn a_gradient_is_written_with_its_two_colours() {
+    let of = |gradient: &str| {
+        let text = format!(
+            "name = \"A\"\n[[element]]\nname = \"a\"\nplace = [0, 0, 9, 9]\ngradient = {gradient}"
+        );
+        let scene: Scene = toml::from_str(&text).unwrap();
+        let written = toml::to_string(&scene).unwrap();
+        assert_eq!(toml::from_str::<Scene>(&written).unwrap(), scene);
+        (scene.elements[0].source.clone(), written)
+    };
+    let (plain, written) = of("{ from = \"#ffffff\", to = \"#00ffff\" }");
+    let wanted = Gradient {
+        from: Colour([255; 3]),
+        to: Colour([0, 255, 255]),
+        turn: 0.0,
+        round: false,
+    };
+    assert_eq!(plain, Source::Gradient(wanted));
+    assert!(
+        !written.contains("turn") && !written.contains("round"),
+        "{written}"
+    );
+    let (turned, _) = of("{ from = \"#ffffff\", to = \"#00ffff\", turn = 90, round = true }");
+    let wanted = Gradient {
+        turn: 90.0,
+        round: true,
+        ..wanted
+    };
+    assert_eq!(turned, Source::Gradient(wanted));
 }
 
 #[test]

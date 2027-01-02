@@ -5,6 +5,7 @@
 mod folder;
 
 use folder::{SCENE, folder};
+use gpu_card::Still;
 use std::fs;
 use tokio::net::TcpListener;
 use wall_server::config::Config;
@@ -19,6 +20,14 @@ async fn main() -> anyhow::Result<()> {
     fs::write(dir.path().join("scenes/oznamy.toml"), scene)?;
     let fonts = dir.path().join("fonts");
     fs::copy(fonts.join("Anton-Regular.ttf"), fonts.join("Druhe.ttf"))?;
+    // A mask: its left half is white and its right half black.
+    let rgba = (0..32 * 4).flat_map(|at| [[255; 4], [0, 0, 0, 255]][usize::from(at % 32 >= 16)]);
+    let mask = Still {
+        width: 32,
+        height: 4,
+        rgba: rgba.collect(),
+    };
+    mask.write_png(fs::File::create(dir.path().join("media/maska.png"))?)?;
     let settings = Settings {
         data: dir.path().into(),
         secrets: dir.path().join("tls"),

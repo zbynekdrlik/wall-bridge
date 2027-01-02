@@ -1,6 +1,7 @@
 //! A scene: a name, and what is on the wall in it.
 
-use crate::{Colour, Layout, Look, Shadow, Turn};
+use crate::effect::is_usual;
+use crate::{Blend, Colour, Flip, Gradient, Layout, Look, Mask, Shadow, Turn};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
@@ -60,6 +61,10 @@ pub struct Element {
     /// It lies as the arrangement of this name on the stage says, and has nothing of the four above.
     pub arranged: Option<String>,
     pub fit: Fit,
+    pub flip: Flip,
+    /// What it does with what is under it.
+    pub blend: Blend,
+    pub mask: Option<Mask>,
     /// Of the look, for words.
     pub style: Option<String>,
     pub paint: Paint,
@@ -88,6 +93,9 @@ impl Element {
             each: false,
             arranged: None,
             fit: Fit::default(),
+            flip: Flip::default(),
+            blend: Blend::default(),
+            mask: None,
             style: None,
             paint: Paint::default(),
             prepared: false,
@@ -107,6 +115,7 @@ pub enum Source {
     FilmOf(String),
     Text(String),
     Colour(Colour),
+    Gradient(Gradient),
     /// The picture of another program, by the name that it has here.
     Live(String),
     /// Words that another program gives.
@@ -232,6 +241,12 @@ pub struct Paint {
     /// How much of it is seen, 0 to 1.
     #[serde(skip_serializing_if = "is_one")]
     pub share: f32,
+    /// How far every colour goes round the circle, in degrees: 120 makes green of red.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub hue: f32,
+    /// How much of red, green and blue is turned into its opposite, each from 0 to 1.
+    #[serde(skip_serializing_if = "is_usual")]
+    pub invert: [f32; 3],
     #[serde(skip_serializing_if = "is_one")]
     pub brightness: f32,
     #[serde(skip_serializing_if = "is_one")]
@@ -255,6 +270,8 @@ impl Default for Paint {
     fn default() -> Paint {
         Paint {
             share: 1.0,
+            hue: 0.0,
+            invert: [0.0; 3],
             brightness: 1.0,
             contrast: 1.0,
             saturation: 1.0,
@@ -272,6 +289,8 @@ impl Paint {
     fn can_be_drawn(&self) -> bool {
         let Paint {
             share: _,
+            hue,
+            invert,
             brightness,
             contrast,
             saturation,
@@ -291,7 +310,9 @@ impl Paint {
         let long = [blur].into_iter().chain(soft);
         let long = long.chain(shadow.into_iter().flat_map(|one| [one.blur]));
         let way = shadow.into_iter().flat_map(|one| [one.right, one.down]);
-        by.into_iter().all(|by| (0.0..=MOST).contains(&by))
+        hue.is_finite()
+            && invert.iter().all(|part| (0.0..=1.0).contains(part))
+            && by.into_iter().all(|by| (0.0..=MOST).contains(&by))
             && long
                 .into_iter()
                 .all(|long| (0.0..=FARTHEST).contains(&long))
@@ -339,6 +360,8 @@ struct Written {
     #[serde(skip_serializing_if = "Option::is_none")]
     colour: Option<Colour>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    gradient: Option<Gradient>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     live: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     words: Option<Words>,
@@ -361,6 +384,12 @@ struct Written {
     turn: f32,
     #[serde(default, skip_serializing_if = "is_usual")]
     fit: Fit,
+    /// Seen as in a mirror.
+    #[serde(default, skip_serializing_if = "is_usual")]
+    flip: Flip,
+    /// What it does with what is under it.
+    #[serde(default, skip_serializing_if = "is_usual")]
+    blend: Blend,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     prepared: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -371,16 +400,10 @@ struct Written {
     fade: Option<f32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     swells: bool,
-    #[serde(default, skip_serializing_if = "is_plain")]
+    #[serde(default, skip_serializing_if = "is_usual")]
     paint: Paint,
-}
-
-fn is_usual(fit: &Fit) -> bool {
-    *fit == Fit::default()
-}
-
-fn is_plain(paint: &Paint) -> bool {
-    *paint == Paint::default()
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mask: Option<Mask>,
 }
 
 impl TryFrom<Written> for Element {
@@ -392,6 +415,7 @@ impl TryFrom<Written> for Element {
             is.film_of.map(|name| ("film_of", Source::FilmOf(name))),
             is.text.map(|text| ("text", Source::Text(text))),
             is.colour.map(|colour| ("colour", Source::Colour(colour))),
+            (is.gradient).map(|gradient| ("gradient", Source::Gradient(gradient))),
             is.live.map(|live| ("live", Source::Live(live))),
             is.words.map(|words| ("words", Source::Words(words))),
         ];
@@ -399,7 +423,7 @@ impl TryFrom<Written> for Element {
         let source = match found.len() {
             1 => found.remove(0).1,
             0 => {
-                let choice = "file, film_of, text, colour, live, words";
+                let choice = "file, film_of, text, colour, gradient, live, words";
                 return Err(format!("prvku „{}“ chýba jedno z: {choice}", is.name));
             }
             _ => {
@@ -433,6 +457,9 @@ impl TryFrom<Written> for Element {
             each: is.each,
             arranged: is.arranged,
             fit: is.fit,
+            flip: is.flip,
+            blend: is.blend,
+            mask: is.mask,
             style: is.style,
             paint: is.paint,
             prepared: is.prepared,
@@ -452,6 +479,7 @@ impl From<Element> for Written {
             film_of: None,
             text: None,
             colour: None,
+            gradient: None,
             live: None,
             words: None,
             style: is.style,
@@ -462,18 +490,22 @@ impl From<Element> for Written {
             arranged: is.arranged,
             turn: is.place.map_or(0.0, |is| is.turn),
             fit: is.fit,
+            flip: is.flip,
+            blend: is.blend,
             prepared: is.prepared,
             gives_way: is.gives_way,
             waits: is.waits,
             fade: is.fade,
             swells: is.swells,
             paint: is.paint,
+            mask: is.mask,
         };
         match is.source {
             Source::File(file) => written.file = Some(file),
             Source::FilmOf(name) => written.film_of = Some(name),
             Source::Text(text) => written.text = Some(text),
             Source::Colour(colour) => written.colour = Some(colour),
+            Source::Gradient(gradient) => written.gradient = Some(gradient),
             Source::Live(live) => written.live = Some(live),
             Source::Words(words) => written.words = Some(words),
         }
@@ -633,7 +665,9 @@ impl Scene {
             if !(0.0..=1.0).contains(&element.paint.share) {
                 wrong.push(Wrong::Share(name()));
             }
-            if !element.paint.can_be_drawn() {
+            let is_askew =
+                matches!(&element.source, Source::Gradient(one) if !one.turn.is_finite());
+            if is_askew || !element.paint.can_be_drawn() {
                 wrong.push(Wrong::Paint(name()));
             }
         }

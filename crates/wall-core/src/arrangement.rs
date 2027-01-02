@@ -1,6 +1,7 @@
 //! Ways to lie on a stage, by name: one picture can be there several times, each over other panels.
 
-use crate::{Element, Laid, Layout, Place};
+use crate::effect::is_usual;
+use crate::{Element, Flip, Laid, Layout, Place};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -22,6 +23,8 @@ pub struct Part {
     pub on: Vec<String>,
     /// On the stage. Without one it fills the box around what it is on.
     pub place: Option<Place>,
+    /// An element that is mirrored itself is as it was then.
+    pub flip: Flip,
 }
 
 /// A part as it is in the file.
@@ -39,6 +42,9 @@ struct Written {
     /// In degrees, with the clock, around the middle of its place.
     #[serde(default, skip_serializing_if = "is_zero")]
     turn: f32,
+    /// Seen as in a mirror.
+    #[serde(default, skip_serializing_if = "is_usual")]
+    flip: Flip,
 }
 
 fn is_zero(number: &f32) -> bool {
@@ -59,6 +65,7 @@ impl TryFrom<Written> for Part {
         Ok(Part {
             on: is.on,
             place: is.place.map(turned),
+            flip: is.flip,
         })
     }
 }
@@ -69,6 +76,7 @@ impl From<Part> for Written {
             on: is.on,
             place: (is.place).map(|is| [is.left, is.top, is.width, is.height]),
             turn: is.place.map_or(0.0, |is| is.turn),
+            flip: is.flip,
         }
     }
 }
@@ -88,6 +96,7 @@ impl Layout {
             }
             one.arranged = None;
             (one.place, one.on) = (part.place, part.on.clone());
+            one.flip = element.flip.and(part.flip);
             if one.place.is_none() && one.on.is_empty() {
                 one.on = self.panels.iter().map(|panel| panel.name.clone()).collect();
             }

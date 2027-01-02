@@ -1,0 +1,134 @@
+import { expect, Page } from "@playwright/test";
+import { Colour, GREEN, RED, expectColour, standAsInTheHall, state, test } from "./tools";
+
+// What an element does with what is under it, and what is done with its picture.
+
+const WHITE: Colour = [255, 255, 255];
+const LEFT: [number, number] = [0.1, 0.5];
+const RIGHT: [number, number] = [0.9, 0.5];
+
+const part = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+const press = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
+const under = (page: Page) => async () => (await page.locator(".top .board image").getAttribute("href"))!;
+
+async function write(page: Page, region: string, name: string, value: string) {
+  const field = part(page, region).getByLabel(name, { exact: true });
+  await field.fill(value);
+  await field.press("Tab");
+}
+
+/** A new scene with a green film over all of the stage, and a colour over all of it on that. */
+async function colourOverFilm(page: Page, name: string, colour: string) {
+  await page.goto("/");
+  await press(page, "Scény");
+  await press(page, "+ Nová scéna");
+  await write(page, "Scéna", "Meno scény", name);
+  await press(page, "+ Film");
+  await part(page, "Prvok").getByRole("button", { name: "green", exact: true }).click();
+  await press(page, "+ Farba");
+  await part(page, "Prvok").getByLabel("Farba", { exact: true }).fill(colour);
+  await press(page, "Cez celé");
+}
+
+async function save(page: Page) {
+  await press(page, "Uložiť");
+  await expect(page.getByText("Neuložené zmeny")).toBeHidden();
+}
+
+async function takeAway(page: Page, name: string) {
+  const { key, scene } = (await state(page)).scenes.find((one: { scene: { name: string } }) => one.scene.name === name);
+  const data = { name: "change", args: { scenes: { [key]: { was: scene } } } };
+  expect((await page.request.post("/api/v1/command", { data })).ok()).toBe(true);
+}
+
+const saved = async (page: Page, name: string) =>
+  (await state(page)).scenes.find((one: { scene: { name: string } }) => one.scene.name === name).scene.element;
+
+test("a colour mixes with the film under it, and is seen only where its mask is light", async ({ page }) => {
+  await colourOverFilm(page, "Miešanie", "#ff0000");
+  await expectColour(page, under(page), RED, RIGHT);
+  const look = part(page, "Vzhľad prvku");
+  const mixing = look.getByLabel("Čo robí s tým, čo je pod ním", { exact: true });
+  await mixing.selectOption("pridáva svetlo (Add)");
+  await expectColour(page, under(page), [255, 255, 0], RIGHT);
+  await mixing.selectOption("stmavuje (Multiply)");
+  await expectColour(page, under(page), [0, 0, 0], RIGHT);
+  await mixing.selectOption("zakrýva");
+
+  await look.getByLabel("Vidno len tvar iného obrázka (maska)").check();
+  await look.getByRole("group", { name: "Maska" }).getByRole("button", { name: "maska", exact: true }).click();
+  await expectColour(page, under(page), RED, LEFT);
+  await expectColour(page, under(page), GREEN, RIGHT);
+  await look.getByLabel("Naopak: vidno ho tam, kde je maska tmavá").check();
+  await expectColour(page, under(page), GREEN, LEFT);
+  await expectColour(page, under(page), RED, RIGHT);
+  // What is mirrored is so with its mask.
+  await look.getByLabel("Zrkadlovo po šírke").check();
+  await expectColour(page, under(page), RED, LEFT);
+  await expectColour(page, under(page), GREEN, RIGHT);
+
+  await save(page);
+  const [, colour] = await saved(page, "Miešanie");
+  expect(colour).toMatchObject({ flip: "across", mask: { file: "maska.png", inverted: true } });
+  expect(colour.blend).toBeUndefined();
+  await look.getByLabel("Vidno len tvar iného obrázka (maska)").uncheck();
+  await expectColour(page, under(page), RED, RIGHT);
+  await press(page, "Späť");
+  await expect(page.getByText("Neuložené zmeny")).toBeHidden();
+  await takeAway(page, "Miešanie");
+});
+
+test("a colour becomes another one, and both can be turned into others", async ({ page }) => {
+  await colourOverFilm(page, "Prechod", "#ff0000");
+  const one = part(page, "Prvok");
+  const look = part(page, "Vzhľad prvku");
+  await one.getByRole("button", { name: "Prechod", exact: true }).click();
+  await one.getByLabel("Druhá farba", { exact: true }).fill("#00ff00");
+  await expectColour(page, under(page), [230, 25, 0], LEFT);
+  await expectColour(page, under(page), [25, 230, 0], RIGHT);
+  await write(page, "Prvok", "Smer (stupne)", "180");
+  await expectColour(page, under(page), [25, 230, 0], LEFT);
+  await one.getByRole("button", { name: "Od stredu", exact: true }).click();
+  await expectColour(page, under(page), [51, 204, 0], LEFT);
+  await expectColour(page, under(page), [51, 204, 0], RIGHT);
+  await expectColour(page, under(page), RED, [0.5, 0.5]);
+  await expect(one.getByLabel("Smer (stupne)")).toHaveCount(0);
+
+  await one.getByRole("button", { name: "Jedna farba", exact: true }).click();
+  await expectColour(page, under(page), RED, LEFT);
+  await look.getByRole("slider", { name: "Odtieň" }).fill("120");
+  await expectColour(page, under(page), GREEN, LEFT);
+  await look.getByRole("slider", { name: "Odtieň" }).fill("0");
+  await look.getByRole("slider", { name: "Opačné farby" }).fill("100");
+  await expectColour(page, under(page), [0, 255, 255], LEFT);
+  await save(page);
+  expect((await saved(page, "Prechod"))[1]).toMatchObject({ colour: "#ff0000", paint: { invert: [1, 1, 1] } });
+  await takeAway(page, "Prechod");
+});
+
+/** Two wings that look at each other. */
+test("a part of an arrangement is as in a mirror", async ({ page }) => {
+  await page.goto("/");
+  const { stage: hall } = await state(page);
+  await press(page, "Pódium");
+  await press(page, "+ Rozloženie");
+  const one = part(page, "Rozloženie");
+  const on = one.getByRole("group", { name: "Na čom je táto časť" });
+  await one.getByLabel("Film na ukážku").selectOption("maska.png");
+  await on.getByRole("button", { name: "vľavo" }).click();
+  await press(page, "+ Časť");
+  await on.getByRole("button", { name: "vpravo" }).click();
+  await on.getByRole("button", { name: "stred" }).click();
+  const [outer, inner]: [number, number][] = [[0.95, 0.5], [0.72, 0.5]];
+  await expectColour(page, under(page), WHITE, inner);
+  await expectColour(page, under(page), [0, 0, 0], outer);
+  await one.getByLabel("Zrkadlovo po šírke").check();
+  await expectColour(page, under(page), [0, 0, 0], inner);
+  await expectColour(page, under(page), WHITE, outer);
+  // The other part is as it was.
+  await expectColour(page, under(page), WHITE, [0.05, 0.5]);
+  await save(page);
+  const { arrangement } = (await state(page)).stage;
+  expect(arrangement.at(-1).part).toEqual([{ on: ["vľavo"] }, { on: ["vpravo"], flip: "across" }]);
+  await standAsInTheHall(page, hall);
+});

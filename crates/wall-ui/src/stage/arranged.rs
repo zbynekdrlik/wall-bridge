@@ -4,7 +4,7 @@ use super::change::{self, Id, Laying};
 use super::{Edit, Name, Where, Wide};
 use crate::board::{self, Board, Hands, Part, Under};
 use crate::field::{Choose, Number, Select};
-use crate::make::{Drawn, Wanted};
+use crate::make::{Drawn, FlipOf, Wanted};
 use crate::{Page, words};
 use leptos::prelude::*;
 use wall_api::Draft;
@@ -216,6 +216,15 @@ pub fn OneArrangement(at: usize, number: usize) -> impl IntoView {
             }
         });
     };
+    let flip = edit.of(move |stage| of(stage).map(|part| part.flip).unwrap_or_default());
+    let set_flip = move |flip| {
+        edit.change(|stage| {
+            let arrangement = stage.arrangements.get_mut(at);
+            if let Some(part) = arrangement.and_then(|one| one.parts.get_mut(number)) {
+                part.flip = flip;
+            }
+        });
+    };
     let is_on = edit.of(move |stage| of(stage).map(|part| part.on).unwrap_or_default());
     let names = edit.of(|stage| stage.names());
     let name = move |name: String| {
@@ -289,6 +298,7 @@ pub fn OneArrangement(at: usize, number: usize) -> impl IntoView {
                         <Number name="Otočená (stupne)" value=turn set=set_turn />
                     </div>
                 </Show>
+                <FlipOf value=flip set=set_flip />
                 <Show when=move || has_films.get()>
                     <h3>"Ukážka"</h3>
                     <Select

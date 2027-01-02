@@ -1,7 +1,7 @@
 //! Ways to lie on a stage by name, and the photo behind its panels.
 
 use std::sync::Arc;
-use wall_core::{Backdrop, Laid, Layout, Look, Place, Scene, Source, Stage, Unfit, Wrong};
+use wall_core::{Backdrop, Flip, Laid, Layout, Look, Place, Scene, Source, Stage, Unfit, Wrong};
 
 /// Two wings far from the middle.
 const STAGE: &str = r#"
@@ -374,4 +374,26 @@ fn review_what_leaves_is_seen_until_it_is_gone_when_its_panel_gets_another_name(
         on.iter().all(|on| layout.has(on)),
         "no panel shows it any more: {on:?}"
     );
+}
+
+/// Two wings that look at each other have one film, and one of them as in a mirror.
+#[test]
+fn a_part_can_be_a_mirror() {
+    let text = STAGE.replace(
+        "{ on = [\"pravé\"],",
+        "{ on = [\"pravé\"], flip = \"across\",",
+    );
+    let layout: Layout = toml::from_str(&text).unwrap();
+    let flips = |element: &str| {
+        let laid = layout.lay(&scene(element));
+        laid.iter().map(|one| one.element.flip).collect::<Vec<_>>()
+    };
+    assert_eq!(flips("arranged = \"dvakrát\""), [Flip::None, Flip::Across]);
+    let both = flips("arranged = \"dvakrát\"\nflip = \"across\"");
+    assert_eq!(both, [Flip::Across, Flip::None]);
+    let down = flips("arranged = \"dvakrát\"\nflip = \"down\"");
+    assert_eq!(down, [Flip::Down, Flip::Both]);
+    let written = toml::to_string(&layout).unwrap();
+    assert_eq!(written.matches("flip = \"across\"").count(), 1, "{written}");
+    assert_eq!(toml::from_str::<Layout>(&written).unwrap(), layout);
 }

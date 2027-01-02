@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 use wall_core::{
-    Change, Colour, Days, Element, Layer, Layout, Look, Paint, Prepared, Scene, Shadow, Show,
-    Source, Style, Swap, Vignette, Words, Wrong, in_order, is_key, key_for,
+    Change, Colour, Days, Element, Gradient, Layer, Layout, Look, Paint, Prepared, Scene, Shadow,
+    Show, Source, Style, Swap, Vignette, Words, Wrong, in_order, is_key, key_for,
 };
 
 const LOOK: &str = "[style.nadpis]\nfont = \"a.ttf\"\nsize = 90\n";
@@ -241,6 +241,36 @@ fn a_number_that_nobody_can_draw_with_is_wrong() {
         shadow: Some(shadow),
         ..plain
     }));
+    let of = |hue, invert| Paint {
+        hue,
+        invert,
+        ..plain
+    };
+    assert!(!is_wrong(of(-720.0, [0.0, 1.0, 0.5])));
+    for paint in [
+        of(f32::NAN, [0.0; 3]),
+        of(0.0, [0.0, 1.1, 0.0]),
+        of(0.0, [0.0, 0.0, -0.1]),
+    ] {
+        assert!(is_wrong(paint), "{paint:?}");
+    }
+}
+
+#[test]
+fn a_gradient_that_goes_nowhere_is_named() {
+    let is_right = |turn: f32| {
+        let gradient = Gradient {
+            from: Colour([0; 3]),
+            to: Colour([255; 3]),
+            turn,
+            round: false,
+        };
+        let element = element("prechod", Source::Gradient(gradient));
+        let look: Look = toml::from_str(LOOK).unwrap();
+        scene("x", vec![element]).check(&look, &Layout::default())
+    };
+    assert_eq!(is_right(-500.0), []);
+    assert_eq!(is_right(f32::INFINITY), [Wrong::Paint("prechod".into())]);
 }
 
 #[test]

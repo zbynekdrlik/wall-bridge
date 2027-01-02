@@ -14,6 +14,7 @@ export default defineConfig({
     { name: "scenes", testMatch: "scenes.spec.ts" },
     { name: "stage", testMatch: "stage.spec.ts" },
     { name: "layers", testMatch: "layers.spec.ts" },
+    { name: "effects", testMatch: "effects.spec.ts" },
   ],
   use: { baseURL: `http://127.0.0.1:${port}`, timezoneId: "Europe/Bratislava" },
   webServer: {

@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use wall_core::{
-    Backdrop, Colour, Element, Fit, Layout, Look, Place, Said, Scene, Shadow, Source, Stage, Style,
-    Words,
+    Backdrop, Blend, Colour, Element, Fit, Flip, Gradient, Layout, Look, Mask, Paint, Place, Said,
+    Scene, Shadow, Source, Stage, Style, Words,
 };
 use wall_draw::{FORMAT, Newest, Stills, Wall};
 
@@ -55,15 +55,17 @@ fn media() -> TempDir {
         };
         film.save(&folder.path().join(name)).unwrap();
     }
-    // Its left half is white and its right half blue, and it is twice as wide as high.
-    let rgba = (0..32 * 16).flat_map(|at| if at % 32 < 16 { WHITE } else { BLUE });
-    let still = Still {
-        width: 32,
-        height: 16,
-        rgba: rgba.collect(),
-    };
-    let file = std::fs::File::create(folder.path().join("still.png")).unwrap();
-    still.write_png(file).unwrap();
+    // Their left half is white and their right half blue or black, and they are twice as wide as high.
+    for (name, right) in [("still.png", BLUE), ("half.png", BLACK)] {
+        let rgba = (0..32 * 16).flat_map(|at| if at % 32 < 16 { WHITE } else { right });
+        let still = Still {
+            width: 32,
+            height: 16,
+            rgba: rgba.collect(),
+        };
+        let file = std::fs::File::create(folder.path().join(name)).unwrap();
+        still.write_png(file).unwrap();
+    }
     std::fs::write(folder.path().join("broken.mov"), "no film").unwrap();
     folder
 }
@@ -1134,4 +1136,309 @@ fn a_panel_with_a_shape_can_be_much_larger_than_its_output() {
     let still = still_on(layout, &[colour("farba", WHITE, [0.0, 0.0, 1000.0, 400.0])]);
     near(still.pixel(90, 50), WHITE, 0);
     near(still.pixel(110, 50), BLACK, 0);
+}
+
+/// What is seen in the middle of a screen where the second colour lies on the first one.
+fn mixed(below: [u8; 4], above: [u8; 4], how: impl Fn(&mut Element)) -> [u8; 4] {
+    let mut over = colour("hore", above, ALL);
+    how(&mut over);
+    let (still, troubles) = still(&[colour("dole", below, ALL), over]);
+    assert!(troubles.is_empty(), "{troubles:?}");
+    still.pixel(400, 200)
+}
+
+#[test]
+fn each_way_to_lie_on_what_is_below_is_its_own() {
+    let (below, above) = ([200, 100, 50, 255], [100, 200, 80, 255]);
+    for (blend, wanted) in [
+        (Blend::Over, [100, 200, 80]),
+        (Blend::Add, [255, 255, 130]),
+        (Blend::Screen, [222, 222, 114]),
+        (Blend::Lighten, [200, 200, 80]),
+        (Blend::Multiply, [78, 78, 16]),
+        (Blend::Overlay, [188, 157, 31]),
+        (Blend::SoftLight, [191, 134, 35]),
+        (Blend::Dodge, [255, 255, 73]),
+        (Blend::Burn, [115, 57, 0]),
+        (Blend::Difference, [100, 100, 30]),
+    ] {
+        let found = mixed(below, above, |one| one.blend = blend);
+        let wanted = [wanted[0], wanted[1], wanted[2], 255];
+        let is_near = found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 1);
+        assert!(is_near, "{blend:?}: {found:?} and not {wanted:?}");
+    }
+    // With half of its share it does half of it.
+    let half = |one: &mut Element| (one.blend, one.paint.share) = (Blend::Add, 0.5);
+    near(mixed(below, above, half), [250, 200, 90, 255], 1);
+}
+
+#[test]
+fn colours_go_round_their_circle_and_into_their_opposite() {
+    let paint = |hue, invert| {
+        move |one: &mut Element| {
+            one.paint = Paint {
+                hue,
+                invert,
+                ..Paint::default()
+            };
+        }
+    };
+    near(mixed(BLACK, RED, paint(120.0, [0.0; 3])), GREEN, 1);
+    near(
+        mixed(BLACK, RED, paint(0.0, [1.0; 3])),
+        [0, 255, 255, 255],
+        1,
+    );
+    near(
+        mixed(BLACK, RED, paint(0.0, [0.0, 1.0, 0.0])),
+        [255, 255, 0, 255],
+        1,
+    );
+}
+
+/// What is at a quarter and at three quarters of the first screen, and the same lower down.
+fn quarters(still: &Still) -> [[u8; 4]; 2] {
+    let at = |x| still.pixel(x, 90);
+    for x in [215, 645] {
+        assert_eq!(still.pixel(x, 270), at(x), "it is the same above and below");
+    }
+    [at(215), at(645)]
+}
+
+#[test]
+fn an_element_is_seen_as_in_a_mirror() {
+    let one = [0.0, 0.0, 860.0, 360.0];
+    let seen = |flip, turn, fit| {
+        let mut film = film("film", "still.png", one);
+        (film.flip, film.fit) = (flip, fit);
+        film.place.as_mut().unwrap().turn = turn;
+        quarters(&still(&[film]).0)
+    };
+    assert_eq!(seen(Flip::None, 0.0, Fit::Cover), [WHITE, BLUE]);
+    assert_eq!(seen(Flip::Across, 0.0, Fit::Cover), [BLUE, WHITE]);
+    assert_eq!(seen(Flip::Across, 0.0, Fit::Whole), [BLUE, WHITE]);
+    assert_eq!(seen(Flip::Down, 0.0, Fit::Cover), [WHITE, BLUE]);
+    assert_eq!(seen(Flip::Both, 0.0, Fit::Cover), [BLUE, WHITE]);
+    // It is turned after that.
+    assert_eq!(seen(Flip::Across, 180.0, Fit::Cover), [WHITE, BLUE]);
+}
+
+#[test]
+fn what_is_top_becomes_bottom() {
+    let place = [0.0, 0.0, 360.0, 360.0];
+    let seen = |flip| {
+        // Turned by a quarter, its white half is at the top.
+        let mut film = film("film", "still.png", place);
+        (film.flip, film.place.as_mut().unwrap().turn) = (flip, 90.0);
+        let still = still(&[film]).0;
+        [still.pixel(180, 90), still.pixel(180, 270)]
+    };
+    assert_eq!(seen(Flip::None), [WHITE, BLUE]);
+    assert_eq!(seen(Flip::Across), [BLUE, WHITE]);
+    assert_eq!(seen(Flip::Down), [WHITE, BLUE]);
+}
+
+/// The box around all that is lit in the first screen.
+fn around(still: &Still) -> [u32; 4] {
+    let lit = lit(still, [0, 0, 860, 360]);
+    let side = |at: usize| lit.iter().map(move |(point, _)| point[at]);
+    [
+        side(0).min().unwrap(),
+        side(1).min().unwrap(),
+        side(0).max().unwrap(),
+        side(1).max().unwrap(),
+    ]
+}
+
+/// Letters lie where the words say, which is not in the middle. In a mirror they are on the other side.
+#[test]
+fn letters_are_mirrored_with_all_of_their_place() {
+    let seen = |flip| {
+        let mut words = text("slovo", "LA", [0.0, 0.0, 860.0, 360.0]);
+        words.flip = flip;
+        let (_one, card) = card();
+        let media = media();
+        let mut look = look();
+        let style = look.styles.get_mut("nadpis").unwrap();
+        (style.across, style.down) = (wall_core::Across::Left, wall_core::Down::Top);
+        let mut stills = Stills::new(&card, &hall(), media.path(), &fonts()).unwrap();
+        stills.take(&scene(&[words]), &look).unwrap().0
+    };
+    let usual = seen(Flip::None);
+    let [left, top, right, bottom] = around(&usual);
+    assert!(right < 430 && bottom < 180, "{right} {bottom}");
+    let near = |found: [u32; 4], wanted: [u32; 4]| {
+        let is_near = found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 1);
+        assert!(is_near, "{found:?} and not {wanted:?}");
+    };
+    let across = seen(Flip::Across);
+    near(around(&across), [859 - right, top, 859 - left, bottom]);
+    near(
+        around(&seen(Flip::Down)),
+        [left, 359 - bottom, right, 359 - top],
+    );
+    // The long foot of the L goes the other way now: it is the last letter, and its stem is on the right.
+    let stem = |still: &Still, x: u32| lit(still, [x, top, 8, bottom - top]).len();
+    assert!(stem(&across, 859 - left - 8) > stem(&across, 859 - right));
+}
+
+#[test]
+fn a_mask_says_where_an_element_is_seen() {
+    let one = [0.0, 0.0, 860.0, 360.0];
+    let seen = |how: &dyn Fn(&mut Element)| {
+        let mut red = colour("červená", RED, one);
+        red.mask = Some(Mask {
+            file: "half.png".into(),
+            fit: Fit::Cover,
+            inverted: false,
+        });
+        how(&mut red);
+        let (still, troubles) = still(&[colour("dole", GREEN, ALL), red]);
+        assert!(troubles.is_empty(), "{troubles:?}");
+        still
+    };
+    assert_eq!(quarters(&seen(&|_| {})), [RED, GREEN]);
+    let inverted = |red: &mut Element| red.mask.as_mut().unwrap().inverted = true;
+    assert_eq!(quarters(&seen(&inverted)), [GREEN, RED]);
+    assert_eq!(
+        quarters(&seen(&|red| red.flip = Flip::Across)),
+        [GREEN, RED]
+    );
+    let turned = |red: &mut Element| red.place.as_mut().unwrap().turn = 180.0;
+    assert_eq!(quarters(&seen(&turned)), [GREEN, RED]);
+    // All of the mask is twice as wide as high, so beside it there is nothing of the element.
+    let whole = seen(&|red| red.mask.as_mut().unwrap().fit = Fit::Whole);
+    // Its two halves go into each other over the width of one of its points.
+    let row = [60, 80, 400, 460, 800].map(|x| whole.pixel(x, 180));
+    assert_eq!(row, [GREEN, RED, RED, GREEN, GREEN]);
+}
+
+/// It lies over the place of the letters, and not over what they cover of it.
+#[test]
+fn a_mask_over_letters_lies_over_all_of_their_place() {
+    let place = [0.0, 0.0, 860.0, 360.0];
+    let seen = |turn: f32, mask: bool| {
+        let mut words = text("slovo", "MMMMMM", place);
+        words.place.as_mut().unwrap().turn = turn;
+        words.mask = mask.then(|| Mask {
+            file: "half.png".into(),
+            fit: Fit::Cover,
+            inverted: false,
+        });
+        around(&still(&[words]).0)
+    };
+    let [left, top, right, bottom] = seen(0.0, false);
+    assert!(left < 400 && right > 460, "{left} {right}");
+    let [its, _, end, _] = seen(0.0, true);
+    // The black half begins at 430, and a point of the mask is 27 wide.
+    assert!(its == left && (430..=457).contains(&end), "{its} {end}");
+    let [its, high, end, low] = seen(180.0, true);
+    assert!(
+        (402..=430).contains(&its) && end.abs_diff(right) <= 1,
+        "{its} {end}"
+    );
+    assert!(high.abs_diff(359 - bottom) <= 1 && low.abs_diff(359 - top) <= 1);
+}
+
+#[test]
+fn without_its_mask_an_element_is_not_seen_and_that_is_told() {
+    let mut red = colour("červená", RED, ALL);
+    red.mask = Some(Mask {
+        file: "nie je.png".into(),
+        fit: Fit::Cover,
+        inverted: false,
+    });
+    let (still, troubles) = still(&[colour("dole", GREEN, ALL), red]);
+    assert_eq!(still.pixel(400, 200), GREEN);
+    assert!(
+        matches!(&troubles[..], [one] if one.starts_with("červená: ")),
+        "{troubles:?}"
+    );
+}
+
+#[test]
+fn a_gradient_goes_from_one_colour_to_the_other() {
+    let seen = |turn, round| {
+        let gradient = Gradient {
+            from: Colour([255, 0, 0]),
+            to: Colour([0, 0, 255]),
+            turn,
+            round,
+        };
+        let one = element(
+            "prechod",
+            Source::Gradient(gradient),
+            [0.0, 0.0, 860.0, 360.0],
+        );
+        let (still, troubles) = still(&[one]);
+        assert!(troubles.is_empty(), "{troubles:?}");
+        still
+    };
+    let across = seen(0.0, false);
+    near(across.pixel(4, 180), [254, 0, 1, 255], 2);
+    near(across.pixel(430, 20), [128, 0, 128, 255], 2);
+    near(across.pixel(855, 180), [1, 0, 254, 255], 2);
+    let down = seen(90.0, false);
+    near(down.pixel(20, 90), [191, 0, 64, 255], 2);
+    near(down.pixel(800, 270), [64, 0, 191, 255], 2);
+    let round = seen(0.0, true);
+    near(round.pixel(430, 180), [255, 0, 0, 255], 3);
+    near(round.pixel(645, 180), [128, 0, 128, 255], 2);
+    near(round.pixel(855, 180), [3, 0, 252, 255], 3);
+}
+
+/// Two of the same shape, one after the other and both at once: each has its own colours.
+#[test]
+fn several_gradients_do_not_take_each_other_s_colours() {
+    let plain = |colour| Gradient {
+        from: Colour(colour),
+        to: Colour(colour),
+        turn: 0.0,
+        round: false,
+    };
+    let one = |name: &str, colour, left| {
+        let place = [left, 0.0, 430.0, 360.0];
+        element(name, Source::Gradient(plain(colour)), place)
+    };
+    let (_one, card) = card();
+    let media = media();
+    let mut stills = Stills::new(&card, &hall(), media.path(), &fonts()).unwrap();
+    let mut take =
+        |elements: &[Element]| quarters(&stills.take(&scene(elements), &look()).unwrap().0);
+    let (red, green, blue) = ([255, 0, 0], [0, 255, 0], [0, 0, 255]);
+    assert_eq!(
+        take(&[one("a", red, 0.0), one("b", green, 430.0)]),
+        [RED, GREEN]
+    );
+    assert_eq!(
+        take(&[one("a", blue, 0.0), one("b", red, 430.0)]),
+        [BLUE, RED]
+    );
+    assert_eq!(take(&[one("b", green, 430.0)]), [BLACK, GREEN]);
+    assert_eq!(
+        take(&[one("a", red, 0.0), one("b", blue, 430.0)]),
+        [RED, BLUE]
+    );
+}
+
+/// What is under both is seen through the change as it is through each of them.
+#[test]
+fn a_change_between_two_that_mix_has_no_dark_middle() {
+    let (_one, card) = card();
+    let media = media();
+    let mut live = Live::new(&card, media.path());
+    let scene_of = |colours: [u8; 4], blend| {
+        let mut above = colour("hore", colours, ALL);
+        above.blend = blend;
+        scene(&[colour("dole", [60, 60, 60, 255], ALL), above])
+    };
+    live.go(scene_of([200, 0, 0, 255], Blend::Lighten), 0.0);
+    near(live.draw(2.0).pixel(400, 200), [200, 60, 60, 255], 1);
+    live.go(scene_of([0, 200, 0, 255], Blend::Lighten), 2.0);
+    near(live.draw(2.5).pixel(400, 200), [100, 100, 60, 255], 2);
+    near(live.draw(4.0).pixel(400, 200), [60, 200, 60, 255], 1);
+    // One that does something else comes over the one that goes.
+    live.go(scene_of([0, 0, 200, 255], Blend::Over), 4.0);
+    near(live.draw(4.5).pixel(400, 200), [30, 50, 130, 255], 2);
+    near(live.draw(6.0).pixel(400, 200), [0, 0, 200, 255], 1);
 }

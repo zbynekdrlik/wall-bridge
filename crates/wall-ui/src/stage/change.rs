@@ -389,7 +389,7 @@ pub fn add_part(stage: &mut Layout, at: usize) -> Option<Id> {
     let on = names().find(|name| !is_on(name)).or(names().next());
     let part = Part {
         on: on.cloned().into_iter().collect(),
-        place: None,
+        ..Part::default()
     };
     let parts = &mut stage.arrangements[at].parts;
     parts.push(part);

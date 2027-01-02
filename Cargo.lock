@@ -994,8 +994,8 @@ dependencies = [
 
 [[package]]
 name = "film-source"
-version = "2.20.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
+version = "2.22.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.22.0#1fdcc725bb167e3b1b4a915d9a448fa56237e874"
 dependencies = [
  "image",
  "tracing",
@@ -1419,8 +1419,8 @@ dependencies = [
 
 [[package]]
 name = "gpu-card"
-version = "2.20.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
+version = "2.22.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.22.0#1fdcc725bb167e3b1b4a915d9a448fa56237e874"
 dependencies = [
  "png",
  "pollster",
@@ -2039,8 +2039,8 @@ checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
 
 [[package]]
 name = "layers"
-version = "2.20.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
+version = "2.22.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.22.0#1fdcc725bb167e3b1b4a915d9a448fa56237e874"
 dependencies = [
  "bytemuck",
  "thiserror 2.0.21",
@@ -2184,8 +2184,8 @@ dependencies = [
 
 [[package]]
 name = "lettering"
-version = "2.20.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
+version = "2.22.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.22.0#1fdcc725bb167e3b1b4a915d9a448fa56237e874"
 dependencies = [
  "half",
  "harfrust",
@@ -2482,8 +2482,8 @@ dependencies = [
 
 [[package]]
 name = "ndi-stream"
-version = "2.20.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
+version = "2.22.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.22.0#1fdcc725bb167e3b1b4a915d9a448fa56237e874"
 dependencies = [
  "grafton-ndi",
  "libloading 0.9.1",
@@ -3230,8 +3230,8 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rig-service"
-version = "2.20.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
+version = "2.22.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.22.0#1fdcc725bb167e3b1b4a915d9a448fa56237e874"
 dependencies = [
  "serde",
  "serde_json",
@@ -3919,8 +3919,8 @@ dependencies = [
 
 [[package]]
 name = "spout-in"
-version = "2.20.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
+version = "2.22.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.22.0#1fdcc725bb167e3b1b4a915d9a448fa56237e874"
 dependencies = [
  "spout-names",
  "thiserror 2.0.21",
@@ -3931,8 +3931,8 @@ dependencies = [
 
 [[package]]
 name = "spout-names"
-version = "2.20.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
+version = "2.22.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.22.0#1fdcc725bb167e3b1b4a915d9a448fa56237e874"
 dependencies = [
  "thiserror 2.0.21",
  "windows",
@@ -3940,8 +3940,8 @@ dependencies = [
 
 [[package]]
 name = "spout-out"
-version = "2.20.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.20.0#38cbe5e4d164098eac6719bbb92ce4db73eaacf1"
+version = "2.22.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.22.0#1fdcc725bb167e3b1b4a915d9a448fa56237e874"
 dependencies = [
  "cc",
  "spout-names",
@@ -5373,8 +5373,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-https"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
 dependencies = [
  "axum",
  "bytes",
@@ -5391,18 +5391,29 @@ dependencies = [
  "tower-service",
  "tracing",
  "windows",
+ "wstack-keep",
  "x509-parser",
 ]
 
 [[package]]
 name = "wstack-install"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
+
+[[package]]
+name = "wstack-keep"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "wstack-look"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
 dependencies = [
  "js-sys",
  "leptos",
@@ -5412,16 +5423,16 @@ dependencies = [
 
 [[package]]
 name = "wstack-page"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
 dependencies = [
  "axum",
 ]
 
 [[package]]
 name = "wstack-state"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
 dependencies = [
  "aide",
  "axum",
@@ -5442,8 +5453,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-tray"
-version = "0.31.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.31.0#4c63daf7187aa12c5ad3565fce9c71345b624f8e"
+version = "0.40.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.40.0#830c37387e447ab953c201f5f8cbf14b4d6fec8f"
 dependencies = [
  "arboard",
  "gtk",

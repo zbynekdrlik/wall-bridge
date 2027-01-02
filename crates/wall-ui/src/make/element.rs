@@ -1,6 +1,7 @@
 //! One element of a scene: what it is, where it lies, how it looks and when it is there.
 
 use super::change::{self, Lies, arrange, centre, fill, grow, lie, lies, seen, show_on};
+use super::effect::{BlendOf, ColourOf, FlipOf, MaskOf};
 use super::letters::ShadowOf;
 use super::{Here, kind};
 use crate::draft::Spot;
@@ -20,14 +21,14 @@ const PART: f32 = 100.0;
 
 /// An element at its place in its scene. It may be gone already.
 #[derive(Clone, Copy)]
-struct One {
+pub struct One {
     here: Here,
     scene: StoredValue<String>,
     at: usize,
 }
 
 impl One {
-    fn of<V>(self, what: impl Fn(&Element) -> V + Send + Sync + 'static) -> Memo<V>
+    pub fn of<V>(self, what: impl Fn(&Element) -> V + Send + Sync + 'static) -> Memo<V>
     where
         V: Default + PartialEq + Send + Sync + 'static,
     {
@@ -41,7 +42,7 @@ impl One {
     }
 
     /// One step until `end`.
-    fn touch(self, how: impl FnOnce(&mut Element)) {
+    pub fn touch(self, how: impl FnOnce(&mut Element)) {
         let Some(key) = self.scene.try_get_value() else {
             return;
         };
@@ -52,13 +53,18 @@ impl One {
         });
     }
 
-    fn end(self) {
+    pub fn end(self) {
         self.here.edit.end();
     }
 
-    fn change(self, how: impl FnOnce(&mut Element)) {
+    pub fn change(self, how: impl FnOnce(&mut Element)) {
         self.touch(how);
         self.end();
+    }
+
+    /// The films and stills that are there.
+    pub fn media(self) -> Memo<Option<Vec<String>>> {
+        self.here.page.of(|state| Some(state.media.clone()))
     }
 
     /// Something that is so or not.
@@ -139,7 +145,7 @@ fn What(one: One) -> impl IntoView {
         match source.get_untracked()? {
             Source::File(_) | Source::FilmOf(_) => Some(view! { <Film one /> }.into_any()),
             Source::Text(_) => Some(view! { <Text one /> }.into_any()),
-            Source::Colour(_) => Some(view! { <Plain one /> }.into_any()),
+            Source::Colour(_) | Source::Gradient(_) => Some(view! { <ColourOf one /> }.into_any()),
             Source::Live(_) => Some(view! { <Live one /> }.into_any()),
             Source::Words(_) => Some(view! { <Spoken one /> }.into_any()),
         }
@@ -213,7 +219,7 @@ fn Film(one: One) -> impl IntoView {
             .collect::<Vec<_>>()
     });
     let has_others = Memo::new(move |_| others.with(|others| others.len() > 1));
-    let media = one.here.page.of(|state| Some(state.media.clone()));
+    let media = one.media();
     let set_of = move |of: String| {
         let first = media.get_untracked().and_then(|all| all.first().cloned());
         one.change(|one| {
@@ -279,22 +285,6 @@ fn Text(one: One) -> impl IntoView {
             </label>
         }
         .into_any(),
-    }
-}
-
-#[component]
-fn Plain(one: One) -> impl IntoView {
-    let colour = one.of(|one| match one.source {
-        Source::Colour(Colour(colour)) => colour,
-        _ => [0; 3],
-    });
-    view! {
-        <Pick
-            name="Farba"
-            value=Signal::derive(move || Colour(colour.get()))
-            set=move |to| one.touch(|one| one.source = Source::Colour(to))
-            end=move || one.end()
-        />
     }
 }
 
@@ -545,6 +535,10 @@ fn Paint(one: One) -> impl IntoView {
         )
     });
     let fit = one.of(|one| one.fit);
+    let flip = one.of(|one| one.flip);
+    let hue = one.of(|one| one.paint.hue.rem_euclid(360.0).round());
+    // A file can turn each of the three by its own.
+    let invert = one.of(|one| (one.paint.invert.into_iter().fold(0.0, f32::max) * PART).round());
     let blur = one.of(|one| one.paint.blur);
     let soft = one.of(|one| one.paint.soft);
     let tint = one.of(|one| one.paint.tint);
@@ -564,9 +558,29 @@ fn Paint(one: One) -> impl IntoView {
             <Choose name="Tvar obrazu" all=FITS value=fit set=move |fit| one.change(|one| one.fit = fit) />
         </Show>
         {one.part("Vidno", 100.0, |one| &mut one.paint.share)}
+        <BlendOf one />
+        <FlipOf value=flip set=move |flip| one.change(|one| one.flip = flip) />
+        <MaskOf one />
+        <h3>"Farby"</h3>
         {one.part("Jas", 200.0, |one| &mut one.paint.brightness)}
         {one.part("Kontrast", 200.0, |one| &mut one.paint.contrast)}
         {one.part("Farebnosť", 200.0, |one| &mut one.paint.saturation)}
+        <Slide
+            name="Odtieň"
+            value=hue
+            most=360.0
+            unit="°"
+            set=move |to| one.touch(|one| one.paint.hue = to)
+            end=move || one.end()
+        />
+        <Slide
+            name="Opačné farby"
+            value=invert
+            most=100.0
+            unit="%"
+            set=move |to| one.touch(|one| one.paint.invert = [to / PART; 3])
+            end=move || one.end()
+        />
         <div class="numbers">
             <Number
                 name="Rozmazanie"
