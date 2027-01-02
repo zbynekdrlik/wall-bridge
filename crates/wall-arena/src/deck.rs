@@ -185,11 +185,10 @@ pub fn column<'a>(deck: Node<'a, '_>, group: Option<usize>, index: usize) -> Opt
 }
 
 /// The effects over all of it that change how it looks.
-pub fn over_all<'a>(composition: Node<'a, '_>) -> Vec<&'a str> {
+pub fn over_all<'a, 'i>(composition: Node<'a, 'i>) -> Vec<Effect<'a, 'i>> {
     let all = child(composition, "VideoTrack").map(effects);
-    let kinds = all.into_iter().flatten().map(|effect| effect.kind);
-    kinds
-        .filter(|kind| !["TransformEffect", "ScreenLayerTransform"].contains(kind))
+    let all = all.into_iter().flatten();
+    all.filter(|effect| !["TransformEffect", "ScreenLayerTransform"].contains(&effect.kind))
         .collect()
 }
 

@@ -258,3 +258,25 @@ fn outputs_go_on_when_only_their_colours_are_changed() {
         .outputs
         .push(stage.outputs[0].clone())));
 }
+
+#[test]
+fn a_picture_that_became_darker_before_its_output_is_as_dark_when_the_output_does_it() {
+    let screen = tone([-0.2, 0.5, 0.1, 0.0, -0.05]);
+    for (times, more) in [(0.85, 0.0), (0.5, 0.25), (1.125, -0.125)] {
+        let both = steps(Tone::default(), screen.after(times, more));
+        for grey in GREYS {
+            let before = f32::from(grey) * times + 255.0 * more;
+            let wanted = after(&steps(Tone::default(), screen), before.round() as u8);
+            near(
+                after(&both, grey),
+                wanted,
+                &format!("{times} {more} {grey}"),
+            );
+        }
+    }
+    // It stays a number that an output can have.
+    let usual = Tone::default();
+    assert_eq!(usual.after(5.0, 0.0), tone([1.0, 0.0, 0.0, 0.0, 0.0]));
+    assert_eq!(usual.after(1.0, -1.5), tone([-0.75, 1.0, 0.0, 0.0, 0.0]));
+    assert_eq!(usual.after(0.5, 0.5), tone([1.0, 0.0, 0.0, 0.0, 0.0]));
+}

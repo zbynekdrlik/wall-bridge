@@ -98,10 +98,15 @@ fn composition() -> String {
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?><Composition>
         <CompositionInfo width="{width}" height="{height}"><DeckInfo name="Nedeľa"/><DeckInfo name="Leto"/>
-        </CompositionInfo>{}<Deck>{}</Deck><Deck>{}</Deck></Composition>"#,
+        </CompositionInfo>{}<Deck>{}</Deck><Deck>{}</Deck>{}</Composition>"#,
         ["Pozadie", "Text", "Kamera"].map(layer).concat(),
         sunday.concat(),
         summer.concat(),
+        // All of it is darker, as in the hall.
+        format_args!(
+            r#"<VideoTrack><RenderPass><RenderPass type="BrightnessContrast">{}</RenderPass></RenderPass></VideoTrack>"#,
+            params(&[set("Contrast", -0.25)])
+        ),
     )
 }
 

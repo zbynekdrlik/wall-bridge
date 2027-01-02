@@ -303,9 +303,8 @@ fn one(mut seen: Seen, effect: &Effect, troubles: &mut Troubles) -> Seen {
             paint.saturation = (paint.saturation * saturation(of("Saturation", 0.5))).min(MOST);
         }
         "BrightnessContrast" => {
-            let [contrast, more] = [of("Contrast", 0.0), of("Brightness", 0.0)];
-            let steep = 1.0 + contrast.min(0.0) + 5.0 * contrast.max(0.0);
-            bright(paint, steep, more * steep);
+            let [times, more] = lighter(node);
+            bright(paint, times, more);
         }
         "Colorize" => colorize(&mut seen, node, troubles),
         "Blur" => {
@@ -602,6 +601,24 @@ fn colorize(seen: &mut Seen, node: Node, troubles: &mut Troubles) {
         seen.moves.extend(ink.hue(Of::TintHue));
     }
     bright(&mut seen.paint, by, 0.0);
+}
+
+/// A `BrightnessContrast`: how many times itself every number of the picture becomes, and how much more.
+fn lighter(node: Node) -> [f32; 2] {
+    let [contrast, more] = ["Contrast", "Brightness"].map(|name| number(node, name).unwrap_or(0.0));
+    let steep = 1.0 + contrast.min(0.0) + 5.0 * contrast.max(0.0);
+    [steep, more * steep]
+}
+
+/// The same for an effect over all of a composition. None when it does something else.
+pub fn over_all(effect: &Effect) -> Option<[f32; 2]> {
+    let share = effect.share.and_then(|one| number(one, "Opacity"));
+    let share = share.unwrap_or(1.0);
+    let is_it = effect.kind == "BrightnessContrast" && effect.mode.is_none();
+    is_it.then(|| {
+        let [times, more] = lighter(effect.node);
+        [1.0 + share * (times - 1.0), share * more]
+    })
 }
 
 /// Every number of the picture becomes so many times itself and so much more, after what it became

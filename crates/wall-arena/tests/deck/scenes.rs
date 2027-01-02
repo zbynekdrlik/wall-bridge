@@ -276,25 +276,35 @@ fn what_others_show_or_what_goes_on_alone_is_a_layer_of_its_own() {
     assert_eq!(read.notes, [format!("{lost}: vrstva „f“")]);
 }
 
-/// An effect over all of it is for all decks, so a show of one of them only says that there was one.
+/// The hall has one for all of its decks, and who sees a deck here sees it as light as it was there.
 #[test]
-fn an_effect_over_all_of_the_composition_is_told() {
+fn the_light_over_all_of_the_composition_comes_with_every_deck() {
     let text = composition(&[], &[Layer::new("a", None)], &[], &[film([0, 0], "film")]);
     let over = |effects: &[String]| {
         let track = format!(
             "<VideoTrack><RenderPass>{}</RenderPass></VideoTrack>",
             effects.concat()
         );
-        read(&text.replace("</Composition>", &format!("{track}</Composition>"))).notes
+        let read = read(&text.replace("</Composition>", &format!("{track}</Composition>")));
+        (read.light, read.notes)
     };
     let off = params(&[set("Bypassed", 1)]);
     let off = effect("Vignette", 1.0, &[]).replacen("<Params>", &format!("{off}<Params>"), 1);
     // What only says where it goes changes nothing of how it looks.
     let plain = [pass("TransformEffect", &[]), onto(&["5"], 4), off];
-    assert_eq!(over(&plain), [""; 0]);
-    let darker = effect("BrightnessContrast", 1.0, &[set("Contrast", -0.15)]);
-    let told = "v Arene má celý obraz ešte efekt, tu sa jas a farby dajú nastaviť výstupu: BrightnessContrast";
-    assert_eq!(over(&[plain.concat(), darker]), [told]);
+    assert_eq!(over(&plain), ([1.0, 0.0], vec![]));
+    let darker = |share| effect("BrightnessContrast", share, &[set("Contrast", -0.25)]);
+    assert_eq!(over(&[plain.concat(), darker(1.0)]), ([0.75, 0.0], vec![]));
+    assert_eq!(over(&[darker(0.5)]), ([0.875, 0.0], vec![]));
+    let numbers = [set("Contrast", -0.5), set("Brightness", 0.25)];
+    let lighter = effect("BrightnessContrast", 0.5, &numbers);
+    assert_eq!(over(&[lighter, darker(1.0)]), ([0.5625, 0.046875], vec![]));
+    let told = "v Arene má celý obraz ešte efekt, je bez neho: Vignette";
+    let round = effect("Vignette", 1.0, &[]);
+    assert_eq!(
+        over(&[round, darker(1.0)]),
+        ([0.75, 0.0], vec![told.into()])
+    );
 }
 
 #[test]

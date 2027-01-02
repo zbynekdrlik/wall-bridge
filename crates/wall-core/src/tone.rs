@@ -55,6 +55,24 @@ impl Tone {
         *self == Tone::USUAL
     }
 
+    /// The tone of an output whose picture has become so many times as light and got so much more before it
+    /// comes there.
+    pub fn after(self, times: f32, more: f32) -> Tone {
+        // What came to all of it is less contrast of a lighter picture.
+        let less = 1.0 - 2.0 * more * self.brightness;
+        if less <= 0.0 {
+            return Tone {
+                brightness: 2.0,
+                ..self
+            };
+        }
+        Tone {
+            brightness: (times * self.brightness / less).clamp(0.0, 2.0),
+            contrast: (self.contrast * less).clamp(0.0, 2.0),
+            ..self
+        }
+    }
+
     /// Whether these are numbers that Arena can have too.
     pub(crate) fn is_right(&self) -> bool {
         let by = [self.brightness, self.contrast];

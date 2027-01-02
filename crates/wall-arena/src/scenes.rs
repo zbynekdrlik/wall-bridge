@@ -5,7 +5,7 @@
 //! behind all that is on the panels: nobody sees where it was.
 
 use crate::ArenaError;
-use crate::chain::{Seen, Troubles, is_under, longer, named, through};
+use crate::chain::{self, Seen, Troubles, is_under, longer, named, through};
 use crate::deck::{self, Clip, Effect, Group};
 use crate::place::{Lay, Shift};
 use crate::preset::Slices;
@@ -30,6 +30,8 @@ pub struct Deck {
     pub name: String,
     /// How many points the composition had.
     pub size: [f32; 2],
+    /// What it does with all of its picture: how many times itself every number becomes, and how much more.
+    pub light: [f32; 2],
     /// Its elements name their letters, which are in `letters` until somebody has the fonts.
     pub show: Show,
     pub letters: BTreeMap<String, Letters>,
@@ -89,9 +91,15 @@ pub fn deck(
     let layers = deck::layers(composition);
     let clips = deck::clips(node);
     let mut notes = Notes::default();
-    for kind in deck::over_all(composition) {
-        let what = "v Arene má celý obraz ešte efekt, tu sa jas a farby dajú nastaviť výstupu";
-        notes.say(what, kind.into());
+    let mut light = [1.0, 0.0];
+    for effect in deck::over_all(composition) {
+        match chain::over_all(&effect) {
+            Some([times, more]) => light = [light[0] * times, light[1] * times + more],
+            None => notes.say(
+                "v Arene má celý obraz ešte efekt, je bez neho",
+                effect.kind.into(),
+            ),
+        }
     }
     let shown = clips.iter();
     let shown = shown.filter_map(|clip| Some((clip.layer, routers(clip)?)));
@@ -171,6 +179,7 @@ pub fn deck(
     Ok(Deck {
         name: names.get(index).copied().unwrap_or_default().into(),
         size: canvas,
+        light,
         show,
         letters: reading.letters,
         films: reading.films,

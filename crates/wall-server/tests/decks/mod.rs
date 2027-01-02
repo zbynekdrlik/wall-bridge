@@ -168,7 +168,11 @@ fn a_deck_stands_on_the_stage_of_its_preset() {
     let panels = told["stage"]["panel"].as_array().unwrap();
     let names: Vec<&Value> = panels.iter().map(|one| &one["name"]).collect();
     assert_eq!(names, ["diel 1", "diel 2"]);
-    assert_eq!(told["stage"]["output"][0]["name"], "LED");
+    let output = &told["stage"]["output"][0];
+    assert_eq!(
+        (&output["name"], &output["tone"]),
+        (&json!("LED"), &json!({"brightness": 0.75}))
+    );
     let notes = told["notes"].as_array().unwrap();
     let wanted = "výstup „LED“ išiel cez „DeckLink_SDI 8“, jeho rozmer v súbore nie je";
     assert!(notes.iter().any(|one| one == wanted), "{notes:?}");
@@ -221,12 +225,19 @@ fn a_deck_has_the_stage_of_the_hall_only_when_it_is_as_large_and_shows_all_as_it
         server.end();
         fs::remove_dir_all(dir.path().join("shows/leto")).unwrap();
         fs::remove_file(dir.path().join("shows.toml")).unwrap();
+        let output = &stage["output"][0];
         (
             stage["panel"][0]["name"].clone(),
-            stage["output"][0]["size"].clone(),
+            output["size"].clone(),
+            output["tone"].clone(),
         )
     };
     let size = json!([2580, 360]);
-    assert_eq!(stage(""), (json!("jediný"), size.clone()));
-    assert_eq!(stage("map = [0, 0, 100, 100]\n"), (json!("plocha"), size));
+    let plain = (json!("jediný"), size.clone(), Value::Null);
+    assert_eq!(stage(""), plain);
+    let darker = json!({"brightness": 0.75});
+    assert_eq!(
+        stage("map = [0, 0, 100, 100]\n"),
+        (json!("plocha"), size, darker)
+    );
 }

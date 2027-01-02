@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::{info, warn};
 use wall_api::{ArenaDeck, ArenaHas, FromArena};
-use wall_arena::{ArenaError, Letters, Slices};
+use wall_arena::{ArenaError, Deck, Letters, Slices};
 use wall_core::{Element, LARGEST, Layout, Output, Source, Style, Tone};
 
 const COMPOSITIONS: (&str, &str) = ("Compositions", "avc");
@@ -39,6 +39,14 @@ fn one_screen(size: [f32; 2]) -> Layout {
         overview: true,
         tone: Tone::USUAL,
     }];
+    stage
+}
+
+/// What the composition does with all of its picture is done by the outputs.
+fn as_light(mut stage: Layout, [times, more]: [f32; 2]) -> Layout {
+    for output in &mut stage.outputs {
+        output.tone = output.tone.after(times, more);
+    }
     stage
 }
 
@@ -158,16 +166,23 @@ impl Arena {
             let deck = wall_arena::deck(&text, from.deck, &slices, stage);
             deck.map_err(|why| unfit(&from.composition, why))
         };
+        // Such a stage has been made as light as it has to be.
+        let same = Layout::clone(&like.now().stage);
+        let is_same =
+            |deck: &Deck| same.size == deck.size && same.panels.iter().all(|one| one.map.is_none());
         let (mut deck, stage) = match stage {
-            Some(stage) => (read(Some(&stage))?, stage),
-            None => {
-                let deck = read(None)?;
-                let same = Layout::clone(&like.now().stage);
-                let is_same =
-                    same.size == deck.size && same.panels.iter().all(|one| one.map.is_none());
-                let stage = if is_same { same } else { one_screen(deck.size) };
+            Some(stage) => {
+                let deck = read(Some(&stage))?;
+                let stage = as_light(stage, deck.light);
                 (deck, stage)
             }
+            None => match read(None)? {
+                deck if is_same(&deck) => (deck, same),
+                deck => {
+                    let stage = as_light(one_screen(deck.size), deck.light);
+                    (deck, stage)
+                }
+            },
         };
         let (names, films) = self.films(&deck.films, &mut notes);
         let faces = self.letters(&mut deck, like, &mut notes);
