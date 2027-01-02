@@ -33,6 +33,7 @@ fn name(of: Of) -> &'static str {
         Of::GradientTurn => "Smer prechodu farieb",
         Of::ShadowTurn => "Smer tieňa",
         Of::ShadowHue => "Odtieň tieňa",
+        Of::SecondShadowHue => "Odtieň druhého tieňa",
         Of::Bloom => "Žiara",
     }
 }
@@ -59,9 +60,13 @@ fn usual(of: Of) -> Move {
         Of::Brightness | Of::Contrast | Of::Saturation | Of::Bloom => (0.5, 1.0, How::Back),
         Of::Blur => (0.0, 20.0, How::Back),
         Of::Invert => (0.0, 1.0, How::Back),
-        Of::Turn | Of::Hue | Of::TintHue | Of::GradientTurn | Of::ShadowTurn | Of::ShadowHue => {
-            (0.0, 360.0, How::Again)
-        }
+        Of::Turn
+        | Of::Hue
+        | Of::TintHue
+        | Of::GradientTurn
+        | Of::ShadowTurn
+        | Of::ShadowHue
+        | Of::SecondShadowHue => (0.0, 360.0, How::Again),
     };
     Move {
         of,
@@ -82,6 +87,7 @@ fn can(element: &Element, of: Of) -> bool {
         Of::TintHue => element.paint.tint.is_some(),
         Of::GradientTurn => matches!(element.source, Source::Gradient(_)),
         Of::ShadowTurn | Of::ShadowHue => element.paint.shadow.is_some() || has_letters,
+        Of::SecondShadowHue => element.paint.second_shadow.is_some(),
         Of::Bloom => element.paint.bloom.is_some(),
         _ => true,
     }
@@ -309,7 +315,7 @@ fn Path(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wall_core::{Colour, Gradient, Look, Place, Scene};
+    use wall_core::{Colour, Gradient, Look, Place, Scene, Shadow};
 
     #[test]
     fn only_what_can_be_seen_is_offered() {
@@ -332,6 +338,15 @@ mod tests {
         assert_eq!(offered(&one), [Of::GradientTurn]);
         one.source = Source::Text("a".into());
         assert_eq!(offered(&one), [Of::ShadowTurn, Of::ShadowHue]);
+        one.source = Source::Colour(Colour([0; 3]));
+        one.paint.second_shadow = Some(Shadow {
+            right: 0.0,
+            down: 0.0,
+            blur: 9.0,
+            colour: Colour([0; 3]),
+            share: 1.0,
+        });
+        assert_eq!(offered(&one), [Of::SecondShadowHue]);
     }
 
     #[test]

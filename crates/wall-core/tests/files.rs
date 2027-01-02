@@ -220,7 +220,7 @@ place = [0.0, 1.0, 2.0, 3.0]
 blur = 4.0
 
 [[element.move]]
-of = "shadow_hue"
+of = "second_shadow_hue"
 from = 0.0
 to = 90.0
 time = 10.0

@@ -73,6 +73,8 @@ pub enum Of {
     ShadowTurn,
     /// Of the colour of its shadow, by so many degrees.
     ShadowHue,
+    /// Of the colour of its second shadow, by so many degrees.
+    SecondShadowHue,
 }
 
 /// What a move does when it has come to its end.
@@ -95,7 +97,7 @@ fn is_usual(how: &How) -> bool {
 
 impl Of {
     /// As the page offers them.
-    pub const ALL: [Of; 16] = [
+    pub const ALL: [Of; 17] = [
         Of::Share,
         Of::Size,
         Of::Right,
@@ -112,6 +114,7 @@ impl Of {
         Of::GradientTurn,
         Of::ShadowTurn,
         Of::ShadowHue,
+        Of::SecondShadowHue,
     ];
 
     /// The number says how many times, and not how much more.
@@ -215,7 +218,7 @@ impl Moved {
         }
     }
 
-    /// Its look now, without its shadow.
+    /// Its look now. Its first shadow is as it was, see [`Moved::shadow`].
     pub fn paint(&self, paint: &Paint) -> Paint {
         Paint {
             hue: paint.hue + self.get(Of::Hue),
@@ -228,6 +231,10 @@ impl Moved {
             bloom: paint.bloom.map(|bloom| Bloom {
                 share: bloom.share * self.get(Of::Bloom),
                 ..bloom
+            }),
+            second_shadow: paint.second_shadow.map(|shadow| Shadow {
+                colour: shadow.colour.turned(self.get(Of::SecondShadowHue)),
+                ..shadow
             }),
             ..paint.clone()
         }
@@ -380,6 +387,13 @@ mod tests {
 
     #[test]
     fn each_changes_what_it_says() {
+        let shadow = Shadow {
+            right: 4.0,
+            down: 0.0,
+            blur: 2.0,
+            colour: Colour([255, 0, 0]),
+            share: 0.5,
+        };
         let paint = Paint {
             hue: 10.0,
             invert: [0.1, 0.0, 0.5],
@@ -393,6 +407,7 @@ mod tests {
                 blur: 8.0,
                 share: 2.0,
             }),
+            second_shadow: Some(shadow),
             ..Paint::default()
         };
         let place = Place {
@@ -404,13 +419,6 @@ mod tests {
             to: Colour([255; 3]),
             turn: 90.0,
             round: false,
-        };
-        let shadow = Shadow {
-            right: 4.0,
-            down: 0.0,
-            blur: 2.0,
-            colour: Colour([255, 0, 0]),
-            share: 0.5,
         };
         let all = |moved: Moved| {
             let (
@@ -445,6 +453,7 @@ mod tests {
                 moved.gradient(&gradient).turn,
                 round(shadow.down),
                 f32::from(colour[1]),
+                f32::from(paint.second_shadow.unwrap().colour.0[1]),
                 // These nothing changes.
                 width,
                 height,
@@ -456,9 +465,9 @@ mod tests {
         };
         let usual = all(Moved::default());
         let first = [
-            1.0, 1.0, 1.0, 2.0, 5.0, 10.0, 0.1, 0.5, 0.5, 0.5, 3.0, 2.0, 0.0, 90.0, 0.0, 0.0,
+            1.0, 1.0, 1.0, 2.0, 5.0, 10.0, 0.1, 0.5, 0.5, 0.5, 3.0, 2.0, 0.0, 90.0, 0.0, 0.0, 0.0,
         ];
-        assert_eq!(usual[..16], first);
+        assert_eq!(usual[..17], first);
         for (at, of) in Of::ALL.into_iter().enumerate() {
             let by = match of {
                 Of::Invert => 0.25,
@@ -468,7 +477,7 @@ mod tests {
             let moved = Moved::at(&[one(of, [by, by], 1.0, How::Again)], 0.0);
             let mut meant = usual.clone();
             meant[at] = match of {
-                Of::TintHue | Of::ShadowHue => 255.0,
+                Of::TintHue | Of::ShadowHue | Of::SecondShadowHue => 255.0,
                 Of::ShadowTurn => 3.464,
                 _ if of.is_times() => usual[at] * 1.5,
                 _ => usual[at] + by,

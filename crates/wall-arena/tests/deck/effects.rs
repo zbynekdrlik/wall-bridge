@@ -442,7 +442,21 @@ fn a_shadow_falls_where_it_did() {
     let goes_round = of(&[moving("Angle", [0.0, 180.0], 3.0)]);
     let (element, notes) = with(&[of(&[]), goes_round]);
     assert!(element.moves.is_empty() && element.paint.second_shadow.is_some());
-    assert_eq!(notes, ["má druhý tieň, ktorý sa hýbe, prevzatý stojí"]);
+    assert_eq!(notes, ["má druhý tieň, ktorý chodí okolo, prevzatý stojí"]);
+    // Its colour goes round.
+    let hue = params(&[moving("Hue", [0.5, 0.75], 4.0)]);
+    let green = format!(r#"<ParamColor name="Color" value="{GREEN}">{hue}</ParamColor>"#);
+    let glows = effect("DropShadow", 1.0, &[green]);
+    let (element, notes) = with(&[of(&[]), glows]);
+    assert!(notes.is_empty(), "{notes:?}");
+    let [hue] = &element.moves[..] else {
+        panic!("{element:?}");
+    };
+    assert_eq!(
+        (hue.of, hue.to, hue.time),
+        (Of::SecondShadowHue, 150.0, 4.0)
+    );
+    is_near(hue.from, 60.0);
     let spreads = of(&[moving("Spread", [0.0, 0.01], 3.0), set("Distance", 0.1)]);
     assert_eq!(
         told(&[spreads]),

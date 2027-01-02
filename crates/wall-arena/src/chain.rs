@@ -480,17 +480,17 @@ fn shadow(seen: &mut Seen, node: Node, share: &Value, troubles: &mut Troubles) {
     };
     let turn = angle.moves(Of::ShadowTurn, |to| angle.rest() - to);
     let turn = turn.filter(|_| far.abs() >= 0.5);
-    let moves = ink.hue(Of::ShadowHue).into_iter().chain(turn);
     if is_second {
         seen.paint.second_shadow = Some(shadow);
-        let does_move = moves.count() > 0;
+        seen.moves.extend(ink.hue(Of::SecondShadowHue));
         note(
             troubles,
-            does_move.then_some("má druhý tieň, ktorý sa hýbe, prevzatý stojí"),
+            turn.map(|_| "má druhý tieň, ktorý chodí okolo, prevzatý stojí"),
         );
     } else {
         seen.paint.shadow = Some(shadow);
-        seen.moves.extend(moves);
+        seen.moves.extend(ink.hue(Of::ShadowHue));
+        seen.moves.extend(turn);
     }
 }
 
