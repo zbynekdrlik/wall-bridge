@@ -14,7 +14,7 @@ use std::sync::Arc;
 use tracing::{info, warn};
 use wall_api::{ArenaDeck, ArenaHas, FromArena};
 use wall_arena::{ArenaError, Letters, Slices};
-use wall_core::{Element, Layout, Source, Style};
+use wall_core::{Element, LARGEST, Layout, Output, Source, Style, Tone};
 
 const COMPOSITIONS: (&str, &str) = ("Compositions", "avc");
 const PRESETS: (&str, &str) = ("Presets/Advanced Output", "xml");
@@ -24,6 +24,22 @@ const NAMED: usize = 6;
 /// What a file of it is called, and why it cannot be used. For people.
 fn unfit(file: &str, why: ArenaError) -> SaveError {
     SaveError::Unfit(format!("{file}: {why}"))
+}
+
+/// A stage of one panel that goes out as large as it is, or as large as an output can be.
+fn one_screen(size: [f32; 2]) -> Layout {
+    let scale = (LARGEST as f32 / size[0].max(size[1])).min(1.0);
+    // A stream has an even number of points.
+    let half = size.map(|side| (side * scale / 2.0).round() as u32);
+    let mut stage = Layout::plain(size);
+    stage.panels[0].name = "plocha".into();
+    stage.outputs = vec![Output {
+        name: "stena".into(),
+        size: half.map(|half| 2 * half.max(1)),
+        overview: true,
+        tone: Tone::USUAL,
+    }];
+    stage
 }
 
 #[derive(Clone)]
@@ -119,7 +135,8 @@ impl Arena {
     }
 
     /// Makes a show out of a deck. Its films come after that, see [`Arena::bring`]. Without a preset it
-    /// stands on the stage of the show `like` when that has as many points as the composition.
+    /// stands on the stage of the show `like` when that has as many points as the composition, and else
+    /// on one screen.
     pub fn make(
         &self,
         from: &FromArena,
@@ -148,11 +165,7 @@ impl Arena {
                 let same = Layout::clone(&like.now().stage);
                 let is_same =
                     same.size == deck.size && same.panels.iter().all(|one| one.map.is_none());
-                let stage = if is_same {
-                    same
-                } else {
-                    Layout::plain(deck.size)
-                };
+                let stage = if is_same { same } else { one_screen(deck.size) };
                 (deck, stage)
             }
         };
@@ -372,6 +385,21 @@ fn stand(element: &mut Element, letters: &Letters, face: &Typeface) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_screen_goes_out_whole_and_even() {
+        for (size, goes) in [
+            ([1920.0, 1080.0], [1920, 1080]),
+            ([1001.0, 3.0], [1002, 4]),
+            ([0.4, 10.0], [2, 10]),
+            ([16384.0, 1000.0], [8192, 500]),
+            ([1000.0, 16384.0], [500, 8192]),
+        ] {
+            let stage = one_screen(size);
+            assert_eq!((stage.size, stage.outputs[0].size), (size, goes));
+            assert_eq!(stage.check(), []);
+        }
+    }
     use wall_core::{Across, Colour, Down, Fit, Mask, MaskBy, Place};
 
     fn letters(down: Down) -> Letters {
