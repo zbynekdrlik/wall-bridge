@@ -241,6 +241,18 @@ fn what_is_blurred_goes_beyond_its_picture_only_in_a_larger_frame() {
     assert!(!painted(&[open, effect("Saturation", 1.0, &[])]).spills);
 }
 
+/// Arena has only the picture in the frame then: what is beyond it does not come back in through the blur.
+#[test]
+fn what_is_larger_than_its_frame_is_cut_before_it_is_blurred() {
+    let large = pass("TransformEffect", &[set("Scale", 800)]);
+    for kind in ["Blur", "PixelBlur", "Bloom"] {
+        let (element, notes) = with(&[large.clone(), effect(kind, 1.0, &[])]);
+        assert_eq!(element.place, Some(Place::from([0.0, 0.0, 1000.0, 400.0])));
+        assert_eq!(element.crop, [0.1875, 0.25, 0.1875, 0.25], "{kind}");
+        assert!(!element.paint.spills && notes.is_empty(), "{kind}");
+    }
+}
+
 #[test]
 fn grids_grain_and_what_becomes_clear_are_taken_over() {
     let coarse = |across, down, step, width| {
