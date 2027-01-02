@@ -786,10 +786,10 @@ mod tests {
             place(&stage, Id::Photo).map(four),
             Some([1.0, 2.0, 30.0, 40.0])
         );
-        let with: Laying = stage.clone().into();
+        let with = stage.clone();
         remove(&mut stage, Id::Photo);
         assert_eq!(stage.backdrop, None);
-        let without: Laying = stage.into();
+        let without = stage;
         assert_eq!(with.still(&Id::Photo, &with), Some(Id::Photo));
         assert_eq!(without.still(&Id::Photo, &with), None);
         // Of an arrangement with fewer parts the last one is chosen.

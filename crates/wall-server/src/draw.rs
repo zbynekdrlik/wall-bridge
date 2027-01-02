@@ -177,7 +177,7 @@ fn work(
     let card = &tools.card;
     let mut layout = Arc::new(layout.drawn());
     // Not every picture of another program can go to another thread, so it is made here.
-    let mut drawing = Drawing::new(tools.wall(&layout)?, &layout, lines);
+    let mut drawing = Drawing::new(tools.wall(&layout)?, &layout, lines, news);
     loop {
         // The streams go on while it is drawn into another picture: who shows them keeps the last one for
         // the few that are missing.
@@ -197,9 +197,7 @@ fn work(
             let sending = thread::Builder::new()
                 .name("send".into())
                 .spawn_scoped(scope, move || send::run(&take, &streams, others))?;
-            let drawn = drawing.go_on(card, &ring, &cut, orders, lines, news, |going| {
-                give.send(going).is_ok()
-            });
+            let drawn = drawing.go_on(card, &ring, &cut, orders, |going| give.send(going).is_ok());
             drop(give);
             let sent = sending
                 .join()
@@ -227,7 +225,9 @@ struct Coming {
 }
 
 /// What goes on also when the outputs lie elsewhere in the picture.
-struct Drawing {
+struct Drawing<'a> {
+    lines: &'a Lines,
+    news: &'a mpsc::UnboundedSender<News>,
     wall: Wall,
     mix: Mix,
     start: Instant,
@@ -242,13 +242,20 @@ struct Drawing {
     troubles: Vec<Trouble>,
 }
 
-impl Drawing {
-    fn new(wall: Wall, layout: &Arc<Layout>, lines: &Lines) -> Drawing {
+impl Drawing<'_> {
+    fn new<'a>(
+        wall: Wall,
+        layout: &Arc<Layout>,
+        lines: &'a Lines,
+        news: &'a mpsc::UnboundedSender<News>,
+    ) -> Drawing<'a> {
         let mut mix = Mix::default();
         mix.stand(layout, 0.0);
         let mut said = lines.said.subscribe();
         said.mark_changed();
         Drawing {
+            lines,
+            news,
             wall,
             mix,
             start: Instant::now(),
@@ -287,8 +294,6 @@ impl Drawing {
         ring: &Ring,
         cut: &Cut,
         orders: &Receiver<Order>,
-        lines: &Lines,
-        news: &mpsc::UnboundedSender<News>,
         mut give: impl FnMut(Going) -> bool,
     ) -> anyhow::Result<End> {
         loop {
@@ -318,12 +323,12 @@ impl Drawing {
                     Ok(Order::Clear(layer, time)) => {
                         self.coming.remove(&layer);
                         self.mix.clear(&layer, time, now);
-                        let _ = news.send(News::Cleared(layer));
+                        let _ = self.news.send(News::Cleared(layer));
                     }
                     Ok(Order::Fade(fade)) => {
                         let element = fade.element.as_deref();
                         self.mix.fade(&fade.layer, element, fade.to, fade.time, now);
-                        let _ = news.send(News::Faded(fade));
+                        let _ = self.news.send(News::Faded(fade));
                     }
                     Ok(Order::Panels(pattern)) => {
                         self.panels.instead(pattern, now);
@@ -334,12 +339,12 @@ impl Drawing {
                     Ok(Order::NoPanels) => {
                         self.panels = Waiting::none();
                         self.mix.hide_panels(0.0, now);
-                        let _ = news.send(News::Panels(false));
+                        let _ = self.news.send(News::Panels(false));
                     }
                     Ok(Order::On(_)) => {}
                     Ok(Order::Stand(layout, renamed)) => {
                         let layout = self.stand(&layout, &renamed, now)?;
-                        let _ = news.send(News::Stood);
+                        let _ = self.news.send(News::Stood);
                         if Cut::of(&layout) != *cut {
                             return Ok(End::Recut(layout));
                         }
@@ -349,7 +354,7 @@ impl Drawing {
                     Err(TryRecvError::Disconnected) => return Ok(End::Over),
                 }
             }
-            if let Some(news) = lines.news(&mut self.said) {
+            if let Some(news) = self.lines.news(&mut self.said) {
                 self.words = news;
                 self.new_words.beside((), now);
             }
@@ -378,9 +383,9 @@ impl Drawing {
                     .go(layer, scene.clone(), &started.look, now - f64::from(ago));
                 if next.ends_panels {
                     self.mix.hide_panels(scene.fade, now);
-                    let _ = news.send(News::Panels(false));
+                    let _ = self.news.send(News::Panels(false));
                 }
-                let _ = news.send(News::On(next.scene));
+                let _ = self.news.send(News::On(next.scene));
             }
             let ready = self.panels.take(now, |pattern| {
                 let (scene, look) = &**pattern;
@@ -391,7 +396,7 @@ impl Drawing {
             if let Some((pattern, _)) = ready {
                 let (scene, look) = *pattern;
                 self.mix.show_panels(scene, &look, now);
-                let _ = news.send(News::Panels(true));
+                let _ = self.news.send(News::Panels(true));
             }
             // After a restart those who show the wall have its last picture. They keep it until the scenes
             // are there, and get no dark one.
@@ -408,7 +413,7 @@ impl Drawing {
                 .draw(&mut encoder, &ring.view, &self.mix.at(now), now);
             if found != self.troubles {
                 self.troubles.clone_from(&found);
-                let _ = news.send(News::Troubles(found));
+                let _ = self.news.send(News::Troubles(found));
             }
             let drawn = ring.send(encoder, room).context("the card")?;
             let going = Going {
