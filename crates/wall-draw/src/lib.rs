@@ -682,7 +682,7 @@ fn across(flip: Flip, letters: &Place, place: &Place) -> Place {
 fn blend(blend: wall_core::Blend) -> Blend {
     match blend {
         wall_core::Blend::Over => Blend::Over,
-        wall_core::Blend::Add => Blend::Add,
+        wall_core::Blend::Add => Blend::Sum,
         wall_core::Blend::Screen => Blend::Screen,
         wall_core::Blend::Lighten => Blend::Lighten,
         wall_core::Blend::Multiply => Blend::Multiply,
